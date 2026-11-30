@@ -39,8 +39,8 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
     public let kind: RemoteSessionKind?
     public let initialPrompt: String?
     public let hostId: String?
-    /// The name of the host's prompt template that `initialPrompt` follows, and
-    /// whether Copilot starts in autopilot. Both are for a session with a prompt.
+    /// The name of the host's prompt template that `initialPrompt` follows, which
+    /// needs one, and whether Copilot starts in autopilot.
     public let promptTemplate: String?
     public let autopilot: Bool?
 

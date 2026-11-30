@@ -205,53 +205,19 @@ final class PromptTemplateTests: XCTestCase {
 
         composer.autopilotCheckbox.performClick(nil)
         XCTAssertTrue(composer.startsInAutopilot)
-    }
 
-    func testPromptFormStartsTheSessionAfterItsTemplateAndInAutopilot() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = try makeDefaults()
-        PromptTemplates.save([orchestrator], to: defaults)
-        let existing = Session(id: "existing", title: "shell", cwd: "/tmp")
-        let project = Project(
-            id: "p1", name: "First", cwd: "/tmp", sessions: [existing], selectedSessionId: existing.id)
-        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
-        try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
-        var launched: [String: String] = [:]
-        let model = AppModel(
-            stateRepository: repository,
-            isAppActive: { false },
-            agentActivityDirectory: root,
-            resumeMarkerDirectory: root,
-            remoteCopilotExecutable: { "/opt/copilot/bin/copilot" },
-            remoteSessionBackendAvailable: { true },
-            remoteSessionLauncher: { id, _, prompt in launched[id] = prompt },
-            defaults: defaults
-        )
-
-        let id = try model.addCopilotSession(
-            toProjectId: "p1", initialPrompt: "Ship it.\r\nToday.", promptTemplate: "Orchestrator", autopilot: true)
-        XCTAssertEqual(launched[id], "Plan first.\n\nShip it.\nToday.")
-        XCTAssertTrue(model.capturedAutopilotLaunches.contains(id))
-        XCTAssertEqual(model.startingPrompt(for: id), "Ship it.\nToday.")
-
-        // A prompt with no template and no autopilot starts as before.
-        let plain = try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Review it")
-        XCTAssertEqual(launched[plain], "Review it")
-        XCTAssertFalse(model.capturedAutopilotLaunches.contains(plain))
-
-        // A template that is gone starts nothing, and the form is given the reason.
-        let sessions = model.projects[0].sessions.count
-        XCTAssertThrowsError(
-            try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Ship it.", promptTemplate: "Gone")
-        ) { error in
-            XCTAssertEqual(
-                error.localizedDescription, "No prompt template named \"Gone\" is saved. Saved: Orchestrator.")
-        }
-        XCTAssertEqual(model.projects[0].sessions.count, sessions)
-        XCTAssertEqual(launched.count, 2)
+        // A template with the first item's name keeps that item beside it.
+        let none = PromptTemplate(name: "None", text: "No rules.")
+        let named = CopilotPromptComposer(promptTemplates: [orchestrator, none])
+        let items = try XCTUnwrap(named.promptTemplatePopUpButton)
+        XCTAssertEqual(items.itemTitles, ["None", "Orchestrator", "None"])
+        XCTAssertEqual(items.indexOfSelectedItem, 0)
+        items.selectItem(at: 2)
+        _ = items.sendAction(items.action, to: items.target)
+        XCTAssertEqual(named.selectedPromptTemplate, none)
+        items.selectItem(at: 0)
+        _ = items.sendAction(items.action, to: items.target)
+        XCTAssertNil(named.selectedPromptTemplate)
     }
 
     private func makeDefaults() throws -> UserDefaults {

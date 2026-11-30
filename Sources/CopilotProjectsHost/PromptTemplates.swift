@@ -11,10 +11,9 @@ enum PromptTemplates {
     /// One JSON list in the app's preferences. The name has no dots, so the App
     /// scene can read it with `@AppStorage`.
     static let defaultsKey = "promptTemplates"
-    /// The list is saved and read whole, and twelve texts of a prompt's size is
-    /// what the quick replies' list may already hold.
+    /// The list is saved and read whole, so it is kept small.
     static let maximumCount = 12
-    /// What a pop-up button of the prompt form's width shows.
+    /// A name is one item of a menu and of the prompt form's pop-up.
     static let maximumNameLength = 24
 
     /// The saved templates, in the order they were added. A value that cannot be
@@ -91,7 +90,8 @@ enum PromptTemplates {
         }
         // The longest text leaves the blank line and a one-byte goal their room.
         guard !candidate.text.isEmpty, SessionInputValidation.isValidPrompt(prompt(candidate, goal: "x")) else {
-            let limit = (SessionInputValidation.maximumPromptBytes - 3).formatted()
+            let limit = (SessionInputValidation.maximumPromptBytes - 3)
+                .formatted(.number.locale(Locale(identifier: "en_US")))
             return "Enter the template's text: at most \(limit) UTF-8 bytes, without terminal control characters."
         }
         return nil

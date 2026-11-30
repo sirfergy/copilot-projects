@@ -185,6 +185,7 @@ private struct WorkspaceCommands: Commands {
                 }
                 if !templates.isEmpty { Divider() }
                 Button("New Template…") { model.editPromptTemplateInteractive(named: nil) }
+                    .disabled(templates.count >= PromptTemplates.maximumCount)
             }
             .disabled(hasSheet)
         }

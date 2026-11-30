@@ -199,7 +199,7 @@ final class AppModel: ObservableObject {
                 autopilot: request.autopilot == true
             )
             // A template that cannot be used is refused as any bad request is; the store says why.
-            if outcome == .badRequest, let name = request.promptTemplate,
+            if outcome == .badRequest, SessionInputValidation.isValidPrompt(prompt), let name = request.promptTemplate,
                case .failure(let refusal) = PromptTemplates.prompt(
                    named: name, goal: prompt, in: PromptTemplates.load(from: self.defaults)) {
                 return .failure(refusal.message, code: "bad-request")

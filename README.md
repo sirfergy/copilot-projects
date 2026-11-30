@@ -580,6 +580,9 @@ questions there instead of waiting for you. So autopilot works unattended only u
 permission mode that already allows what the session needs; the app still never passes
 `--allow-all`.
 
+An app left running from before it learned `--prompt-template` and `--autopilot` ignores
+them and starts Copilot with the prompt file alone, so restart the app after updating.
+
 To end a session from a script, use `close-session`:
 
 ```bash

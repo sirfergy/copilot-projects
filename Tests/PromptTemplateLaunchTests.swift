@@ -117,6 +117,10 @@ final class PromptTemplateLaunchTests: XCTestCase {
         refused = model.handle(request(UUID(), prompt: "12345678901", template: "Big"))
         XCTAssertEqual(refused.code, "bad-request")
         XCTAssertEqual(refused.error, "The prompt is 11 UTF-8 bytes. With the prompt template \"Big\" it may be at most 10.")
+        // A prompt that is refused for what it holds is not reported as too long.
+        refused = model.handle(request(UUID(), prompt: "Ship\u{1b}[31m", template: "Big"))
+        XCTAssertEqual(refused.code, "bad-request")
+        XCTAssertEqual(refused.error, "invalid title or prompt")
         XCTAssertEqual(model.projects.flatMap(\.sessions).count, sessions)
         XCTAssertEqual(fixture.launches().count, 1)
         let fits = UUID()
@@ -164,6 +168,36 @@ final class PromptTemplateLaunchTests: XCTestCase {
         // A resumed session is given no mode: Copilot keeps the one it had.
         XCTAssertEqual(remoteArguments(resuming: "sdk-1"), ["--resume=sdk-1"])
         XCTAssertEqual(TerminalController.launchArguments(initialPrompt: "Ship it", model: nil), ["--interactive", "Ship it"])
+    }
+
+    @MainActor
+    func testPromptFormStartsTheSessionAfterItsTemplateAndInAutopilot() throws {
+        let fixture = try makeModel()
+        let model = fixture.model
+        PromptTemplates.save([PromptTemplate(name: "Orchestrator", text: "Plan first.")], to: fixture.defaults)
+
+        let id = try model.addCopilotSession(
+            toProjectId: "p1", initialPrompt: "Ship it.\r\nToday.", promptTemplate: "Orchestrator", autopilot: true)
+        XCTAssertEqual(fixture.launches().last?.id, id)
+        XCTAssertEqual(fixture.launches().last?.prompt, "Plan first.\n\nShip it.\nToday.")
+        XCTAssertTrue(model.capturedAutopilotLaunches.contains(id))
+        XCTAssertEqual(model.startingPrompt(for: id), "Ship it.\nToday.")
+
+        // A prompt with no template and no autopilot starts as before.
+        let plain = try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Review it")
+        XCTAssertEqual(fixture.launches().last?.prompt, "Review it")
+        XCTAssertFalse(model.capturedAutopilotLaunches.contains(plain))
+
+        // A template that is gone starts nothing, and the form is given the reason.
+        let sessions = model.projects[0].sessions.count
+        XCTAssertThrowsError(
+            try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Ship it.", promptTemplate: "Gone")
+        ) { error in
+            XCTAssertEqual(
+                error.localizedDescription, "No prompt template named \"Gone\" is saved. Saved: Orchestrator.")
+        }
+        XCTAssertEqual(model.projects[0].sessions.count, sessions)
+        XCTAssertEqual(fixture.launches().count, 2)
     }
 
     @MainActor

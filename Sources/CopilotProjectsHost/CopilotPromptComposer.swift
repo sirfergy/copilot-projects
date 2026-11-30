@@ -1096,9 +1096,11 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         if !promptTemplates.isEmpty {
             let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
             popUp.addItem(withTitle: "None")
+            // `addItem(withTitle:)` removes an item with the same title, and a template can be named "None".
             for template in promptTemplates {
-                popUp.addItem(withTitle: template.name)
-                popUp.lastItem?.representedObject = template
+                let item = NSMenuItem(title: template.name, action: nil, keyEquivalent: "")
+                item.representedObject = template
+                popUp.menu?.addItem(item)
             }
             popUp.target = self
             popUp.action = #selector(promptTemplateChanged(_:))
