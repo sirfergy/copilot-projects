@@ -1148,7 +1148,7 @@ final class AppModel: ObservableObject {
 
     /// True while the menu bar is open. A publish then rebuilds every menu and closes
     /// the open submenu, so what was judged as it opened stands until it closes.
-    private var mainMenuIsOpen = false
+    private var mainMenuIsOpen = false { didSet { MenuDiagnostics.held = mainMenuIsOpen } }
 
     /// The menu bar opened or closed. Either way its values are judged now.
     func mainMenuTracking(_ tracking: Bool) {

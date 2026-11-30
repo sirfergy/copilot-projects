@@ -171,6 +171,43 @@ final class HostLifetimeTests: XCTestCase {
         }
     }
 
+    /// The menu diagnostics run inside AppKit's and the model's own calls while a menu
+    /// is tracked. This drives each of their paths once, so that a trap in one fails
+    /// here and not in the app. Nothing is asserted about the log.
+    @MainActor
+    func testMenuDiagnosticsRunOnEveryPathWhileAMenuIsTracked() {
+        _ = NSApplication.shared
+        let previous = NSApp.mainMenu
+        defer { NSApp.mainMenu = previous }
+        let bar = NSMenu(), top = NSMenu(), nested = NSMenu(), unattached = NSMenu()
+        NSApp.mainMenu = bar
+        MenuDiagnostics.start()
+        MenuDiagnostics.trackingBegins()
+
+        // Items change in the menu bar, in a top-level menu, in a submenu and in a menu
+        // outside the menu bar, as they do when a menu is rebuilt.
+        bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = top
+        top.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = nested
+        nested.addItem(withTitle: "", action: nil, keyEquivalent: "").isEnabled = false
+        unattached.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        top.removeItem(at: 0)
+
+        let state = WorkspaceMenuState()
+        var next = state.snapshot
+        next.hasWorkspaceSheet = true
+        state.update(next)
+        XCTAssertTrue(state.snapshot.hasWorkspaceSheet)
+        MenuDiagnostics.body("WorkspaceCommands")
+        MenuDiagnostics.tracked(true, bar)
+        MenuDiagnostics.tracked(true, nil)
+
+        // The counted item changes are logged on the next pass of the main queue.
+        let logged = expectation(description: "logged")
+        DispatchQueue.main.async { logged.fulfill() }
+        wait(for: [logged], timeout: 5)
+        MenuDiagnostics.tracked(false, bar)
+    }
+
     @MainActor
     func testClickingTerminalDeepLinkFocusesTargetProjectAndSession() throws {
         try withFocusFixture { model, window, container, projects in

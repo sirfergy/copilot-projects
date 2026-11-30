@@ -120,6 +120,7 @@ struct OpenNotificationsButton: View {
     @ObservedObject var summary = NotificationsSummaryWatcher.shared
 
     var body: some View {
+        let _ = MenuDiagnostics.body("OpenNotificationsButton")
         Button(title) { NotificationsAppLauncher.open() }
             .keyboardShortcut("n", modifiers: [.command, .shift])
     }
