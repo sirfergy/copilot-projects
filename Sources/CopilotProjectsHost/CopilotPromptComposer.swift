@@ -1376,3 +1376,73 @@ enum PullRequestReviewPromptEditor {
         return errorMessage + " Command-Return saves."
     }
 }
+
+/// The editor for one prompt template: its name above its text. A saved
+/// template can also be deleted.
+@MainActor
+enum PromptTemplateEditor {
+    enum Outcome: Equatable {
+        case saved(PromptTemplate), deleted, cancelled
+    }
+
+    /// `problem` says why a draft cannot be saved; the editor shows it and stays open.
+    static func runModal(
+        editing existing: PromptTemplate?,
+        problem: (PromptTemplate) -> String?,
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    ) -> Outcome {
+        var draft = existing ?? PromptTemplate(name: "", text: "")
+        var errorMessage: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = existing == nil ? "New Prompt Template" : "Edit Prompt Template"
+            alert.informativeText = errorMessage
+                ?? "A new Copilot session can start with this text, followed by the prompt you give it. "
+                + "A pull request URL in the text links every session started with it to that pull request. "
+                + "Command-Return saves."
+            let nameField = NSTextField(string: draft.name)
+            nameField.frame = NSRect(x: 0, y: 188, width: 440, height: 24)
+            nameField.placeholderString = "Name"
+            nameField.setAccessibilityLabel("Prompt template name")
+            let (scrollView, textView) = CopilotPromptComposer.makePromptEditorScrollView(
+                initialText: draft.text,
+                font: .systemFont(ofSize: NSFont.systemFontSize)
+            )
+            textView.setAccessibilityLabel("Prompt template text")
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 214))
+            container.addSubview(nameField)
+            container.addSubview(scrollView)
+            alert.accessoryView = container
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            if existing != nil {
+                let delete = alert.addButton(withTitle: "Delete")
+                delete.keyEquivalent = ""
+                delete.hasDestructiveAction = true
+            }
+            alert.buttons[0].keyEquivalent = "\r"
+            alert.buttons[0].keyEquivalentModifierMask = [.command]
+            alert.buttons[1].keyEquivalent = "\u{1b}"
+            alert.layout()
+            alert.window.initialFirstResponder = existing == nil ? nameField : textView
+
+            let response = present(alert)
+            draft = PromptTemplate(
+                name: nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                text: textView.string
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            switch response {
+            case .alertFirstButtonReturn:
+                guard let message = problem(draft) else { return .saved(draft) }
+                errorMessage = message + " Command-Return saves."
+            case .alertThirdButtonReturn where existing != nil:
+                return .deleted
+            default:
+                return .cancelled
+            }
+        }
+    }
+}

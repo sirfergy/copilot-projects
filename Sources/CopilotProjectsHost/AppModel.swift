@@ -1914,6 +1914,28 @@ final class AppModel: ObservableObject {
         updated.save(to: defaults)
     }
 
+    /// Edits the prompt template named `name`, or adds one when it is nil.
+    func editPromptTemplateInteractive(
+        named name: String?,
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    ) {
+        var templates = PromptTemplates.load(from: defaults)
+        let index = templates.firstIndex { $0.name == name }
+        guard name == nil || index != nil else { return }
+        let outcome = PromptTemplateEditor.runModal(
+            editing: index.map { templates[$0] },
+            problem: { PromptTemplates.problem(saving: $0, replacing: name, in: templates) },
+            present: present
+        )
+        switch (outcome, index) {
+        case (.saved(let template), let index?): templates[index] = template
+        case (.saved(let template), nil): templates.append(template)
+        case (.deleted, let index?): templates.remove(at: index)
+        default: return
+        }
+        PromptTemplates.save(templates, to: defaults)
+    }
+
     func presentAlert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
