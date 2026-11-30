@@ -545,6 +545,36 @@ exiting 8 for a session whose Copilot never started. A wrapper set through
 running from before it learned these flags ignores them and starts Copilot on its
 default model, so restart the app after updating.
 
+To put a saved prompt template before the prompt, add `--prompt-template <name>`. To start
+Copilot in autopilot, add `--autopilot`:
+
+```bash
+copilot-projects new-copilot-session --project <id> --request-id <uuid> \
+  --prompt-file goal.md --prompt-template Orchestrator --autopilot
+```
+
+Prompt templates are saved in the app: **Copilot Projects ▸ Prompt Templates** lists them,
+opens one to change, rename or delete it, and adds one. There can be 12, each with a name of
+at most 24 characters and a text. With `--prompt-template`, Copilot is started with the
+template's text, a blank line and the prompt file's contents. The two share the 8 KiB a prompt
+may have, so a template leaves the prompt less room. The session's starting prompt is the
+file's contents alone; its conversation shows everything Copilot was sent. The name must match
+a saved template exactly. With a name that matches none, or a prompt that does not fit after
+the template, the command exits 2, says which, and starts nothing. The request id is bound to
+the template's name, not to its text: a replay prints the session it made even if the template
+has since been changed, renamed or deleted, and a replay that names another template exits 3.
+A pull request URL in a template's text links every session started with it to that pull
+request, so put such a URL in the prompt instead.
+
+`--autopilot` passes Copilot its own `--autopilot` launch flag, on this Mac and on a remote
+host alike, and the request id is bound to it too. Without it nothing is passed, and Copilot
+starts in its own default mode. A resumed session is given no mode. Copilot CLI 1.0.117's
+documentation says that a resumed session keeps the mode it had, that in autopilot a tool
+request that would have asked for approval is denied, and that Copilot answers its own
+questions there instead of waiting for you. So autopilot works unattended only under a
+permission mode that already allows what the session needs; the app still never passes
+`--allow-all`.
+
 To end a session from a script, use `close-session`:
 
 ```bash

@@ -34,7 +34,9 @@ struct SessionCreationRecord: Codable, Equatable, Sendable {
         initialPrompt: String?,
         pullRequestURL: String?,
         hostId: String? = nil,
-        model: RemoteModelSelection? = nil
+        model: RemoteModelSelection? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false
     ) -> String {
         var hash = SHA256()
         var fields: [String?] = [
@@ -51,6 +53,14 @@ struct SessionCreationRecord: Codable, Equatable, Sendable {
         // A request that names no model keeps the fingerprint it had before one could.
         if let model {
             fields += ["model", model.modelId, model.reasoningEffort, model.contextTier]
+        }
+        // Likewise for a prompt template and autopilot. The template is bound by its
+        // name: its text is a setting, and can change between a client's retries.
+        if let promptTemplate {
+            fields += ["prompt-template", promptTemplate]
+        }
+        if autopilot {
+            fields += ["autopilot", "on"]
         }
         for field in fields {
             guard let field else {

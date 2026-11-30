@@ -53,6 +53,9 @@ public struct RemoteWorkspaceSnapshot: Codable, Equatable, Sendable {
     /// Clients compare this token across workspace updates and fetch
     /// `RemoteQuickRepliesContract.path` only when it changes to a new non-nil value.
     public var quickRepliesDigest: String?
+    /// The host's saved prompt templates, for a form that starts a session with a
+    /// prompt. Omitted when none is saved.
+    public var promptTemplates: [RemotePromptTemplate]?
 
     public init(
         projects: [RemoteProjectSnapshot],
@@ -61,7 +64,8 @@ public struct RemoteWorkspaceSnapshot: Codable, Equatable, Sendable {
         availableHosts: [RemoteHostInfo]? = nil,
         hostHealth: [RemoteHostHealth]? = nil,
         recentlyClosedSessions: [RemoteRecentlyClosedSession]? = nil,
-        quickRepliesDigest: String? = nil
+        quickRepliesDigest: String? = nil,
+        promptTemplates: [RemotePromptTemplate]? = nil
     ) {
         self.projects = projects
         self.selectedProjectId = selectedProjectId
@@ -70,6 +74,7 @@ public struct RemoteWorkspaceSnapshot: Codable, Equatable, Sendable {
         self.hostHealth = hostHealth
         self.recentlyClosedSessions = recentlyClosedSessions
         self.quickRepliesDigest = quickRepliesDigest
+        self.promptTemplates = promptTemplates
     }
 
     public func withProtocolInfo(_ protocolInfo: RemoteProtocolInfo?) -> RemoteWorkspaceSnapshot {
@@ -80,8 +85,22 @@ public struct RemoteWorkspaceSnapshot: Codable, Equatable, Sendable {
             availableHosts: availableHosts,
             hostHealth: hostHealth,
             recentlyClosedSessions: recentlyClosedSessions,
-            quickRepliesDigest: quickRepliesDigest
+            quickRepliesDigest: quickRepliesDigest,
+            promptTemplates: promptTemplates
         )
+    }
+}
+
+/// A prompt template a client can choose for a new session. The host keeps its
+/// text and puts it before the session's prompt.
+public struct RemotePromptTemplate: Codable, Equatable, Sendable {
+    public let name: String
+    /// The UTF-8 bytes the session's prompt may use after this template.
+    public let goalBytes: Int
+
+    public init(name: String, goalBytes: Int) {
+        self.name = name
+        self.goalBytes = goalBytes
     }
 }
 

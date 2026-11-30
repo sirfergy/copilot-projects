@@ -184,7 +184,7 @@ final class AppModel: ObservableObject {
                 return .failure("new-copilot-session requires a project, request id, and prompt",
                                 code: "bad-request")
             }
-            return Self.controlResponse(for: self.createLocalCopilotSession(
+            let outcome = self.createLocalCopilotSession(
                 requestId: requestId,
                 projectId: projectId,
                 title: request.title ?? "Copilot",
@@ -194,8 +194,17 @@ final class AppModel: ObservableObject {
                 model: request.model.map {
                     RemoteModelSelection(
                         modelId: $0, reasoningEffort: request.reasoningEffort, contextTier: request.contextTier)
-                }
-            ))
+                },
+                promptTemplate: request.promptTemplate,
+                autopilot: request.autopilot == true
+            )
+            // A template that cannot be used is refused as any bad request is; the store says why.
+            if outcome == .badRequest, let name = request.promptTemplate,
+               case .failure(let refusal) = PromptTemplates.prompt(
+                   named: name, goal: prompt, in: PromptTemplates.load(from: self.defaults)) {
+                return .failure(refusal.message, code: "bad-request")
+            }
+            return Self.controlResponse(for: outcome)
         },
         closeSession: { [unowned self] request in
             Self.controlResponse(for: self.closeAutomationSession(
@@ -328,11 +337,12 @@ final class AppModel: ObservableObject {
         let createdAt: Date
     }
     var sentPullRequestsPrompts: [UUID: SentPullRequestsPrompt] = [:]
-    /// The Copilot session each captured launch resumes, and the model each starts
-    /// with, by tab. Launches are captured only when `remoteSessionLauncher` is set,
-    /// in tests.
+    /// The Copilot session each captured launch resumes, the model each starts
+    /// with, and the tabs started in autopilot. Launches are captured only when
+    /// `remoteSessionLauncher` is set, in tests.
     private(set) var capturedResumeLaunches: [String: String] = [:]
     private(set) var capturedLaunchModels: [String: RemoteModelSelection] = [:]
+    private(set) var capturedAutopilotLaunches: Set<String> = []
     var stateLoadFailure: String?
     var didFailToLoadWorkspaceState = false
     /// Only a cleanly loaded state file lists every tab that may still own files;
@@ -1012,6 +1022,7 @@ final class AppModel: ObservableObject {
         copilotExecutable: String? = nil,
         launchCopilotInitialPrompt: String? = nil,
         launchCopilotModel: RemoteModelSelection? = nil,
+        launchCopilotAutopilot: Bool = false,
         resumeCopilotSessionId: String? = nil
     ) -> TerminalController? {
         if let c = controllers[sessionId] { return c }
@@ -1041,6 +1052,7 @@ final class AppModel: ObservableObject {
             launchCopilotExecutable: copilotExecutable,
             launchCopilotInitialPrompt: launchCopilotInitialPrompt,
             launchCopilotModel: launchCopilotModel ?? (copilotExecutable == nil ? nil : savedCopilotModel()),
+            launchCopilotAutopilot: launchCopilotAutopilot,
             remoteHost: resolvedRemoteHost(for: session),
             remoteWrapperExecutable: remoteWrapperExecutable(),
             kittyImageDiskStore: kittyImageDiskStore
@@ -1876,12 +1888,14 @@ final class AppModel: ObservableObject {
         initialPrompt: String?,
         resumeRecordedSession: Bool = true,
         resumeCopilotSessionId: String? = nil,
-        model: RemoteModelSelection? = nil
+        model: RemoteModelSelection? = nil,
+        autopilot: Bool = false
     ) {
         if let remoteSessionLauncher {
             remoteSessionLauncher(sessionId, executable, initialPrompt)
             if let resumeCopilotSessionId { capturedResumeLaunches[sessionId] = resumeCopilotSessionId }
             if let model { capturedLaunchModels[sessionId] = model }
+            if autopilot { capturedAutopilotLaunches.insert(sessionId) }
         } else {
             controller(
                 for: sessionId,
@@ -1889,6 +1903,7 @@ final class AppModel: ObservableObject {
                 copilotExecutable: executable,
                 launchCopilotInitialPrompt: initialPrompt,
                 launchCopilotModel: model,
+                launchCopilotAutopilot: autopilot,
                 resumeCopilotSessionId: resumeCopilotSessionId
             )
         }

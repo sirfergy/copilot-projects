@@ -34,6 +34,10 @@ public struct ControlRequest: Codable, Sendable {
     public var model: String?
     public var reasoningEffort: String?
     public var contextTier: String?
+    /// The prompt template `new-copilot-session` puts before its prompt, and
+    /// whether it starts Copilot in autopilot.
+    public var promptTemplate: String?
+    public var autopilot: Bool?
 
     public init(command: String) {
         self.command = command

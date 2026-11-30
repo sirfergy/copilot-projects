@@ -170,6 +170,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
          launchCopilotExecutable: String? = nil,
          launchCopilotInitialPrompt: String? = nil,
          launchCopilotModel: RemoteModelSelection? = nil,
+         launchCopilotAutopilot: Bool = false,
          remoteHost: RemoteHostInfo? = nil,
          remoteWrapperExecutable: String? = Paths.remoteCopilotWrapperExecutable,
          kittyImageDiskStore: RemoteKittyImageDiskStore = .shared,
@@ -225,6 +226,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                        launchCopilotExecutable: launchCopilotExecutable,
                        launchCopilotInitialPrompt: launchCopilotInitialPrompt,
                        launchCopilotModel: launchCopilotModel,
+                       launchCopilotAutopilot: launchCopilotAutopilot,
                        remoteHost: remoteHost,
                        remoteWrapperExecutable: remoteWrapperExecutable)
         }
@@ -270,6 +272,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                        launchCopilotExecutable: String? = nil,
                        launchCopilotInitialPrompt: String? = nil,
                        launchCopilotModel: RemoteModelSelection? = nil,
+                       launchCopilotAutopilot: Bool = false,
                        remoteHost: RemoteHostInfo? = nil,
                        remoteWrapperExecutable: String? = Paths.remoteCopilotWrapperExecutable) {
         let processEnv = ProcessInfo.processInfo.environment
@@ -324,7 +327,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                     resumeSessionId: validCopilotSessionId,
                     launchesCopilot: launchCopilotExecutable != nil,
                     initialPrompt: launchCopilotInitialPrompt,
-                    model: launchCopilotModel
+                    model: launchCopilotModel,
+                    autopilot: launchCopilotAutopilot
                 )
                 let command = Self.profiledCopilotCommand(wrapper, arguments: arguments)
                 let postExit = (launchCopilotExecutable != nil || validCopilotSessionId != nil)
@@ -343,7 +347,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                 resumeCopilotExecutable: launchCopilotExecutable ?? Paths.copilotExecutable,
                 launchCopilotExecutable: launchCopilotExecutable,
                 launchCopilotInitialPrompt: launchCopilotInitialPrompt,
-                launchCopilotModel: launchCopilotModel
+                launchCopilotModel: launchCopilotModel,
+                launchCopilotAutopilot: launchCopilotAutopilot
             )
         }
 
@@ -525,7 +530,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         resumeCopilotExecutable: String? = nil,
         launchCopilotExecutable: String?,
         launchCopilotInitialPrompt: String? = nil,
-        launchCopilotModel: RemoteModelSelection? = nil
+        launchCopilotModel: RemoteModelSelection? = nil,
+        launchCopilotAutopilot: Bool = false
     ) -> [String] {
         if let cid = copilotSessionId, isSafeSessionId(cid) {
             // Quote the shell path (spaces/apostrophes) and warn — without blocking
@@ -542,7 +548,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                 executable: executable,
                 shell: shell,
                 initialPrompt: launchCopilotInitialPrompt,
-                model: launchCopilotModel
+                model: launchCopilotModel,
+                autopilot: launchCopilotAutopilot
             )]
         }
         return [shell, "-l"]
@@ -558,20 +565,25 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     }
 
     /// What the remote wrapper is run with: the recorded session to resume, or for a
-    /// first launch of Copilot, the model's flags and its prompt. A plain terminal's
+    /// first launch of Copilot, its launch flags and its prompt. A plain terminal's
     /// wrapper gets nothing, and opens a shell.
     nonisolated static func remoteWrapperArguments(
-        resumeSessionId: String?, launchesCopilot: Bool, initialPrompt: String?, model: RemoteModelSelection?
+        resumeSessionId: String?, launchesCopilot: Bool, initialPrompt: String?, model: RemoteModelSelection?,
+        autopilot: Bool = false
     ) -> [String] {
         if let resumeSessionId { return ["--resume=\(resumeSessionId)"] }
         guard launchesCopilot else { return [] }
-        return launchArguments(initialPrompt: initialPrompt, model: model)
+        return launchArguments(initialPrompt: initialPrompt, model: model, autopilot: autopilot)
     }
 
-    /// What Copilot is first launched with: the model's flags, then the prompt if it has one.
-    nonisolated static func launchArguments(initialPrompt: String?, model: RemoteModelSelection?) -> [String] {
-        guard let initialPrompt, !initialPrompt.isEmpty else { return modelArguments(model) }
-        return modelArguments(model) + ["--interactive", initialPrompt]
+    /// What Copilot is first launched with: the model's flags, `--autopilot` when the
+    /// session starts in autopilot, then the prompt if it has one.
+    nonisolated static func launchArguments(
+        initialPrompt: String?, model: RemoteModelSelection?, autopilot: Bool = false
+    ) -> [String] {
+        let flags = modelArguments(model) + (autopilot ? ["--autopilot"] : [])
+        guard let initialPrompt, !initialPrompt.isEmpty else { return flags }
+        return flags + ["--interactive", initialPrompt]
     }
 
     /// One-shot launch of the absolute Copilot executable, then drop to a login
@@ -582,9 +594,11 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         executable: String,
         shell: String,
         initialPrompt: String? = nil,
-        model: RemoteModelSelection? = nil
+        model: RemoteModelSelection? = nil,
+        autopilot: Bool = false
     ) -> String {
-        profiledCopilotCommand(executable, arguments: launchArguments(initialPrompt: initialPrompt, model: model))
+        profiledCopilotCommand(
+            executable, arguments: launchArguments(initialPrompt: initialPrompt, model: model, autopilot: autopilot))
             + " || printf '\\n[Copilot Projects] could not launch Copilot\\n';"
             + " exec \(shellSingleQuote(shell)) -l"
     }

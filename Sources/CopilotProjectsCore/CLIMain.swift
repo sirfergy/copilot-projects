@@ -255,10 +255,11 @@ public enum CLIMain {
     private static func newCopilotSession(_ args: [String], environment: [String: String]) -> Int32 {
         let usage = "usage: copilot-projects new-copilot-session --project ID --request-id UUID "
             + "--prompt-file PATH [--title TITLE] [--host HOST] [--parent-session ID | --no-parent] "
-            + "[\(modelUsage)]"
+            + "[\(modelUsage)] [--prompt-template NAME] [--autopilot]"
         let parsed = parseFlags(args)
         let allowed: Set<String> = modelFlags.union([
             "project", "request-id", "prompt-file", "title", "host", "parent-session", "no-parent",
+            "prompt-template", "autopilot",
         ])
         let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
         guard unknown.isEmpty, parsed.positionals.isEmpty else {
@@ -267,6 +268,8 @@ public enum CLIMain {
             return 2
         }
         guard (parsed.flags["no-parent"] ?? "").isEmpty,
+              (parsed.flags["autopilot"] ?? "").isEmpty,
+              parsed.flags["prompt-template"] != "",
               !(parsed.flags["no-parent"] != nil && parsed.flags["parent-session"] != nil),
               let projectId = parsed.flags["project"], !projectId.isEmpty,
               let rawRequestId = parsed.flags["request-id"],
@@ -289,6 +292,8 @@ public enum CLIMain {
         req.prompt = prompt
         req.title = parsed.flags["title"]
         req.hostId = parsed.flags["host"]
+        req.promptTemplate = parsed.flags["prompt-template"]
+        req.autopilot = parsed.flags["autopilot"] == nil ? nil : true
         if parsed.flags["no-parent"] == nil {
             let rawParent = (parsed.flags["parent-session"] ?? Env.sessionId(environment))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -749,6 +754,7 @@ public enum CLIMain {
           copilot-projects new-copilot-session     Start Copilot with a prompt, idempotent by request id
               --project ID --request-id UUID --prompt-file PATH [--title T] [--host HOST] [--parent-session ID | --no-parent]
               [--model ID [--reasoning-effort LEVEL] [--context-tier default|long_context]]
+              [--prompt-template NAME] [--autopilot]
           copilot-projects send-session-prompt     Queue a prompt into an existing session, or steer its current task
               --session ID [--project ID] [--request-id UUID] [--steer] (--prompt TEXT | --prompt-file PATH)
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back

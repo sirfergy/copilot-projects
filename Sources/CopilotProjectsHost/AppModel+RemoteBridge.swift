@@ -260,14 +260,17 @@ extension AppModel {
             kind: kind,
             title: kind == .terminal ? "shell" : "Copilot",
             initialPrompt: prompt,
+            promptTemplate: request.promptTemplate,
+            autopilot: request.autopilot == true,
             now: now
         )
     }
 
     /// Local automation (control socket): a Copilot session with a starting prompt
-    /// and caller-chosen title, started with `model` when one is named. Shares the
-    /// remote creation ledger, so a retried request id returns `.existing`,
-    /// `.conflict`, or `.gone` instead of launching a second session.
+    /// and caller-chosen title, started with `model` when one is named, after the
+    /// prompt template `promptTemplate` when one is named, and in autopilot when
+    /// asked. Shares the remote creation ledger, so a retried request id returns
+    /// `.existing`, `.conflict`, or `.gone` instead of launching a second session.
     func createLocalCopilotSession(
         requestId: UUID,
         projectId: String,
@@ -276,6 +279,8 @@ extension AppModel {
         hostId: String? = nil,
         parentSessionId: String? = nil,
         model: RemoteModelSelection? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -300,6 +305,8 @@ extension AppModel {
             initialPrompt: prompt,
             parentSessionId: parentSessionId,
             model: model,
+            promptTemplate: promptTemplate,
+            autopilot: autopilot,
             now: now
         )
     }
@@ -384,6 +391,8 @@ extension AppModel {
         pullRequestKeys: [String]? = nil,
         parentSessionId: String? = nil,
         model: RemoteModelSelection? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false,
         now: Date
     ) -> RemoteSessionCreationOutcome {
         // A failed startup load leaves the in-memory workspace empty, so neither
@@ -404,7 +413,9 @@ extension AppModel {
             initialPrompt: request.pullRequestURL == nil ? initialPrompt : nil,
             pullRequestURL: request.pullRequestURL,
             hostId: normalizedRequestedHostId,
-            model: model
+            model: model,
+            promptTemplate: promptTemplate,
+            autopilot: autopilot
         )
         let creationRecord: SessionCreationRecord?
         do {
@@ -485,6 +496,15 @@ extension AppModel {
             projectDefaultHostId: projects[pi].defaultHostId
         ) else {
             return .unavailable
+        }
+        // Looked up here, as the host is: a request that already made its session
+        // is answered above, whatever has become of its template since.
+        var launchPrompt = initialPrompt
+        if let promptTemplate {
+            guard let initialPrompt, case .success(let prompt) = PromptTemplates.prompt(
+                named: promptTemplate, goal: initialPrompt, in: PromptTemplates.load(from: defaults)
+            ) else { return .badRequest }
+            launchPrompt = prompt
         }
         if isPlainCreate,
            FileManager.default.fileExists(atPath: Paths.dtachSocketPath(sessionId: sessionId))
@@ -575,12 +595,14 @@ extension AppModel {
             projects[pi].selectedSessionId = sessionId
         }
 
+        // The session shows the prompt it was given; its template goes to Copilot with it.
         launchSession(
             sessionId,
             executable: copilotExecutable,
-            initialPrompt: initialPrompt,
+            initialPrompt: launchPrompt,
             resumeRecordedSession: isPlainCreate,
-            model: model
+            model: model,
+            autopilot: autopilot
         )
         // Like Start Session in the app, never keep a tab whose terminal didn't
         // start; nothing is recorded, so nothing was created.
@@ -820,6 +842,9 @@ extension AppModel {
         let closedItems = recentlyClosedSessionItems
         let providedSessionMemory = sessionMemoryProvider?()
         let parkingEnabled = self.parkingEnabled
+        let promptTemplates = PromptTemplates.load(from: defaults).map {
+            RemotePromptTemplate(name: $0.name, goalBytes: PromptTemplates.goalBytes(with: $0))
+        }
         return RemoteWorkspaceSnapshot(
             projects: projects.map { project in
                 let effectiveParents = project.effectiveParentSessionIdsBySessionId()
@@ -907,7 +932,8 @@ extension AppModel {
             availableHosts: hosts.count > 1 ? hosts : nil,
             hostHealth: resolvedHostHealth.isEmpty ? nil : resolvedHostHealth,
             recentlyClosedSessions: closedItems.isEmpty ? nil : closedItems,
-            quickRepliesDigest: remoteQuickRepliesDigest()
+            quickRepliesDigest: remoteQuickRepliesDigest(),
+            promptTemplates: promptTemplates.isEmpty ? nil : promptTemplates
         )
     }
 

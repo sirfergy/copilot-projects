@@ -47,6 +47,33 @@ enum PromptTemplates {
         SessionInputValidation.maximumPromptBytes - prompt(template, goal: "").utf8.count
     }
 
+    /// Why a session cannot start with the template its request names.
+    struct Refusal: LocalizedError, Equatable {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// The prompt a session is launched with when its request names the template
+    /// `name` for `goal`, or why it cannot be: no saved template has that name, or
+    /// the two do not fit one prompt.
+    static func prompt(
+        named name: String, goal: String, in templates: [PromptTemplate]
+    ) -> Result<String, Refusal> {
+        guard let template = templates.first(where: { $0.name == name }) else {
+            let saved = templates.isEmpty
+                ? "None is saved." : "Saved: " + templates.map(\.name).joined(separator: ", ") + "."
+            return .failure(Refusal(message: "No prompt template named \"\(name)\" is saved. \(saved)"))
+        }
+        let goal = goal.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let joined = prompt(template, goal: goal)
+        guard SessionInputValidation.isValidPrompt(joined) else {
+            return .failure(Refusal(
+                message: "The prompt is \(goal.utf8.count) UTF-8 bytes. With the prompt template "
+                    + "\"\(name)\" it may be at most \(goalBytes(with: template))."))
+        }
+        return .success(joined)
+    }
+
     /// Why the editor cannot save `candidate`, in place of the template named
     /// `replacing` when it edits one, or nil when it can.
     static func problem(
