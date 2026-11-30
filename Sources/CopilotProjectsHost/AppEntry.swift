@@ -88,17 +88,11 @@ final class WorkspaceMenuState: ObservableObject {
 
 struct SSHHostsSettingsMenu: View {
     let model: AppModel
-    @ObservedObject private var menu: WorkspaceMenuState
+    let autoDiscover: Bool
+    let manualHosts: [RemoteHostInfo]
     var isSheetPresented: Bool = false
     /// Set for the menu bar's copy only, so that only it reports to the menu diagnostics.
     var menuBarBody: String?
-
-    init(model: AppModel, isSheetPresented: Bool = false, menuBarBody: String? = nil) {
-        self.model = model
-        self.menu = model.menuState
-        self.isSheetPresented = isSheetPresented
-        self.menuBarBody = menuBarBody
-    }
 
     var body: some View {
         let _ = menuBarBody.map { MenuDiagnostics.body($0) }
@@ -106,7 +100,7 @@ struct SSHHostsSettingsMenu: View {
             Toggle(
                 "Auto-Discover from ~/.ssh/config",
                 isOn: Binding(
-                    get: { menu.snapshot.autoDiscoverSSHHosts },
+                    get: { autoDiscover },
                     set: { model.setAutoDiscoverSSHHosts($0) }
                 )
             )
@@ -114,9 +108,9 @@ struct SSHHostsSettingsMenu: View {
                 model.addManualSSHHostInteractive()
             }
             .disabled(isSheetPresented)
-            if !menu.snapshot.manualSSHHosts.isEmpty {
+            if !manualHosts.isEmpty {
                 Divider()
-                ForEach(menu.snapshot.manualSSHHosts) { host in
+                ForEach(manualHosts) { host in
                     Button("Remove \(host.displayName) (\(host.sshTarget ?? host.id))") {
                         model.removeManualSSHHost(id: host.id)
                     }
@@ -179,7 +173,13 @@ private struct WorkspaceCommands: Commands {
                 Text("Only When I Choose").tag(SessionParking.manual)
             }
             Divider()
-            SSHHostsSettingsMenu(model: model, isSheetPresented: hasSheet, menuBarBody: "SSHHostsSettingsMenu")
+            SSHHostsSettingsMenu(
+                model: model,
+                autoDiscover: menu.snapshot.autoDiscoverSSHHosts,
+                manualHosts: menu.snapshot.manualSSHHosts,
+                isSheetPresented: hasSheet,
+                menuBarBody: "SSHHostsSettingsMenu"
+            )
             Button("Pull Request Review Prompt…") {
                 model.configurePullRequestReviewPromptInteractive()
             }

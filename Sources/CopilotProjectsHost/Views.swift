@@ -1175,7 +1175,15 @@ struct SessionBrowser: View {
                 }
                 Spacer(minLength: 0)
                 if let project = model.selectedProject {
-                    SessionCreationButtons(model: model, project: project)
+                    SessionCreationButtons(model: model, shown: .init(
+                        projectId: project.id,
+                        defaultHostId: project.defaultHostId,
+                        hosts: model.availableHosts,
+                        closedItems: model.recentlyClosedSessionItems(forProjectId: project.id),
+                        autoDiscoverSSHHosts: model.menuState.snapshot.autoDiscoverSSHHosts,
+                        manualSSHHosts: model.menuState.snapshot.manualSSHHosts
+                    ))
+                    .equatable()
                 }
             }
             .padding(.horizontal, 10)
@@ -1378,13 +1386,27 @@ private struct SessionList: View {
     }
 }
 
-private struct SessionCreationButtons: View {
-    @ObservedObject var model: AppModel
-    let project: Project
+private struct SessionCreationButtons: View, Equatable {
+    /// Everything the options menu shows. SwiftUI rewrites an open menu's items each time the
+    /// body that holds the menu runs, and AppKit then closes the submenu that is open, so the
+    /// body runs only when one of these changes.
+    struct Shown: Equatable {
+        let projectId: String
+        let defaultHostId: String?
+        let hosts: [RemoteHostInfo]
+        let closedItems: [RemoteRecentlyClosedSession]
+        let autoDiscoverSSHHosts: Bool
+        let manualSSHHosts: [RemoteHostInfo]
+    }
+
+    let model: AppModel
+    let shown: Shown
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.shown == rhs.shown }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { model.addCopilotSessionInteractive(toProjectId: project.id) } label: {
+            Button { model.addCopilotSessionInteractive(toProjectId: shown.projectId) } label: {
                 Image(systemName: "plus")
                     .font(.caption)
                     .frame(width: 24, height: 22)
@@ -1397,47 +1419,46 @@ private struct SessionCreationButtons: View {
 
             Menu {
                 Button("Start with Prompt…") {
-                    model.addCopilotSessionInteractive(toProjectId: project.id, withPrompt: true)
+                    model.addCopilotSessionInteractive(toProjectId: shown.projectId, withPrompt: true)
                 }
-                Button("New Terminal") { model.addSession(toProjectId: project.id) }
+                Button("New Terminal") { model.addSession(toProjectId: shown.projectId) }
                 Button("Review Pull Request…", systemImage: "checkmark.shield") {
-                    model.addAdversarialReviewSessionInteractive(toProjectId: project.id)
+                    model.addAdversarialReviewSessionInteractive(toProjectId: shown.projectId)
                 }
-                let projectClosedItems = model.recentlyClosedSessionItems(forProjectId: project.id)
-                if !projectClosedItems.isEmpty {
+                if !shown.closedItems.isEmpty {
                     Divider()
                     Menu("Recently Closed Sessions") {
                         Button("Reopen Last Closed Session") {
-                            _ = model.reopenClosedSession(inProjectId: project.id)
+                            _ = model.reopenClosedSession(inProjectId: shown.projectId)
                         }
                         Divider()
-                        ForEach(projectClosedItems) { item in
+                        ForEach(shown.closedItems) { item in
                             Button(item.title) {
                                 _ = model.reopenClosedSession(id: item.id)
                             }
                         }
                     }
                 }
-                if model.availableHosts.count > 1 || project.defaultHostId != nil {
+                if shown.hosts.count > 1 || shown.defaultHostId != nil {
                     Divider()
-                    ForEach(model.availableHosts) { host in
+                    ForEach(shown.hosts) { host in
                         Menu("Run on \(host.displayName)") {
                             Button("New Copilot Session") {
-                                model.addCopilotSessionInteractive(toProjectId: project.id, hostId: host.id)
+                                model.addCopilotSessionInteractive(toProjectId: shown.projectId, hostId: host.id)
                             }
                             Button("Start with Prompt…") {
                                 model.addCopilotSessionInteractive(
-                                    toProjectId: project.id,
+                                    toProjectId: shown.projectId,
                                     withPrompt: true,
                                     hostId: host.id
                                 )
                             }
                             Button("New Terminal") {
-                                model.addSession(toProjectId: project.id, hostId: host.id)
+                                model.addSession(toProjectId: shown.projectId, hostId: host.id)
                             }
                             Button("Review Pull Request…") {
                                 model.addAdversarialReviewSessionInteractive(
-                                    toProjectId: project.id,
+                                    toProjectId: shown.projectId,
                                     hostId: host.id
                                 )
                             }
@@ -1445,10 +1466,10 @@ private struct SessionCreationButtons: View {
                     }
                     Divider()
                     Menu("Default Host") {
-                        let currentHostId = model.effectiveHostId(forProjectId: project.id)
-                        ForEach(model.availableHosts) { host in
+                        let currentHostId = model.effectiveHostId(forProjectId: shown.projectId)
+                        ForEach(shown.hosts) { host in
                             Button {
-                                model.setProjectDefaultHost(project.id, hostId: host.id)
+                                model.setProjectDefaultHost(shown.projectId, hostId: host.id)
                             } label: {
                                 if currentHostId.caseInsensitiveCompare(host.id) == .orderedSame {
                                     Label(host.displayName, systemImage: "checkmark")
@@ -1462,14 +1483,16 @@ private struct SessionCreationButtons: View {
                 Divider()
                 Menu("Fleet Actions") {
                     Button("Restart Idle Sessions") {
-                        model.restartIdleSessions(inProjectId: project.id)
+                        model.restartIdleSessions(inProjectId: shown.projectId)
                     }
                     Button("Mark All Sessions as Read") {
-                        model.markAllSessionsRead(inProjectId: project.id)
+                        model.markAllSessionsRead(inProjectId: shown.projectId)
                     }
                 }
                 Divider()
-                SSHHostsSettingsMenu(model: model)
+                SSHHostsSettingsMenu(
+                    model: model, autoDiscover: shown.autoDiscoverSSHHosts, manualHosts: shown.manualSSHHosts
+                )
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.caption2)
