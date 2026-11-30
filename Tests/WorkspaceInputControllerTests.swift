@@ -730,8 +730,8 @@ final class WorkspaceInputControllerTests: XCTestCase {
             }
             /// Delivers Return as the app's key monitor does: the handler first, then
             /// the window. True when the handler consumed the key.
-            @MainActor func pressReturn(_ modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
-                let passed = input.handleKeyDown(try key("\r", code: 36, modifiers: modifiers, in: window))
+            @MainActor func pressReturn(_ modifiers: NSEvent.ModifierFlags = [], code: UInt16 = 36) throws -> Bool {
+                let passed = input.handleKeyDown(try key("\r", code: code, modifiers: modifiers, in: window))
                 if let passed { window.sendEvent(passed) }
                 settle()
                 return passed == nil
@@ -761,7 +761,8 @@ final class WorkspaceInputControllerTests: XCTestCase {
             _ = try type("4", into: count)
             _ = try type("alpha", into: summary)
             XCTAssertTrue(try pressReturn(.shift))
-            XCTAssertEqual(summary.stringValue, "alpha\n")
+            XCTAssertTrue(try pressReturn(.shift, code: 76))
+            XCTAssertEqual(summary.stringValue, "alpha\n\n")
             XCTAssertEqual(answers, 0)
             XCTAssertTrue(window.makeFirstResponder(count))
             XCTAssertFalse(try pressReturn(.shift))

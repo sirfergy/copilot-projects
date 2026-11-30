@@ -263,7 +263,8 @@ final class WorkspaceInputController: ObservableObject {
         clearNumberHint()
         // AppKit has no binding for Shift-Return, so it runs Return's, which submits a text field.
         // In a field that wraps, insert the line break Option-Return inserts.
-        if event.keyCode == 36, mods == .shift,
+        // While an input method is composing, the key is left to it.
+        if event.keyCode == 36 || event.keyCode == 76, mods == .shift,
            let editor = event.window?.firstResponder as? NSTextView,
            (editor.delegate as? NSTextField)?.cell?.wraps == true, !editor.hasMarkedText() {
             editor.insertNewlineIgnoringFieldEditor(nil)
