@@ -44,7 +44,7 @@ Copilot has not taken yet. In the view you can:
 - **Answer a question** by its choices, a text field, or a form. When Copilot's
   `ask_user` question is answered, the answer becomes the next turn.
 - **Send a message** that steers the running task or queues after it, and attach
-  screenshots or text files to it.
+  screenshots or text files to it. Return sends it; `⇧Return` or `⌥Return` adds a line.
 - **Send a queued message now, or take it back**, with **Send now** and **Take back**
   on a message marked **Queued**; see [Command-line access](#command-line-access) for
   what each does and its limits.
