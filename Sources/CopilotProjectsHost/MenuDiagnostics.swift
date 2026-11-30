@@ -14,7 +14,6 @@ enum MenuDiagnostics {
     private static var isTracking = false
     private static var idlePublishes = 0
     private static var idleBodies = 0
-    private static var stacksLeft = 0
     /// Item changes of this run-loop pass by menu, named by the item indexes that lead to
     /// it from the menu bar: added, removed, changed, and its place in first-seen order.
     private static var rebuilds: [String: [Int]] = [:]
@@ -38,7 +37,6 @@ enum MenuDiagnostics {
         isTracking = true
         idlePublishes = 0
         idleBodies = 0
-        stacksLeft = 6
     }
 
     /// After the app handled a tracking notification, of any menu.
@@ -79,12 +77,8 @@ enum MenuDiagnostics {
         guard root === NSApp.mainMenu else { return }
         let key = path.isEmpty ? "-" : path.joined(separator: "/")
         if rebuilds.isEmpty { DispatchQueue.main.async { flushRebuilds() } }
-        // The stack names the AppKit call that made a menu rebuild its items. Opening a
-        // menu or a submenu rebuilds too, so a tracking gets more than one.
-        if rebuilds[key] == nil, !path.isEmpty, stacksLeft > 0 {
-            stacksLeft -= 1
-            logStack("rebuild stack", skip: 3, count: 32)
-        }
+        // The stack of a menu's first change in a pass names what made it change its items.
+        if rebuilds[key] == nil { logStack("rebuild stack", skip: 3, count: 32) }
         let order = rebuilds.count
         rebuilds[key, default: [0, 0, 0, order]][kind] += 1
     }
