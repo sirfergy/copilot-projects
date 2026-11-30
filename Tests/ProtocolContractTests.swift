@@ -183,6 +183,22 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertNil(snapshot.droppedTurns)
     }
 
+    func testTranscriptImagesSayWhereTheyBelong() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let turns = try decoder.decode(
+            TranscriptSnapshot.self,
+            from: ProtocolFixtures.data(named: "transcript-images")
+        ).turns
+        // The prompt's image and the tool's are placed by the client, outside the timeline.
+        XCTAssertEqual(turns[0].images?.map(\.isPromptAttachment), [true, nil])
+        XCTAssertEqual(turns[0].images?.map(\.toolCallId), [nil, "call-view"])
+        XCTAssertEqual(turns[0].images?.map(\.contentVersionText), ["18446744073709551614", "18446744073709551613"])
+        XCTAssertTrue(turns[0].timelineItems().isEmpty)
+        // An image the terminal drew names no place and stays in the timeline.
+        XCTAssertEqual(turns[1].timelineItems().map(\.id), ["image-42"])
+    }
+
     func testTranscriptDroppedTurnsAreOptionalAndNeverBreakTheTranscript() throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

@@ -466,7 +466,9 @@ final class NativeTranscriptImageTests: XCTestCase {
             sessionId: appSessionId,
             epoch: 3,
             budget: RemoteKittyImageCaptureBudget(),
-            now: { t1.addingTimeInterval(5) }
+            // During the second turn, whose only image in the log cannot be read: a turn that
+            // shows an image from the log does not show the terminal's.
+            now: { t2.addingTimeInterval(5) }
         )
         transmit(capture, data: terminalPNG)
 
@@ -475,7 +477,9 @@ final class NativeTranscriptImageTests: XCTestCase {
             snapshot: snapshot,
             copilotHome: tempRoot.path
         )
-        let turns = TranscriptImageAssociation.attach(images: capture.retainedImageMetadata(), to: snapshot).turns
+        let turns = TranscriptImageAssociation.attach(
+            images: capture.retainedImageMetadata(), logImages: promptAttachments, to: snapshot
+        ).turns
 
         defer {
             UserDefaults.standard.removeObject(forKey: TranscriptDrawer.fullWidthTranscriptKey)
@@ -956,170 +960,89 @@ final class NativeTranscriptImageTests: XCTestCase {
         XCTAssertEqual(afterExact5MReuse.items(forTurnId: "turn-4", sessionId: appSessionId, copilotSessionId: copilotSessionId).map(\.data), [exactFiveMiB])
     }
 
-    func testTimelineItemsHidesMatchingPromptAttachmentAndKeepsDifferentOrOtherTurnImages() throws {
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("prompt-dedupe-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let copilotSessionId = UUID().uuidString.lowercased()
-        let sessionDir = tempRoot
-            .appendingPathComponent("session-state", isDirectory: true)
-            .appendingPathComponent(copilotSessionId, isDirectory: true)
-        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
-
-        let t1 = ISO8601DateFormatter().date(from: "2026-11-06T12:00:00Z")!
-        let t2 = ISO8601DateFormatter().date(from: "2026-11-06T12:05:00Z")!
-        let t3 = ISO8601DateFormatter().date(from: "2026-11-06T12:10:00Z")!
-
+    func testATurnShowsTheTerminalsImagesOnlyWhenTheEventLogHoldsNoneForIt() throws {
+        let session = try makeToolImageSession()
         let promptPNG = remoteKittyTestPNGBytes(width: 240, height: 120)
-        let differentPNG = remoteKittyTestPNGBytes(width: 180, height: 90)
-
-        func makeScreenshotPNG(width: Int, height: Int, changedLine: Bool = false) throws -> Data {
-            let rep = try XCTUnwrap(
-                NSBitmapImageRep(
-                    bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-                )
-            )
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            NSColor(calibratedWhite: 0.14, alpha: 1).setFill()
-            NSBezierPath(rect: NSRect(x: 0, y: 0, width: width, height: height)).fill()
-            NSColor(calibratedWhite: 0.30, alpha: 1).setFill()
-            NSBezierPath(rect: NSRect(x: 0, y: 0, width: width, height: max(8, height / 8))).fill()
-            if changedLine {
-                NSColor(calibratedWhite: 0.90, alpha: 1).setFill()
-                NSBezierPath(rect: NSRect(x: width / 8, y: height / 2, width: width / 3, height: max(6, height / 36))).fill()
-            }
-            NSGraphicsContext.restoreGraphicsState()
-            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let toolJPEG = try Self.makeSolidJPEG(width: 90, height: 60, color: .systemGreen)
+        func prompt(_ turnId: String, asset: String?) -> String {
+            let attachments = asset.map {
+                #","attachments":[{"type":"blob","assetId":"\#($0)","displayName":"shot.png","mimeType":"image/png"}]"#
+            } ?? ""
+            return #"{"type":"user.message","id":"\#(turnId)","data":{"content":"Look"\#(attachments)}}"#
         }
-
-        let retinaPromptPNG = try makeScreenshotPNG(width: 1_230, height: 436)
-        let downscaledEchoPNG = try makeScreenshotPNG(width: 896, height: 318)
-        let oneLineChangedPNG = try makeScreenshotPNG(width: 896, height: 318, changedLine: true)
-        let differentAspectPNG = try makeScreenshotPNG(width: 896, height: 360)
-
-        let events = [
-            #"{"type":"user.message","id":"turn-1","timestamp":"2026-11-06T12:00:00Z","data":{"content":"Turn 1 with duplicate attachments","attachments":[{"type":"blob","mimeType":"image/png","data":"\#(promptPNG.base64EncodedString())"},{"type":"blob","mimeType":"image/png","data":"\#(promptPNG.base64EncodedString())"}]}}"#,
-            #"{"type":"user.message","id":"turn-2","timestamp":"2026-11-06T12:05:00Z","data":{"content":"Turn 2 without prompt attachment","attachments":[]}}"#,
-            #"{"type":"user.message","id":"turn-3","timestamp":"2026-11-06T12:10:00Z","data":{"content":"Turn 3 with Retina prompt screenshot","attachments":[{"type":"blob","mimeType":"image/png","data":"\#(retinaPromptPNG.base64EncodedString())"}]}}"#,
-        ].joined(separator: "\n") + "\n"
-        try events.write(
-            to: sessionDir.appendingPathComponent("events.jsonl", isDirectory: false),
-            atomically: true,
-            encoding: .utf8
+        try Self.write([
+            Self.assetLine("sha256:prompt", promptPNG),
+            Self.assetLine("sha256:tool", toolJPEG, mimeType: "image/jpeg"),
+            prompt("turn-1", asset: "sha256:prompt"),
+            Self.toolImageLine("call-view", ["sha256:tool"]),
+            prompt("turn-2", asset: nil),
+            prompt("turn-3", asset: "sha256:not-in-the-file"),
+        ], to: session.events)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func turn(_ index: Int, tools: [String] = []) -> TranscriptTurn {
+            TranscriptTurn(
+                id: "turn-\(index)",
+                startedAt: start.addingTimeInterval(Double(index) * 100),
+                endedAt: start.addingTimeInterval(Double(index) * 100 + 50),
+                kind: "foreground",
+                userContent: "Look",
+                assistantMessages: [],
+                tools: tools.map { TranscriptTool(id: $0, name: "view", title: "shot.jpg", success: true) },
+                isAborted: false
+            )
+        }
+        let snapshot = Self.toolSnapshot(session.copilotSessionId, [turn(1, tools: ["call-view"]), turn(2), turn(3)])
+        let appSessionId = "desktop-one-copy"
+        let logImages = TranscriptPromptAttachments.load(
+            sessionId: appSessionId, snapshot: snapshot, copilotHome: session.home.path
         )
 
-        var currentNow = t1.addingTimeInterval(0.2)
-        let appSessionId = "desktop-dedupe-session"
+        // The terminal drew an image of its own during each turn.
+        var now = start
         let capture = RemoteKittyImageCapture(
-            sessionId: appSessionId,
-            epoch: 7,
-            budget: RemoteKittyImageCaptureBudget(),
-            now: { currentNow }
+            sessionId: appSessionId, epoch: 7, budget: RemoteKittyImageCaptureBudget(), now: { now }
         )
-        func ingest(id: UInt32, data: Data, at time: Date) {
-            currentNow = time
+        for index in 1 ... 3 {
+            now = start.addingTimeInterval(Double(index) * 100 + 1)
             capture.ingest(remoteKittyFrameBytes(
-                control: "a=T,f=100,t=d,U=1,i=\(id),q=2",
-                base64Payload: data.base64EncodedString()
+                control: "a=T,f=100,t=d,U=1,i=\(index),q=2",
+                base64Payload: remoteKittyTestPNGBytes(width: 8, height: 8).base64EncodedString()
             )[...])
         }
+        let captures = capture.retainedImageMetadata()
+        XCTAssertEqual(captures.map(\.imageId), [1, 2, 3])
+        let turns = TranscriptImageAssociation.attach(images: captures, logImages: logImages, to: snapshot).turns
 
-        // Turn 1: two identical attachments hide at most two pre-reply echoes (ids 10 and 11),
-        // keeping a third pre-reply same-byte capture (id 12), a different image (id 13),
-        // and a post-reply tool capture of the same bytes (id 14).
-        ingest(id: 10, data: promptPNG, at: t1.addingTimeInterval(0.1))
-        ingest(id: 11, data: promptPNG, at: t1.addingTimeInterval(0.2))
-        ingest(id: 12, data: promptPNG, at: t1.addingTimeInterval(0.3))
-        ingest(id: 13, data: differentPNG, at: t1.addingTimeInterval(1.0))
-        ingest(id: 14, data: promptPNG, at: t1.addingTimeInterval(3.0))
-        // Turn 2: the same image from Turn 1 is displayed in a later turn (id 15).
-        ingest(id: 15, data: promptPNG, at: t2.addingTimeInterval(1.0))
-        // Turn 3: downscaled copy of 1230x436 -> 896x318 (id 16) is hidden;
-        // near-identical 896x318 with one changed line (id 17) and different aspect ratio 896x360 (id 18) are kept.
-        ingest(id: 16, data: downscaledEchoPNG, at: t3.addingTimeInterval(0.15))
-        ingest(id: 17, data: oneLineChangedPNG, at: t3.addingTimeInterval(0.25))
-        ingest(id: 18, data: differentAspectPNG, at: t3.addingTimeInterval(0.35))
+        // Turn 1 gets the prompt's image and the tool's, each saying where it belongs, and not the
+        // terminal's. Their bytes are fetched by the id and version the ref carries.
+        let placed = try XCTUnwrap(turns[0].images)
+        XCTAssertEqual(placed.map(\.isPromptAttachment), [true, nil])
+        XCTAssertEqual(placed.map(\.toolCallId), [nil, "call-view"])
+        XCTAssertEqual(placed.map { $0.imageId >> 24 }, [1, 2])
+        XCTAssertEqual(placed.map { [$0.pixelWidth, $0.pixelHeight] }, [[240, 120], [90, 60]])
+        XCTAssertEqual(
+            placed.map { logImages.data(imageId: $0.imageId, version: $0.contentVersion) }, [promptPNG, toolJPEG]
+        )
+        XCTAssertNil(logImages.data(imageId: placed[0].imageId, version: placed[1].contentVersion))
+        XCTAssertTrue(turns[0].timelineItems().isEmpty)
 
-        let snapshot = TranscriptSnapshot(
-            schemaVersion: 4,
-            updatedAt: t3.addingTimeInterval(5),
-            copilotSessionId: copilotSessionId,
-            turns: [
-                TranscriptTurn(
-                    id: "turn-1",
-                    startedAt: t1,
-                    endedAt: t1.addingTimeInterval(5),
-                    kind: "foreground",
-                    userContent: "Turn 1",
-                    assistantMessages: [
-                        TranscriptAssistantMessage(id: "m1", timestamp: t1.addingTimeInterval(2.0), content: "Checked.")
-                    ],
-                    tools: [],
-                    isAborted: false
-                ),
-                TranscriptTurn(id: "turn-2", startedAt: t2, endedAt: t2.addingTimeInterval(5), kind: "foreground", userContent: "Turn 2", assistantMessages: [], tools: [], isAborted: false),
-                TranscriptTurn(id: "turn-3", startedAt: t3, endedAt: t3.addingTimeInterval(5), kind: "foreground", userContent: "Turn 3", assistantMessages: [], tools: [], isAborted: false),
-            ]
-        )
+        // Turn 2 has no image in the log and turn 3's could not be read: both show the terminal's.
+        XCTAssertEqual(turns[1].timelineItems().map(\.id), ["image-2"])
+        XCTAssertEqual(turns[2].timelineItems().map(\.id), ["image-3"])
 
-        let promptAttachments = TranscriptPromptAttachments.load(
-            sessionId: appSessionId,
-            snapshot: snapshot,
-            copilotHome: tempRoot.path
-        )
-        let attached = TranscriptImageAssociation.attach(
-            images: capture.retainedImageMetadata(),
-            to: snapshot
-        )
-
-        // Two identical attachments in one message keep their existing promptAttachments behavior.
-        let turn1Attachments = promptAttachments.items(
-            forTurnId: "turn-1", sessionId: appSessionId, copilotSessionId: copilotSessionId
-        )
-        XCTAssertEqual(turn1Attachments.map(\.data), [promptPNG, promptPNG])
-
-        // Turn 1 timeline: matching prompt echoes (ids 10, 11) are hidden; exhausted 3rd copy (id 12),
-        // different image (id 13), and post-reply tool image (id 14) are kept.
-        let turn1Timeline = TranscriptImageAssociation.timelineItems(
-            for: attached.turns[0], imageCapture: capture, promptAttachments: turn1Attachments
-        )
-        XCTAssertEqual(turn1Timeline.map(\.id), ["image-12", "image-13", "assistant-m1", "image-14"])
-
-        // Turn 2 timeline: same image in another turn (id 15) is kept.
-        let turn2Attachments = promptAttachments.items(
-            forTurnId: "turn-2", sessionId: appSessionId, copilotSessionId: copilotSessionId
-        )
-        let turn2Timeline = TranscriptImageAssociation.timelineItems(
-            for: attached.turns[1], imageCapture: capture, promptAttachments: turn2Attachments
-        )
-        XCTAssertEqual(turn2Timeline.map(\.id), ["image-15"])
-
-        // Turn 3 timeline: downscaled copy (id 16) is hidden; similar-with-one-changed-line (id 17)
-        // and different-aspect-ratio (id 18) are kept.
-        let turn3Attachments = promptAttachments.items(
-            forTurnId: "turn-3", sessionId: appSessionId, copilotSessionId: copilotSessionId
-        )
-        let turn3Timeline = TranscriptImageAssociation.timelineItems(
-            for: attached.turns[2], imageCapture: capture, promptAttachments: turn3Attachments
-        )
-        XCTAssertEqual(turn3Timeline.map(\.id), ["image-17", "image-18"])
-
-        // Updating imageId 16 with a new content version (now carrying the one-line-changed image)
-        // invalidates the cached signature for that imageId and shows the new version.
-        ingest(id: 16, data: oneLineChangedPNG, at: t3.addingTimeInterval(0.5))
-        let reattached = TranscriptImageAssociation.attach(
-            images: capture.retainedImageMetadata(),
-            to: snapshot
-        )
-        let updatedTurn3Timeline = TranscriptImageAssociation.timelineItems(
-            for: reattached.turns[2], imageCapture: capture, promptAttachments: turn3Attachments
-        )
-        XCTAssertEqual(updatedTurn3Timeline.map(\.id), ["image-17", "image-18", "image-16"])
+        // Another client reads the place from the response; a terminal image names none.
+        let response = try XCTUnwrap(TranscriptResponse.encodedResponse(
+            snapshot: snapshot, images: captures, logImages: logImages, limit: nil
+        ))
+        let wire = try XCTUnwrap(
+            (JSONSerialization.jsonObject(with: response) as? [String: Any])?["turns"] as? [[String: Any]]
+        ).map { $0["images"] as? [[String: Any]] ?? [] }
+        XCTAssertEqual(wire.map(\.count), [2, 1, 1])
+        XCTAssertEqual(wire[0][0]["isPromptAttachment"] as? Bool, true)
+        XCTAssertEqual(wire[0][1]["toolCallId"] as? String, "call-view")
+        XCTAssertNil(wire[0][1]["isPromptAttachment"])
+        XCTAssertNil(wire[1][0]["toolCallId"])
+        XCTAssertNil(wire[1][0]["isPromptAttachment"])
     }
 
     // MARK: - Images returned by tools
@@ -1451,5 +1374,164 @@ final class NativeTranscriptImageTests: XCTestCase {
         XCTAssertEqual(images("turn-1", fromTools: false), [big])
         XCTAssertEqual(images("turn-3", fromTools: true), Array(repeating: Optional(big), count: 6))
         XCTAssertEqual(images("turn-2", fromTools: true), [nil, nil])
+    }
+
+    // MARK: - Event-log images for another client
+
+    /// Publishes `snapshot` as `sessionId`'s transcript, the way the tracker leaves it.
+    private func publish(_ snapshot: TranscriptSnapshot, sessionId: String) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(snapshot).write(
+            to: URL(fileURLWithPath: Paths.transcriptSnapshotPath(sessionId: sessionId)), options: .atomic
+        )
+        try JSONSerialization.data(withJSONObject: [
+            "appSessionId": sessionId, "copilotSessionId": snapshot.copilotSessionId, "pid": Int(getpid()),
+        ]).write(to: URL(fileURLWithPath: Paths.transcriptOwnerPath(sessionId: sessionId)), options: .atomic)
+    }
+
+    private func toolRefs(
+        _ loaded: (snapshot: TranscriptSnapshot, images: TranscriptPromptAttachments)?
+    ) throws -> [TranscriptImageRef] {
+        let loaded = try XCTUnwrap(loaded)
+        return TranscriptImageAssociation.attach(images: [], logImages: loaded.images, to: loaded.snapshot)
+            .turns.flatMap { $0.images ?? [] }
+    }
+
+    func testRequestsFromAnotherClientReadOnlyWhatTheLogGainedAndFollowANewConversation() async throws {
+        Paths.ensureStateDir()
+        let session = try makeToolImageSession()
+        let appSessionId = UUID().uuidString
+        defer { SessionArtifacts.removeFiles(sessionId: appSessionId) }
+        let png = remoteKittyTestPNGBytes(width: 120, height: 60)
+        let jpeg = try Self.makeSolidJPEG(width: 90, height: 60, color: .systemGreen)
+        let firstAsset = Self.assetLine("sha256:first", png)
+        try Self.write([
+            firstAsset, Self.promptLine("turn-1"), Self.toolImageLine("call-first", ["sha256:first"]),
+        ], to: session.events)
+        let firstTurn = Self.toolTurn("turn-1", tools: ["call-first"])
+        try publish(Self.toolSnapshot(session.copilotSessionId, [firstTurn]), sessionId: appSessionId)
+
+        let held = RemoteLogImages(copilotHome: session.home.path)
+        let first = await held.load(sessionId: appSessionId)
+        let firstRef = try XCTUnwrap(try toolRefs(first).first)
+        XCTAssertEqual(first?.images.data(imageId: firstRef.imageId, version: firstRef.contentVersion), png)
+
+        // The log gains a turn. What was read is not read again: the first image's asset no longer
+        // decodes where it stood, and the ref a client already has still gets its bytes.
+        try Self.overwrite(firstAsset, with: Self.assetLine("sha256:first", Data(count: png.count)), in: session.events)
+        try Self.append([
+            Self.assetLine("sha256:second", jpeg, mimeType: "image/jpeg"),
+            Self.promptLine("turn-2"),
+            Self.toolImageLine("call-second", ["sha256:second"]),
+        ], to: session.events)
+        try publish(
+            Self.toolSnapshot(session.copilotSessionId, [firstTurn, Self.toolTurn("turn-2", tools: ["call-second"])]),
+            sessionId: appSessionId
+        )
+        let second = await held.load(sessionId: appSessionId)
+        let secondRefs = try toolRefs(second)
+        XCTAssertEqual(secondRefs.map(\.toolCallId), ["call-first", "call-second"])
+        XCTAssertEqual(secondRefs.first, firstRef)
+        XCTAssertEqual(
+            secondRefs.map { second?.images.data(imageId: $0.imageId, version: $0.contentVersion) }, [png, jpeg]
+        )
+
+        // After a restart nothing is held, and a ref a client kept names the same image.
+        let restarted = await RemoteLogImages(copilotHome: session.home.path).load(sessionId: appSessionId)
+        XCTAssertEqual(
+            restarted?.images.data(imageId: secondRefs[1].imageId, version: secondRefs[1].contentVersion), jpeg
+        )
+
+        // The tab moves to a new conversation, whose log is shorter than the one that is held.
+        let nextCopilotSessionId = UUID().uuidString.lowercased()
+        let nextEvents = session.home
+            .appendingPathComponent("session-state", isDirectory: true)
+            .appendingPathComponent(nextCopilotSessionId, isDirectory: true)
+        try FileManager.default.createDirectory(at: nextEvents, withIntermediateDirectories: true)
+        try Self.write([
+            Self.assetLine("sha256:next", png), Self.promptLine("turn-a"), Self.toolImageLine("call-next", ["sha256:next"]),
+        ], to: nextEvents.appendingPathComponent("events.jsonl", isDirectory: false))
+        try publish(
+            Self.toolSnapshot(nextCopilotSessionId, [Self.toolTurn("turn-a", tools: ["call-next"])]),
+            sessionId: appSessionId
+        )
+        let next = await held.load(sessionId: appSessionId)
+        let nextRef = try XCTUnwrap(try toolRefs(next).first)
+        XCTAssertEqual(nextRef.toolCallId, "call-next")
+        XCTAssertEqual(next?.images.data(imageId: nextRef.imageId, version: nextRef.contentVersion), png)
+        XCTAssertNil(next?.images.data(imageId: firstRef.imageId, version: firstRef.contentVersion))
+    }
+
+    func testImageRouteServesATerminalImageAndAnEventLogImageByTheRefATranscriptCarries() async throws {
+        Paths.ensureStateDir()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessionId = UUID().uuidString
+        defer { SessionArtifacts.removeFiles(sessionId: sessionId) }
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(
+            projects: [Project(
+                id: "pid", name: "Project", cwd: root.path,
+                sessions: [Session(id: sessionId, title: "Test Session", cwd: root.path)]
+            )],
+            selectedProjectId: "pid"
+        ))
+        let model = AppModel(
+            stateRepository: repository,
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            kittyImageDiskStore: RemoteKittyImageDiskStore(
+                root: root.appendingPathComponent("kitty-images", isDirectory: true)
+            )
+        )
+        let session = try makeToolImageSession()
+        let jpeg = try Self.makeSolidJPEG(width: 90, height: 60, color: .systemGreen)
+        try Self.write([
+            Self.assetLine("sha256:tool", jpeg, mimeType: "image/jpeg"),
+            Self.promptLine("turn-1"),
+            Self.toolImageLine("call-view", ["sha256:tool"]),
+        ], to: session.events)
+        try publish(
+            Self.toolSnapshot(session.copilotSessionId, [Self.toolTurn("turn-1", tools: ["call-view"])]),
+            sessionId: sessionId
+        )
+        func bridge() -> RemoteModelBridge {
+            RemoteModelBridge(model: model, logImages: RemoteLogImages(copilotHome: session.home.path))
+        }
+
+        // The terminal's own image, by the version the capture gave it.
+        let capture = try XCTUnwrap(model.controller(for: sessionId)).terminalView.kittyImageCapture
+        let png = remoteKittyTestPNGBytes(width: 8, height: 8)
+        transmit(capture, data: png)
+        let captured = try XCTUnwrap(capture.retainedImageMetadata().first)
+        let terminalImage = await bridge().terminalImageData(
+            sessionId: sessionId, imageId: captured.imageId, version: captured.version
+        )
+        XCTAssertEqual(terminalImage, .found(png))
+        let otherVersion = await bridge().terminalImageData(
+            sessionId: sessionId, imageId: captured.imageId, version: captured.version + 1
+        )
+        XCTAssertEqual(otherVersion, .absent)
+
+        // The log's image, by the ref the transcript carries, from a bridge that has read nothing yet.
+        let response = await bridge().transcript(sessionId: sessionId, limit: nil)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let ref = try XCTUnwrap(
+            decoder.decode(TranscriptSnapshot.self, from: try XCTUnwrap(response)).turns.first?.images?.first
+        )
+        XCTAssertEqual(ref.toolCallId, "call-view")
+        let logImage = await bridge().terminalImageData(
+            sessionId: sessionId, imageId: ref.imageId, version: ref.contentVersion
+        )
+        XCTAssertEqual(logImage, .found(jpeg))
+        let unknown = await bridge().terminalImageData(
+            sessionId: sessionId, imageId: ref.imageId, version: ref.contentVersion + 1
+        )
+        XCTAssertEqual(unknown, .absent)
     }
 }

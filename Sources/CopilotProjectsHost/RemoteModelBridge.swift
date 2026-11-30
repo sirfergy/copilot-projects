@@ -28,11 +28,13 @@ final class RemoteModelBridge: SessionHost {
     }
 
     private weak var model: AppModel?
+    private let logImages: RemoteLogImages
     private var cachedScreens: [String: CachedScreen] = [:]
     var cachedScreenCount: Int { cachedScreens.count }
 
-    init(model: AppModel) {
+    init(model: AppModel, logImages: RemoteLogImages = RemoteLogImages()) {
         self.model = model
+        self.logImages = logImages
     }
 
     func workspace() -> RemoteWorkspaceSnapshot? {
@@ -221,14 +223,13 @@ final class RemoteModelBridge: SessionHost {
         after cursor: TranscriptCursor?
     ) async -> Data? {
         let images = retainedImageMetadata(sessionId: sessionId) ?? []
-        return await Task.detached {
-            TranscriptResponse.encodedResponse(
-                sessionId: sessionId,
-                images: images,
-                limit: limit,
-                after: cursor
-            )
-        }.value
+        return await TranscriptResponse.encodedResponse(
+            sessionId: sessionId,
+            images: images,
+            logImages: logImages,
+            limit: limit,
+            after: cursor
+        )
     }
 
     func answerUserInput(
@@ -319,28 +320,25 @@ final class RemoteModelBridge: SessionHost {
         return model.resumeRemoteSearchSession(request)
     }
 
-    /// The exact retained PNG bytes for `(imageId, version)` in `sessionId`'s
-    /// terminal, or `nil` if the session, id, or exact version isn't (or is no
-    /// longer) available.
+    /// The exact bytes for `(imageId, version)`: a capture retained from `sessionId`'s
+    /// terminal, or an image its event log holds. `.notYet` while the terminal's captures
+    /// are still restoring from disk, or the transcript kept changing under the read: an
+    /// image a client already knows about is then not gone, and the client remembers
+    /// `.absent`.
     func terminalImageData(
         sessionId: String,
         imageId: UInt32,
         version: UInt64
-    ) -> Data? {
-        model?.controller(for: sessionId)?.terminalView.kittyImageCapture.imageData(
-            imageId: imageId,
-            version: version
-        )
-    }
-
-    /// True while `sessionId`'s durable Kitty-image restore is still
-    /// pending — used to answer an exact-image request with a retryable
-    /// status instead of a definitive 404 (see `RemoteGateway
-    /// .handleTerminalImage`), since a request for a version a client
-    /// already knows about from before an app relaunch could otherwise
-    /// briefly (and wrongly) look permanently gone until the restore
-    /// finishes replaying it.
-    func isRestoringImages(sessionId: String) -> Bool {
-        model?.controller(for: sessionId)?.terminalView.isRestoringImages ?? false
+    ) async -> TerminalImageData {
+        // A capture's id fits 24 bits. The id of an event-log image is above them.
+        guard imageId > 0xFF_FFFF else {
+            let view = model?.controller(for: sessionId)?.terminalView
+            if let data = view?.kittyImageCapture.imageData(imageId: imageId, version: version) {
+                return .found(data)
+            }
+            return view?.isRestoringImages == true ? .notYet : .absent
+        }
+        guard let loaded = await logImages.load(sessionId: sessionId) else { return .notYet }
+        return loaded.images.data(imageId: imageId, version: version).map(TerminalImageData.found) ?? .absent
     }
 }

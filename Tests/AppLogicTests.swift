@@ -3676,7 +3676,7 @@ final class AppLogicTests: XCTestCase {
     /// different conversation than the transcript on disk: nothing, until the two
     /// agree. The tracker replaces the marker before the new conversation's
     /// transcript lands, so the file still holds the conversation the tab left.
-    func testRemoteSnapshotShowsNothingUntilTheTranscriptMatchesItsOwner() throws {
+    func testRemoteSnapshotShowsNothingUntilTheTranscriptMatchesItsOwner() async throws {
         let sessionId = UUID().uuidString
         defer { SessionArtifacts.removeFiles(sessionId: sessionId) }
         Paths.ensureStateDir()
@@ -3723,12 +3723,10 @@ final class AppLogicTests: XCTestCase {
         // The same answer through the `/transcript` endpoint the bridge serves.
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let served = try decoder.decode(
-            TranscriptSnapshot.self,
-            from: try XCTUnwrap(TranscriptResponse.encodedResponse(
-                sessionId: sessionId, images: [], limit: nil, after: nil
-            ))
+        let response = await TranscriptResponse.encodedResponse(
+            sessionId: sessionId, images: [], logImages: RemoteLogImages(), limit: nil, after: nil
         )
+        let served = try decoder.decode(TranscriptSnapshot.self, from: try XCTUnwrap(response))
         XCTAssertEqual(served.copilotSessionId, "")
         XCTAssertTrue(served.turns.isEmpty)
 

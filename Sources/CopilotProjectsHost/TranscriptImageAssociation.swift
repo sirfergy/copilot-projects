@@ -32,9 +32,7 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
     struct Item: Equatable, Identifiable, Sendable {
         let identity: TranscriptImageIdentity
         let data: Data?
-        var contentHash: UInt64? = nil
         var pixelSize: CGSize? = nil
-        var grayscaleGrid: [UInt8]? = nil
         var toolCallId: String? = nil
         var id: TranscriptImageIdentity { identity }
     }
@@ -74,6 +72,12 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
             return []
         }
         return (fromTools ? toolItemsByTurnId : itemsByTurnId)[turnId] ?? []
+    }
+
+    /// The bytes of the image a ref names by `imageId` and `version`, when this load read it.
+    func data(imageId: UInt32, version: UInt64) -> Data? {
+        (Array(itemsByTurnId.values) + toolItemsByTurnId.values).joined()
+            .first { $0.identity.imageId == imageId && $0.identity.version == version }?.data
     }
 
     func hasWatchedFileChanges() -> Bool {
@@ -322,7 +326,7 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
             var inlineCache: (span: Span, attachments: [RawAttachment]?)?
             for (index, ref) in refs.enumerated() {
                 let cap = min(Self.maxBytesPerImage, remainingBudget)
-                let loaded: (data: Data, token: String, hash: UInt64, size: CGSize)? = autoreleasepool {
+                let loaded: (data: Data, token: String, size: CGSize)? = autoreleasepool {
                     if let id = ref.assetId,
                        let span = result.assetSpans[id],
                        let asset = Self.readValidatedAsset(
@@ -370,14 +374,9 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
                     | (fromTools ? 2 << 24 : 1 << 24)
                 let version = loaded.map { Self.fnv1a64("\(occurrenceKey)\0\($0.token)".utf8) | (1 << 63) }
                     ?? (Self.fnv1a64("\(occurrenceKey)\0missing".utf8) & ~(1 << 63))
-                // The grid is only read when a prompt image is matched against its terminal copy.
-                let isTranscoded = !fromTools
-                    && loaded.map { $0.data.starts(with: [0xFF, 0xD8]) || max($0.size.width, $0.size.height) > 896 } == true
                 items.append(Item(
                     identity: TranscriptImageIdentity(sessionId: sessionId, imageId: imageId, version: version),
-                    data: loaded?.data, contentHash: loaded?.hash, pixelSize: loaded?.size,
-                    grayscaleGrid: isTranscoded ? loaded.flatMap { Self.grayscaleGrid($0.data) } : nil,
-                    toolCallId: ref.toolCallId
+                    data: loaded?.data, pixelSize: loaded?.size, toolCallId: ref.toolCallId
                 ))
             }
             if !items.isEmpty {
@@ -460,7 +459,7 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
         payloadBytesBySpan: inout [Span: Int],
         decoder: JSONDecoder,
         maxBytes: Int
-    ) -> (data: Data, token: String, hash: UInt64, size: CGSize)? {
+    ) -> (data: Data, token: String, size: CGSize)? {
         let spanKey = id == nil ? Span(offset: span.offset, length: -1 - index) : span
         guard maxBytes > 0, (payloadBytesBySpan[spanKey] ?? 0) <= maxBytes else { return nil }
         func decodeLine() -> RawUserMessageEvent? {
@@ -502,16 +501,15 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
         else { return nil }
         payloadBytesBySpan[spanKey] = data.count
         guard data.count <= maxBytes, let size = Self.pixelSize(data) else { return nil }
-        let hash = Self.fnv1a64(data)
-        let token = "\(id ?? "inline"):\(span.offset):\(span.length):\(index):\(hash)"
-        return (data, token, hash, size)
+        let token = "\(id ?? "inline"):\(span.offset):\(span.length):\(index):\(Self.fnv1a64(data))"
+        return (data, token, size)
     }
 
     private static func readValidatedImage(
         atPath path: String,
         maxModifiedAt: Date,
         maxBytes: Int
-    ) -> (data: Data, token: String, hash: UInt64, size: CGSize)? {
+    ) -> (data: Data, token: String, size: CGSize)? {
         guard !path.isEmpty, maxBytes > 0 else { return nil }
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
@@ -529,26 +527,7 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
               let size = Self.pixelSize(buffer) else { return nil }
         let token = Self.statToken(st)
         guard Self.fileStatToken(atPath: path) == token else { return nil }
-        return (buffer, token, Self.fnv1a64(buffer), size)
-    }
-
-    static func grayscaleGrid(_ data: Data) -> [UInt8]? {
-        let side = 64
-        var buf = [UInt8](repeating: 0, count: side * side)
-        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 896,
-                  kCGImageSourceShouldCacheImmediately: true,
-              ] as CFDictionary),
-              let ctx = CGContext(
-                  data: &buf, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
-                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-              ) else { return nil }
-        ctx.interpolationQuality = .medium
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-        return buf
+        return (buffer, token, size)
     }
 
     private static func fileStatToken(atPath path: String) -> String {
@@ -561,7 +540,7 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
         "\(st.st_dev):\(st.st_ino):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
     }
 
-    static func fnv1a64(_ data: Data) -> UInt64 {
+    private static func fnv1a64(_ data: Data) -> UInt64 {
         data.withUnsafeBytes(fnv1a64)
     }
 
@@ -647,9 +626,15 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
     }
 }
 
-/// Pure association of currently-retained inline images to transcript turns.
+/// Pure association of images to transcript turns.
 ///
-/// An image is attached to the turn active at its retained content's origin —
+/// A turn gets the images the session's event log holds for its prompt and its
+/// tools, each marked with where it belongs. Only a turn the log holds no image
+/// for gets the terminal's captures: the terminal draws its own copy of a log
+/// image, re-encoded at the size of its cells, so the two cannot be told apart
+/// by their bytes and a turn with both would show one image twice.
+///
+/// A capture is attached to the turn active at its retained content's origin —
 /// the turn with the greatest `startedAt` that is still `<= displayedAt`.
 /// Unchanged, still-advertised retransmissions preserve that origin timestamp.
 /// This deliberately uses only `startedAt` (never `endedAt`), so the still-open
@@ -669,9 +654,11 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
 enum TranscriptImageAssociation {
     static func attach(
         images: [RemoteKittyImageCapture.RetainedImageInfo],
+        logImages: TranscriptPromptAttachments = TranscriptPromptAttachments(),
         to snapshot: TranscriptSnapshot
     ) -> TranscriptSnapshot {
         if images.isEmpty,
+           logImages.itemsByTurnId.isEmpty, logImages.toolItemsByTurnId.isEmpty,
            snapshot.turns.allSatisfy({ $0.images == nil }),
            (snapshot.droppedTurns ?? []).allSatisfy({ $0.images == nil }) {
             return snapshot
@@ -704,7 +691,21 @@ enum TranscriptImageAssociation {
         var droppedTurns: [TranscriptTurn] = []
         for (index, entry) in timeline.enumerated() {
             let turn = entry.turn
-            let refs: [TranscriptImageRef]? = byTurn[index].map { perImage in
+            // An image whose bytes were not read has no ref: there is nothing to fetch.
+            let logRefs = [false, true].flatMap { fromTools in
+                logImages.items(
+                    forTurnId: turn.id, sessionId: logImages.sessionId,
+                    copilotSessionId: snapshot.copilotSessionId, fromTools: fromTools
+                ).filter { $0.data != nil }.map {
+                    TranscriptImageRef(
+                        imageId: $0.identity.imageId, contentVersion: $0.identity.version,
+                        pixelWidth: $0.pixelSize.map { Int($0.width) },
+                        pixelHeight: $0.pixelSize.map { Int($0.height) },
+                        toolCallId: $0.toolCallId, isPromptAttachment: fromTools ? nil : true
+                    )
+                }
+            }
+            let refs: [TranscriptImageRef]? = !logRefs.isEmpty ? logRefs : byTurn[index].map { perImage in
                 perImage.values
                     .sorted {
                         if $0.displayedAt != $1.displayedAt { return $0.displayedAt < $1.displayedAt }
@@ -806,55 +807,5 @@ enum TranscriptImageAssociation {
             return nil
         }
         return index
-    }
-
-    @MainActor private static var capturedImageHashes: [TranscriptImageIdentity: (hash: UInt64, grid: [UInt8]?)] = [:]
-
-    @MainActor static func timelineItems(
-        for turn: TranscriptTurn,
-        imageCapture: RemoteKittyImageCapture?,
-        promptAttachments: [TranscriptPromptAttachments.Item]
-    ) -> [TranscriptTurnTimelineItem] {
-        let items = turn.timelineItems(includingBlankAssistantMessages: true)
-        var remaining = promptAttachments.filter { $0.data != nil }
-        guard let imageCapture, !remaining.isEmpty else { return items }
-        return items.filter { item in
-            guard case .image(let img) = item, img.afterAssistantMessageId == nil,
-                  let data = imageCapture.imageData(imageId: img.imageId, version: img.contentVersion)
-            else { return true }
-            let id = TranscriptImageIdentity(
-                sessionId: imageCapture.sessionId, imageId: img.imageId, version: img.contentVersion
-            )
-            var sig = capturedImageHashes[id] ?? {
-                capturedImageHashes = capturedImageHashes.filter { $0.key.sessionId != id.sessionId || $0.key.imageId != id.imageId }
-                if capturedImageHashes.count >= 64 { capturedImageHashes.removeAll(keepingCapacity: true) }
-                let entry = (hash: TranscriptPromptAttachments.fnv1a64(data), grid: nil as [UInt8]?)
-                capturedImageHashes[id] = entry
-                return entry
-            }()
-            if let i = remaining.firstIndex(where: { ($0.contentHash ?? $0.data.map(TranscriptPromptAttachments.fnv1a64)) == sig.hash }) {
-                remaining.remove(at: i)
-                return false
-            }
-            guard let kw = img.pixelWidth, let kh = img.pixelHeight, kw > 0, kh > 0,
-                  let i = remaining.firstIndex(where: { att in
-                      guard let d = att.data, let sz = att.pixelSize ?? TranscriptPromptAttachments.pixelSize(d) else { return false }
-                      let pw = Int(sz.width), ph = Int(sz.height)
-                      let sized = (d.starts(with: [0xFF, 0xD8]) && pw <= 896 && ph <= 896 && kw == pw && kh == ph)
-                          || ((pw > 896 || ph > 896) && (894...896).contains(max(kw, kh)) && kw <= pw && kh <= ph
-                              && abs(pw * kh - ph * kw) <= max(pw, ph))
-                      guard sized, let ag = att.grayscaleGrid ?? TranscriptPromptAttachments.grayscaleGrid(d) else { return false }
-                      if sig.grid == nil {
-                          sig.grid = TranscriptPromptAttachments.grayscaleGrid(data)
-                          capturedImageHashes[id] = sig
-                      }
-                      guard let cg = sig.grid, cg.count == ag.count else { return false }
-                      let diffs = zip(ag, cg).map { abs(Int($0) - Int($1)) }
-                      return diffs.reduce(0, +) <= ag.count * 3 / 2 && (diffs.max() ?? 0) <= 16
-                  })
-            else { return true }
-            remaining.remove(at: i)
-            return false
-        }
     }
 }
