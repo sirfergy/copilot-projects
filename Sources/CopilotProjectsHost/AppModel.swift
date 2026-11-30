@@ -1510,13 +1510,16 @@ final class AppModel: ObservableObject {
                 }
                 let composer = CopilotPromptComposer(
                     availableHosts: hosts,
-                    selectedHostId: initialHostId
+                    selectedHostId: initialHostId,
+                    promptTemplates: PromptTemplates.load(from: defaults)
                 )
                 let outcome = composer.run { prompt in
                     try self.addCopilotSession(
                         toProjectId: pid,
                         initialPrompt: prompt,
-                        hostId: composer.selectedHostId
+                        hostId: composer.selectedHostId,
+                        promptTemplate: composer.selectedPromptTemplate?.name,
+                        autopilot: composer.startsInAutopilot
                     )
                 }
                 if outcome == .newTerminal, !isTerminating {
@@ -1548,7 +1551,9 @@ final class AppModel: ObservableObject {
     func addCopilotSession(
         toProjectId pid: String,
         initialPrompt: String? = nil,
-        hostId: String? = nil
+        hostId: String? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false
     ) throws -> String {
         // Revalidate after the composer: its modal run loop permits project changes.
         let executable = try copilotSessionExecutable(toProjectId: pid, hostId: hostId)
@@ -1572,6 +1577,13 @@ final class AppModel: ObservableObject {
         let prompt = initialPrompt?
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+        // The session shows the prompt it was given; its template goes to Copilot with it.
+        var launchPrompt = prompt
+        if let promptTemplate, let prompt {
+            launchPrompt = try PromptTemplates.prompt(
+                named: promptTemplate, goal: prompt, in: PromptTemplates.load(from: defaults)
+            ).get()
+        }
         let sessionHostId = resolvedHost.isLocal ? nil : resolvedHost.id
         let session = Session(
             title: "Copilot",
@@ -1584,7 +1596,7 @@ final class AppModel: ObservableObject {
         projects[pi].selectedSessionId = session.id
         // No modal or suspension between appending and creating the launch controller:
         // a view update must not lazily create a plain shell for this tab.
-        launchSession(session.id, executable: executable, initialPrompt: prompt)
+        launchSession(session.id, executable: executable, initialPrompt: launchPrompt, autopilot: autopilot)
         if remoteSessionLauncher == nil, controllers[session.id]?.terminalView.process?.running != true {
             controllers[session.id] = nil
             projects[pi].sessions.removeAll { $0.id == session.id }

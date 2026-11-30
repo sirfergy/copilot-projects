@@ -1026,13 +1026,20 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     let availableHosts: [RemoteHostInfo]
     private(set) var selectedHostId: String?
     private var hostPopUpButton: NSPopUpButton?
+    /// The saved template the prompt follows, or nil for none. The pop-up is there
+    /// when a template is saved.
+    private(set) var selectedPromptTemplate: PromptTemplate?
+    private(set) var promptTemplatePopUpButton: NSPopUpButton?
+    let autopilotCheckbox = NSButton(checkboxWithTitle: "Start in autopilot", target: nil, action: nil)
+    var startsInAutopilot: Bool { autopilotCheckbox.state == .on }
     private let instructions = "Write the first prompt for an interactive Copilot session. "
         + "Return adds a line; Command-Return starts Copilot. "
         + "If startup fails, use the tab's Copy Starting Prompt menu before closing the tab or quitting."
 
     init(
         availableHosts: [RemoteHostInfo] = [.local],
-        selectedHostId: String? = nil
+        selectedHostId: String? = nil,
+        promptTemplates: [PromptTemplate] = []
     ) {
         self.availableHosts = availableHosts
         self.selectedHostId = selectedHostId ?? availableHosts.first?.id
@@ -1056,12 +1063,15 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         let hasRemoteSelection = self.selectedHostId.map {
             $0.caseInsensitiveCompare(RemoteHostInfo.localId) != .orderedSame
         } == true
-        if availableHosts.count > 1 || hasRemoteSelection {
-            let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 214))
-            let label = NSTextField(labelWithString: "Host:")
+        // The rows above the prompt, top first: each a label and its pop-up, or the checkbox.
+        var rows: [[NSView]] = []
+        func label(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-            label.frame = NSRect(x: 0, y: 188, width: 40, height: 20)
-            let popUp = NSPopUpButton(frame: NSRect(x: 44, y: 186, width: 220, height: 24), pullsDown: false)
+            return label
+        }
+        if availableHosts.count > 1 || hasRemoteSelection {
+            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
             for host in availableHosts {
                 let title = host.isLocal ? host.displayName : "\(host.displayName) (\(host.sshTarget ?? host.id))"
                 popUp.addItem(withTitle: title)
@@ -1081,14 +1091,36 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
             popUp.action = #selector(hostSelectionChanged(_:))
             popUp.setAccessibilityLabel("Execution host")
             self.hostPopUpButton = popUp
-            scrollView.frame = NSRect(x: 0, y: 0, width: 440, height: 180)
-            container.addSubview(label)
-            container.addSubview(popUp)
-            container.addSubview(scrollView)
-            alert.accessoryView = container
-        } else {
-            alert.accessoryView = scrollView
+            rows.append([label("Host:"), popUp])
         }
+        if !promptTemplates.isEmpty {
+            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+            popUp.addItem(withTitle: "None")
+            for template in promptTemplates {
+                popUp.addItem(withTitle: template.name)
+                popUp.lastItem?.representedObject = template
+            }
+            popUp.target = self
+            popUp.action = #selector(promptTemplateChanged(_:))
+            popUp.setAccessibilityLabel("Prompt template")
+            self.promptTemplatePopUpButton = popUp
+            rows.append([label("Template:"), popUp])
+        }
+        rows.append([autopilotCheckbox])
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 184 + 30 * rows.count))
+        for (index, row) in rows.reversed().enumerated() {
+            let y = CGFloat(186 + 30 * index)
+            if row.count == 2 {
+                row[0].frame = NSRect(x: 0, y: y + 2, width: 64, height: 20)
+                row[1].frame = NSRect(x: 68, y: y, width: 220, height: 24)
+            } else {
+                row[0].frame = NSRect(x: 0, y: y, width: 440, height: 24)
+            }
+            row.forEach(container.addSubview)
+        }
+        scrollView.frame = NSRect(x: 0, y: 0, width: 440, height: 180)
+        container.addSubview(scrollView)
+        alert.accessoryView = container
         alert.window.initialFirstResponder = textView
         updateValidation()
     }
@@ -1097,6 +1129,11 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         if let hostId = sender.selectedItem?.representedObject as? String {
             selectedHostId = hostId
         }
+    }
+
+    @objc private func promptTemplateChanged(_ sender: NSPopUpButton) {
+        selectedPromptTemplate = sender.selectedItem?.representedObject as? PromptTemplate
+        updateValidation()
     }
 
     /// Plain-text prompt editor shared by the starting-prompt composer and the
@@ -1133,11 +1170,17 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     }
 
     private func updateValidation() {
-        let valid = SessionInputValidation.isValidPrompt(textView.string)
+        // A template and the prompt after it share one prompt's size.
+        let valid = SessionInputValidation.isValidPrompt(textView.string) && (selectedPromptTemplate.map {
+            SessionInputValidation.isValidPrompt(PromptTemplates.prompt($0, goal: textView.string))
+        } ?? true)
+        let limit = selectedPromptTemplate.map(PromptTemplates.goalBytes(with:))
+            ?? SessionInputValidation.maximumPromptBytes
         alert.buttons[0].isEnabled = valid
         alert.informativeText = valid || textView.string.isEmpty
             ? instructions
-            : "Enter a nonempty prompt of at most 8,192 UTF-8 bytes, without terminal control characters."
+            : "Enter a nonempty prompt of at most \(limit.formatted(.number.locale(Locale(identifier: "en_US")))) "
+                + "UTF-8 bytes, without terminal control characters."
     }
 
     func run(

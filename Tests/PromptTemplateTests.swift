@@ -159,6 +159,101 @@ final class PromptTemplateTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: PromptTemplates.defaultsKey))
     }
 
+    func testPromptFormOffersTheTemplatesAndAutopilotAndLimitsThePromptToTheTemplatesRoom() throws {
+        // With no template saved there is no pop-up; autopilot is always offered, and starts off.
+        let bare = CopilotPromptComposer()
+        XCTAssertNil(bare.promptTemplatePopUpButton)
+        XCTAssertFalse(bare.startsInAutopilot)
+        XCTAssertTrue(bare.autopilotCheckbox.isDescendant(of: try XCTUnwrap(bare.alert.accessoryView)))
+
+        let big = PromptTemplate(
+            name: "Big", text: String(repeating: "a", count: SessionInputValidation.maximumPromptBytes - 12))
+        let composer = CopilotPromptComposer(promptTemplates: [orchestrator, big])
+        let popUp = try XCTUnwrap(composer.promptTemplatePopUpButton)
+        XCTAssertEqual(popUp.itemTitles, ["None", "Orchestrator", "Big"])
+        XCTAssertEqual(popUp.titleOfSelectedItem, "None")
+        XCTAssertNil(composer.selectedPromptTemplate)
+        XCTAssertTrue(composer.alert.window.initialFirstResponder === composer.textView)
+
+        func choose(_ title: String) {
+            popUp.selectItem(withTitle: title)
+            _ = popUp.sendAction(popUp.action, to: popUp.target)
+        }
+        func type(_ text: String) {
+            composer.textView.string = text
+            composer.textDidChange(Notification(name: NSText.didChangeNotification))
+        }
+        type("12345678901")
+        XCTAssertTrue(composer.alert.buttons[0].isEnabled)
+        // Big leaves a prompt ten bytes.
+        choose("Big")
+        XCTAssertEqual(composer.selectedPromptTemplate, big)
+        XCTAssertFalse(composer.alert.buttons[0].isEnabled)
+        XCTAssertEqual(
+            composer.alert.informativeText,
+            "Enter a nonempty prompt of at most 10 UTF-8 bytes, without terminal control characters."
+        )
+        type("1234567890")
+        XCTAssertTrue(composer.alert.buttons[0].isEnabled)
+        // A template does not make a blank prompt a prompt.
+        type(" \n")
+        XCTAssertFalse(composer.alert.buttons[0].isEnabled)
+        type(String(repeating: "x", count: SessionInputValidation.maximumPromptBytes))
+        choose("None")
+        XCTAssertNil(composer.selectedPromptTemplate)
+        XCTAssertTrue(composer.alert.buttons[0].isEnabled)
+
+        composer.autopilotCheckbox.performClick(nil)
+        XCTAssertTrue(composer.startsInAutopilot)
+    }
+
+    func testPromptFormStartsTheSessionAfterItsTemplateAndInAutopilot() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try makeDefaults()
+        PromptTemplates.save([orchestrator], to: defaults)
+        let existing = Session(id: "existing", title: "shell", cwd: "/tmp")
+        let project = Project(
+            id: "p1", name: "First", cwd: "/tmp", sessions: [existing], selectedSessionId: existing.id)
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
+        var launched: [String: String] = [:]
+        let model = AppModel(
+            stateRepository: repository,
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            remoteCopilotExecutable: { "/opt/copilot/bin/copilot" },
+            remoteSessionBackendAvailable: { true },
+            remoteSessionLauncher: { id, _, prompt in launched[id] = prompt },
+            defaults: defaults
+        )
+
+        let id = try model.addCopilotSession(
+            toProjectId: "p1", initialPrompt: "Ship it.\r\nToday.", promptTemplate: "Orchestrator", autopilot: true)
+        XCTAssertEqual(launched[id], "Plan first.\n\nShip it.\nToday.")
+        XCTAssertTrue(model.capturedAutopilotLaunches.contains(id))
+        XCTAssertEqual(model.startingPrompt(for: id), "Ship it.\nToday.")
+
+        // A prompt with no template and no autopilot starts as before.
+        let plain = try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Review it")
+        XCTAssertEqual(launched[plain], "Review it")
+        XCTAssertFalse(model.capturedAutopilotLaunches.contains(plain))
+
+        // A template that is gone starts nothing, and the form is given the reason.
+        let sessions = model.projects[0].sessions.count
+        XCTAssertThrowsError(
+            try model.addCopilotSession(toProjectId: "p1", initialPrompt: "Ship it.", promptTemplate: "Gone")
+        ) { error in
+            XCTAssertEqual(
+                error.localizedDescription, "No prompt template named \"Gone\" is saved. Saved: Orchestrator.")
+        }
+        XCTAssertEqual(model.projects[0].sessions.count, sessions)
+        XCTAssertEqual(launched.count, 2)
+    }
+
     private func makeDefaults() throws -> UserDefaults {
         let suite = "PromptTemplateTests.\(UUID().uuidString)"
         suites.append(suite)

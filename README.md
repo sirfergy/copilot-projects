@@ -393,6 +393,11 @@ The **+** side of the split button starts an interactive Copilot CLI session imm
 inheriting the current session's working directory. Its dropdown offers
 **Start with Prompt…** (a multiline composer), **New Terminal** (just a shell), and
 **Review Pull Request…** (a GitHub pull request URL dialog).
+The composer has a **Start in autopilot** checkbox, off each time, and once a prompt template
+is saved (**Copilot Projects ▸ Prompt Templates**), a **Template** pop-up that starts at
+**None**. With a template chosen, Copilot is sent the template's text, a blank line and your
+prompt, the prompt may be as long as the template leaves room for, and the session's starting
+prompt is your prompt alone.
 To change the review prompt, choose **Copilot Projects ▸ Pull Request Review Prompt…**.
 Put `{url}` where the pull request URL goes. **Restore Default** returns the built-in
 adversarial-review prompt. Copilot Notifications and the CLI use that
