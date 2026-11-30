@@ -118,9 +118,11 @@ final class NotificationsSummaryWatcher: ObservableObject {
 /// Opens (or brings forward) Copilot Notifications.
 struct OpenNotificationsButton: View {
     @ObservedObject var summary = NotificationsSummaryWatcher.shared
+    /// Set for the menu bar's copy only, so that only it reports to the menu diagnostics.
+    var menuBarBody: String?
 
     var body: some View {
-        let _ = MenuDiagnostics.body("OpenNotificationsButton")
+        let _ = menuBarBody.map { MenuDiagnostics.body($0) }
         Button(title) { NotificationsAppLauncher.open() }
             .keyboardShortcut("n", modifiers: [.command, .shift])
     }

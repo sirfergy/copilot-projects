@@ -5,7 +5,7 @@ import os
 /// tracked, to find what closes the menu bar's submenus by themselves. Its lines carry
 /// function, field and class names, counts and booleans only. Removed with the fix.
 ///
-///     log show --last 1h --predicate 'process == "copilot-projects" AND category == "menu-diagnostics"'
+///     log show --last 1h --info --predicate 'process == "copilot-projects" AND (category == "menu-diagnostics" OR category BEGINSWITH "Menu_" OR eventMessage CONTAINS " to menu ")'
 @MainActor
 enum MenuDiagnostics {
     /// `AppModel.mainMenuIsOpen`: while it is true the model publishes nothing to the menus.
@@ -15,8 +15,8 @@ enum MenuDiagnostics {
     private static var idlePublishes = 0
     private static var idleBodies = 0
     private static var stacksLeft = 0
-    /// Item changes of this run-loop pass by menu: added, removed, changed, and the
-    /// menu's place in the order they were first seen.
+    /// Item changes of this run-loop pass by menu, named by the item indexes that lead to
+    /// it from the menu bar: added, removed, changed, and its place in first-seen order.
     private static var rebuilds: [String: [Int]] = [:]
 
     /// Turns on AppKit's own menu logging for this process, before AppKit first reads
@@ -70,16 +70,18 @@ enum MenuDiagnostics {
     }
 
     private static func itemsChanged(_ kind: Int, in menu: NSMenu?) {
-        guard isTracking, var top = menu else { return }
-        var root = top
-        var depth = 0
-        while let parent = root.supermenu { (top, root, depth) = (root, parent, depth + 1) }
+        guard isTracking, var root = menu else { return }
+        var path: [String] = []
+        while let parent = root.supermenu {
+            path.insert(String(parent.indexOfItem(withSubmenu: root)), at: 0)
+            root = parent
+        }
         guard root === NSApp.mainMenu else { return }
-        let key = "top=\(depth > 0 ? root.indexOfItem(withSubmenu: top) : -1) depth=\(depth)"
+        let key = path.isEmpty ? "-" : path.joined(separator: "/")
         if rebuilds.isEmpty { DispatchQueue.main.async { flushRebuilds() } }
         // The stack names the AppKit call that made a menu rebuild its items. Opening a
         // menu or a submenu rebuilds too, so a tracking gets more than one.
-        if rebuilds[key] == nil, depth > 0, stacksLeft > 0 {
+        if rebuilds[key] == nil, !path.isEmpty, stacksLeft > 0 {
             stacksLeft -= 1
             logStack("rebuild stack", skip: 3, count: 32)
         }
@@ -89,7 +91,7 @@ enum MenuDiagnostics {
 
     private static func flushRebuilds() {
         for (menu, counts) in rebuilds.sorted(by: { $0.value[3] < $1.value[3] }) {
-            log.log("rebuild \(menu, privacy: .public) added=\(counts[0]) removed=\(counts[1]) changed=\(counts[2])")
+            log.log("rebuild menu=\(menu, privacy: .public) added=\(counts[0]) removed=\(counts[1]) changed=\(counts[2])")
         }
         rebuilds = [:]
     }

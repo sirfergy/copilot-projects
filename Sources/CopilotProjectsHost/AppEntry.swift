@@ -90,15 +90,18 @@ struct SSHHostsSettingsMenu: View {
     let model: AppModel
     @ObservedObject private var menu: WorkspaceMenuState
     var isSheetPresented: Bool = false
+    /// Set for the menu bar's copy only, so that only it reports to the menu diagnostics.
+    var menuBarBody: String?
 
-    init(model: AppModel, isSheetPresented: Bool = false) {
+    init(model: AppModel, isSheetPresented: Bool = false, menuBarBody: String? = nil) {
         self.model = model
         self.menu = model.menuState
         self.isSheetPresented = isSheetPresented
+        self.menuBarBody = menuBarBody
     }
 
     var body: some View {
-        let _ = MenuDiagnostics.body("SSHHostsSettingsMenu")
+        let _ = menuBarBody.map { MenuDiagnostics.body($0) }
         Menu("SSH Hosts") {
             Toggle(
                 "Auto-Discover from ~/.ssh/config",
@@ -176,7 +179,7 @@ private struct WorkspaceCommands: Commands {
                 Text("Only When I Choose").tag(SessionParking.manual)
             }
             Divider()
-            SSHHostsSettingsMenu(model: model, isSheetPresented: hasSheet)
+            SSHHostsSettingsMenu(model: model, isSheetPresented: hasSheet, menuBarBody: "SSHHostsSettingsMenu")
             Button("Pull Request Review Prompt…") {
                 model.configurePullRequestReviewPromptInteractive()
             }
@@ -196,7 +199,7 @@ private struct WorkspaceCommands: Commands {
         }
         CommandGroup(before: .windowList) {
             OpenPullRequestsButton()
-            OpenNotificationsButton()
+            OpenNotificationsButton(menuBarBody: "OpenNotificationsButton")
             Divider()
         }
         CommandMenu("Session") {
