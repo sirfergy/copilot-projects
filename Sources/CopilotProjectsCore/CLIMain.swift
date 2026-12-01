@@ -442,7 +442,7 @@ public enum CLIMain {
             }
             req.text = text
         }
-        // An answer returns once the tracker's receipt is known, so its client waits longer.
+        // An answer may wait for the tracker's receipt, so its client waits longer.
         return sendAutomationRequest(
             req, environment: environment, timeout: command == "answer-question" ? 30 : ControlClient().timeout)
     }

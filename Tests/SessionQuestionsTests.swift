@@ -276,7 +276,10 @@ final class SessionQuestionsTests: XCTestCase {
                 kind: outcome.kind.rawValue, state: outcome.state,
                 updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
                 payloadFingerprint: handed["payloadFingerprint"] as? String)]
-            try publish(session, questions: questions, forms: forms)
+            // The tracker takes an answered question off its list before it publishes the receipt.
+            try publish(
+                session, questions: questions.filter { $0.requestId != outcome.id },
+                forms: forms.filter { $0.requestId != outcome.id })
             let response = await answer.value
             XCTAssertEqual(response.code, outcome.code, outcome.id)
             XCTAssertEqual(response.ok, outcome.state == .applied, outcome.id)
