@@ -331,8 +331,8 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
     /// order. An image that belongs under the prompt or under a tool row is not
     /// part of it. Images with a known `displayedAt` precede any assistant message
     /// whose `timestamp` is strictly later (`displayedAt < message.timestamp`),
-    /// so a user prompt attachment appears before the first reply while a
-    /// tool image emitted during the same second as its triggering message
+    /// so an image the terminal drew with the prompt appears before the first
+    /// reply while one it drew during the same second as its triggering message
     /// appears after that message and before later replies. Images without a
     /// `displayedAt` (e.g. from an older host) stay at the end in their
     /// original order.

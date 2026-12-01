@@ -646,9 +646,9 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
 /// them to). Only currently-retained captures are ever passed in, so an attached
 /// capture's exact `(imageId, version)` is always fetchable — no 404 tombstones.
 /// An event-log image's ref can outlive its bytes: a newer image took its share
-/// of the 32 MiB the reader holds, or the file a prompt attached changed. A
-/// client holding the ref then shows the image as failed, as the drawer shows
-/// it as unavailable.
+/// of the 32 MiB the reader holds, or the file a prompt attached changed. Its
+/// bytes then answer absent, and a client that fetches by cursor keeps the ref
+/// until it fetches the whole conversation again.
 ///
 /// The snapshot's recoverable dropped turns take part on the same timeline (see
 /// `TranscriptSnapshot.interleaving(dropped:into:)`) and keep their own refs, so

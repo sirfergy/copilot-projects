@@ -192,6 +192,8 @@ final class RemoteModelBridge: SessionHost {
     /// Clients read the part after the last `#img` as an opaque value: when it
     /// differs from the one their transcript reflects, images may have changed
     /// on any turn, so they fetch everything rather than only newer turns.
+    /// The token covers the terminal's captures only: an event-log image is not
+    /// part of it (see `TranscriptImageAssociation`).
     func transcriptRevision(sessionId: String) -> RemoteTranscriptRevision {
         // The gateway asks this for each connected client's open session.
         model?.noteRemoteClientHasOpen(sessionId)
