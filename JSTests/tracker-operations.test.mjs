@@ -1018,7 +1018,7 @@ test("a heartbeat restart, MCP reload or park check waits for question recovery 
 }, async (t) => {
   const kinds = ["session-restart", "session-reload-mcp", "session-park-check"];
   for (const [kind, delayed] of kinds.flatMap((kind) => [[kind, false], [kind, true]])) {
-    // A park check is answered without a call to the runtime.
+    // A park check sends nothing to the runtime.
     const calls = kind === "session-park-check" ? 0 : 1;
     const runtime = await createRuntime(t);
     await workflowReady(runtime);

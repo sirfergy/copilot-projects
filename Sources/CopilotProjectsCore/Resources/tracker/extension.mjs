@@ -2807,6 +2807,8 @@ if (validSessionId && socketPath) {
             activeOperationKeys.add(preparingKey);
             let ready = false;
             let processing, activity, scheduled, queue;
+            // A read that gave no list counts as null, so it never reads as empty.
+            const count = (list) => Array.isArray(list) ? list.length : null;
             try {
                 scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
                 processing = await workflowRead("session.metadata.isProcessing", {}, context);
@@ -2815,10 +2817,8 @@ if (validSessionId && socketPath) {
                 queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
                 await recoverQuestionsBounded();
                 ready = processing?.processing === false && activity?.hasActiveWork === false
-                    && (!parkCheck || (Array.isArray(scheduled?.entries) && scheduled.entries.length === 0
-                        && Array.isArray(queue?.items) && queue.items.length === 0
-                        && Array.isArray(queue.steeringMessages) && queue.steeringMessages.length === 0
-                        && queue.inFlightSteeringCount === 0));
+                    && (!parkCheck || (count(scheduled?.entries) === 0 && count(queue?.items) === 0
+                        && count(queue?.steeringMessages) === 0 && queue.inFlightSteeringCount === 0));
             } catch (error) {
                 console.error("[copilot-projects] idle preflight failed:", error);
             } finally {
@@ -2832,7 +2832,6 @@ if (validSessionId && socketPath) {
                 // Copilot's answers to the two reads above, null when one gave no boolean.
                 // The line's plain `processing` is the tracker's reading from before them.
                 // A park check adds what its own reads gave: counts, null for one that gave no list.
-                const count = (list) => Array.isArray(list) ? list.length : null;
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
