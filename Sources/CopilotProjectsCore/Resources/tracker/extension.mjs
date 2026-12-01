@@ -367,6 +367,8 @@ if (validSessionId && socketPath) {
     let runtimeActivityUnsupported = false;
     let runtimeMetadataSeq = 0;
     let lastSettledMetadataSeq = 0;
+    // The last metadata read sent before the session's last mode event.
+    let modeEventMetadataSeq = 0;
     let runtimeMetadataError = null;
     let workflowRefreshNeedsRetry = false;
     let runtimeActivityRevision = 0;
@@ -1806,7 +1808,7 @@ if (validSessionId && socketPath) {
         }
         const recoveredFromNegative = runtimeMetadataError !== null;
         runtimeMetadataError = null;
-        applyMode(metadata.currentMode);
+        if (seq > modeEventMetadataSeq) applyMode(metadata.currentMode);
         if (refreshWorkflowOnRecovery && workflowRuntime !== false
             && (recoveredFromNegative || (workflowObservation && workflowObservation.capabilities.length === 0))) {
             requestWorkflowRefresh();
@@ -5363,6 +5365,7 @@ if (validSessionId && socketPath) {
         runtimeActivityUnsupported = false;
         runtimeMetadataSeq = 0;
         lastSettledMetadataSeq = 0;
+        modeEventMetadataSeq = 0;
         runtimeMetadataError = null;
         workflowRefreshNeedsRetry = false;
         runtimeActivity = null;
@@ -5839,12 +5842,17 @@ if (validSessionId && socketPath) {
     session.on("session.model_change", applyModelFromEvent);
 
     // Read from Copilot's metadata at each poll, and from its own event at once.
+    // The mode of a read sent before the event is not applied.
     function applyMode(mode) {
         if (typeof mode !== "string" || mode === currentMode) return;
         currentMode = mode;
         publish();
     }
-    session.on("session.mode_changed", (event) => { if (!event.agentId) applyMode(event.data?.newMode); });
+    session.on("session.mode_changed", (event) => {
+        if (event.agentId) return;
+        modeEventMetadataSeq = runtimeMetadataSeq;
+        applyMode(event.data?.newMode);
+    });
 
     session.on("subagent.started", (event) => {
         sessionIdleAtMilliseconds = null;

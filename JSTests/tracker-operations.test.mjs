@@ -2062,6 +2062,26 @@ test("the snapshot carries Copilot's mode from its metadata and its change event
   runtime.session.currentMode = "plan";
   await heartbeat(runtime);
   await waitFor(() => readSnapshot(runtime).mode === "plan", "the polled mode was not published");
+  // A read sent before a change and answered after its event does not put the old mode back.
+  const answer = runtime.session.metadataHandler;
+  const held = [];
+  runtime.session.metadataHandler = async (params) => {
+    const before = await answer(params);
+    await new Promise((resolve) => held.push(resolve));
+    return before;
+  };
+  runtime.intervalCallback();
+  await waitFor(() => held.length > 0, "the read was not sent");
+  runtime.session.metadataHandler = answer;
+  runtime.session.currentMode = "autopilot";
+  await runtime.session.emit("session.mode_changed", { previousMode: "plan", newMode: "autopilot" });
+  held.forEach((release) => release());
+  await settled();
+  assert.equal(readSnapshot(runtime).mode, "autopilot");
+  // A read sent after the event is applied.
+  runtime.session.currentMode = "interactive";
+  await heartbeat(runtime);
+  await waitFor(() => readSnapshot(runtime).mode === "interactive", "a later poll's mode was not published");
   // A tracker that has lost Copilot cannot see the mode, and reports none.
   runtime.session.metadataHandler = async () => { throw new Error("Connection is closed."); };
   await heartbeat(runtime);
