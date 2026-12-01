@@ -928,8 +928,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
             isSending = false
             let refused = command == .autopilot ? "Copilot did not take /autopilot."
                 : command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
-            statusMessage = result.state == .applied ? nil : result.message ?? refused
-            if statusMessage == nil, prompt == draft { prompt = "" }
+            // A queued switch shows nowhere until Copilot runs it, so the composer says what was queued.
+            let queued = command == .autopilot
+                ? "Copilot queued \(command.command)\(argument.isEmpty ? "" : " \(argument)")." : nil
+            statusMessage = result.state == .applied ? queued : result.message ?? refused
+            if result.state == .applied, prompt == draft { prompt = "" }
             return
         }
         syncConversationEpoch(operation.conversationEpoch)

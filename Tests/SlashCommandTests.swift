@@ -497,8 +497,12 @@ final class SlashCommandTests: XCTestCase {
 
         // Run asks the tracker, working or not: on, off, or neither, which leaves the choice to Copilot.
         f.model.setStatus(.running, sessionId: f.session.id)
-        let drafts: [(String, Bool?)] = [(" /Autopilot ON\n", true), ("/autopilot off", false), ("/autopilot", nil)]
-        for (draft, asked) in drafts {
+        let drafts: [(String, Bool?, String)] = [
+            (" /Autopilot ON\n", true, "Copilot queued /autopilot on."),
+            ("/autopilot off", false, "Copilot queued /autopilot off."),
+            ("/autopilot", nil, "Copilot queued /autopilot."),
+        ]
+        for (draft, asked, said) in drafts {
             f.composer.prompt = draft
             XCTAssertTrue(f.composer.canSend(workflow: f.workflow, operation: f.operation), draft)
             let run = Task { await f.submit() }
@@ -506,8 +510,9 @@ final class SlashCommandTests: XCTestCase {
             XCTAssertTrue(requested, draft)
             XCTAssertEqual(try f.confirm(autopilot, of: f.session)["autopilot"] as? Bool, asked, draft)
             await run.value
+            // The draft clears, and the composer says what Copilot queued: nothing else shows it until it runs.
             XCTAssertEqual(f.composer.prompt, "", draft)
-            XCTAssertNil(f.composer.statusMessage, draft)
+            XCTAssertEqual(f.composer.statusMessage, said, draft)
         }
         XCTAssertEqual(f.sent.count, 0)
 
