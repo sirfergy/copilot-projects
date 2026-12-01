@@ -12,6 +12,9 @@ public enum RemoteSessionActionKind: String, Codable, Sendable, CaseIterable {
     case queueRemove = "session-queue-remove"
     /// Has Copilot rename the session, as its own `/rename <name>` does.
     case rename = "session-rename"
+    /// Queues Copilot's own `/autopilot`, which switches the session's mode. Copilot runs it
+    /// after a running turn; `RemoteSessionSnapshot.mode` then says what the mode is.
+    case autopilot = "session-autopilot"
 }
 
 public enum RemotePromptMode: String, Codable, Sendable, CaseIterable {
@@ -71,6 +74,8 @@ public struct RemoteSessionAction: Codable, Equatable, Sendable {
     public var messageId: String?
     /// The session's new name, for a rename.
     public var name: String?
+    /// Which way the autopilot action switches: on or off. Nil toggles, as Copilot's bare `/autopilot` does.
+    public var autopilot: Bool?
 
     public init(
         kind: RemoteSessionActionKind,
@@ -81,7 +86,8 @@ public struct RemoteSessionAction: Codable, Equatable, Sendable {
         additionalAiCredits: Double? = nil,
         attachmentIds: [String]? = nil,
         messageId: String? = nil,
-        name: String? = nil
+        name: String? = nil,
+        autopilot: Bool? = nil
     ) {
         self.kind = kind
         self.prompt = prompt
@@ -92,6 +98,7 @@ public struct RemoteSessionAction: Codable, Equatable, Sendable {
         self.attachmentIds = attachmentIds
         self.messageId = messageId
         self.name = name
+        self.autopilot = autopilot
     }
 
     /// Whether Copilot takes `name` for a session, once trimmed. Its answer to a name it
@@ -109,6 +116,7 @@ public struct RemoteSessionAction: Codable, Equatable, Sendable {
             return false
         }
         guard kind == .rename ? name.map(Self.isValidSessionName) == true : name == nil else { return false }
+        guard kind == .autopilot || autopilot == nil else { return false }
         if let attachmentIds {
             guard kind == .send, !attachmentIds.isEmpty,
                   attachmentIds.count <= RemoteAttachmentContract.maxImages,
@@ -120,7 +128,7 @@ public struct RemoteSessionAction: Codable, Equatable, Sendable {
             guard let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   prompt.utf8.count <= 8_192, mode != nil else { return false }
             return maxAiCredits == nil && requestId == nil && additionalAiCredits == nil
-        case .abort, .restart, .queueSendNow, .queueRemove, .rename:
+        case .abort, .restart, .queueSendNow, .queueRemove, .rename, .autopilot:
             return prompt == nil && mode == nil && maxAiCredits == nil
                 && requestId == nil && additionalAiCredits == nil
         case .setBudget:

@@ -313,7 +313,7 @@ if (validSessionId && socketPath) {
     // The host asks it and "session-reload-mcp" itself and offers neither to clients.
     const workflowKinds = [
         "session-send", "session-abort", "session-restart", "set-session-budget", "answer-session-budget",
-        "session-queue-send-now", "session-queue-remove", "session-rename",
+        "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
         "session-park-check", "session-reload-mcp",
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
@@ -384,6 +384,8 @@ if (validSessionId && socketPath) {
     let lastIdleAborted = false;
     let lastIdleTurnKind = null;
     let currentModel = null;
+    // Copilot's agent mode: interactive, plan or autopilot.
+    let currentMode = null;
     // Compact, host-facing catalog of switchable models, refreshed from
     // `session.rpc.model.list()`. Null until the first successful fetch so the
     // client shows the read-only model line rather than an empty picker.
@@ -1804,6 +1806,7 @@ if (validSessionId && socketPath) {
         }
         const recoveredFromNegative = runtimeMetadataError !== null;
         runtimeMetadataError = null;
+        applyMode(metadata.currentMode);
         if (refreshWorkflowOnRecovery && workflowRuntime !== false
             && (recoveredFromNegative || (workflowObservation && workflowObservation.capabilities.length === 0))) {
             requestWorkflowRefresh();
@@ -2393,7 +2396,7 @@ if (validSessionId && socketPath) {
                 metadataSeq: newerHeartbeat ? newerHeartbeat.metadataSeq : workflowMetadataSeq,
                 capabilities: [
                     "session-send", "session-abort", "answer-session-budget",
-                    "session-queue-send-now", "session-queue-remove", "session-rename",
+                    "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
                     "image-attachments-v1", "file-attachments-v1", "pending-messages-v1",
                     "session-park-check", "session-restart", "session-reload-mcp",
                     ...(effectiveLimitsKnown ? ["set-session-budget"] : []),
@@ -2462,6 +2465,9 @@ if (validSessionId && socketPath) {
         const name = typeof action.name === "string" ? action.name.trim() : "";
         const namesSession = name.length > 0 && name.length <= 100 && !/[\u0000-\u001f\u007f"]/.test(name);
         if (kind === "session-rename" ? !namesSession : action.name != null) return false;
+        // Only the autopilot action says which way to switch; when it says neither, Copilot toggles.
+        const switches = action.autopilot == null || typeof action.autopilot === "boolean";
+        if (kind === "session-autopilot" ? !switches : action.autopilot != null) return false;
         const absent = (...keys) => keys.every((key) => action[key] == null);
         switch (kind) {
         case "session-send":
@@ -2476,6 +2482,7 @@ if (validSessionId && socketPath) {
         case "session-queue-send-now":
         case "session-queue-remove":
         case "session-rename":
+        case "session-autopilot":
             return absent("prompt", "mode", "maxAiCredits", "requestId", "additionalAiCredits");
         case "set-session-budget":
             return absent("prompt", "mode", "requestId", "additionalAiCredits")
@@ -2705,6 +2712,14 @@ if (validSessionId && socketPath) {
                 if (restart && operationAuthorityCurrent(context)) restartRequested = false;
                 return { state: "rejected", errorCode: restart ? "restart-unavailable" : "reload-unavailable" };
             }
+            return result?.queued === true
+                ? { state: "applied" } : { state: "indeterminate", errorCode: "rpc-indeterminate" };
+        }
+        case "session-autopilot": {
+            // Copilot's own command, queued behind a running turn and anything queued before it.
+            const setting = action.autopilot == null ? "" : action.autopilot ? " on" : " off";
+            const result = await workflowRPC("session.commands.enqueue", { command: `/autopilot${setting}` }, context);
+            if (result?.queued === false) return { state: "rejected" };
             return result?.queued === true
                 ? { state: "applied" } : { state: "indeterminate", errorCode: "rpc-indeterminate" };
         }
@@ -3016,6 +3031,7 @@ if (validSessionId && socketPath) {
             // extension from an older build that cannot validate prompts.
             pendingPermissionRequestIds: [...pendingPermissionRequests],
             ...(currentModel ? { model: currentModel } : {}),
+            ...(currentMode ? { mode: currentMode } : {}),
             ...(availableModels && !restartRequested ? { availableModels } : {}),
             copilotSessionId,
             conversationEpoch,
@@ -5371,6 +5387,7 @@ if (validSessionId && socketPath) {
         // the new conversation's first idle look like no idle at all.
 
         currentModel = null;
+        currentMode = null;
         availableModels = null;
         schedules = [];
         lastLiveQuestionAt = null;
@@ -5820,6 +5837,14 @@ if (validSessionId && socketPath) {
     session.on("session.start", handleSessionLifecycleEvent);
     session.on("session.resume", handleSessionLifecycleEvent);
     session.on("session.model_change", applyModelFromEvent);
+
+    // Read from Copilot's metadata at each poll, and from its own event at once.
+    function applyMode(mode) {
+        if (typeof mode !== "string" || mode === currentMode) return;
+        currentMode = mode;
+        publish();
+    }
+    session.on("session.mode_changed", (event) => applyMode(event.data?.newMode));
 
     session.on("subagent.started", (event) => {
         sessionIdleAtMilliseconds = null;

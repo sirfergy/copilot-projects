@@ -55,6 +55,8 @@ struct AgentActivitySnapshot: Codable, Equatable {
     /// default) so older heartbeats without it still decode and so a session that
     /// hasn't reported its catalog yet simply exposes no picker.
     var availableModels: [TrackedAvailableModel]? = nil
+    /// Copilot's agent mode, in its own word: `interactive`, `plan` or `autopilot`.
+    var mode: String? = nil
     /// The SDK session currently attached to this tab. Receipt-capable trackers
     /// publish this with `conversationEpoch` so host handoffs can bind to both.
     var copilotSessionId: String? = nil

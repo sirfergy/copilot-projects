@@ -89,8 +89,10 @@ final class SlashCommandTests: XCTestCase {
         /// Publishes a session's tracker snapshot, as its heartbeat does, and has the model read it.
         func heartbeat(
             _ session: Session,
-            offering capabilities: [String] = ["session-send", "session-restart", "session-rename"],
-            receipts: [TrackedOperationReceipt] = [], restartRequested: Bool = false
+            offering capabilities: [String] = [
+                "session-send", "session-restart", "session-rename", "session-autopilot",
+            ],
+            receipts: [TrackedOperationReceipt] = [], restartRequested: Bool = false, mode: String? = nil
         ) throws {
             let now = Date()
             let milliseconds = Int64(now.timeIntervalSince1970 * 1_000)
@@ -106,6 +108,7 @@ final class SlashCommandTests: XCTestCase {
                 )
             )
             snapshot.runtimeActivity = RuntimeActivitySnapshot(processing: false, observedAtMilliseconds: milliseconds)
+            snapshot.mode = mode
             try JSONEncoder().encode(snapshot).write(to: file(session, "agent-activity.json"))
             try Data(session.id.utf8).write(to: file(session, "copilot-session"))
             model.refreshAgentActivitySnapshots()
@@ -486,6 +489,94 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertEqual(f.sent.count, 0)
     }
 
+    func testAutopilotAsksTheSessionsTrackerWhichWayWhileCopilotWorksAndAnObjectiveIsAMessage() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let typed = f.terminal(for: f.session)
+        let autopilot = RemoteSessionActionKind.autopilot.rawValue
+
+        // Run asks the tracker, working or not: on, off, or neither, which leaves the choice to Copilot.
+        f.model.setStatus(.running, sessionId: f.session.id)
+        let drafts: [(String, Bool?)] = [(" /Autopilot ON\n", true), ("/autopilot off", false), ("/autopilot", nil)]
+        for (draft, asked) in drafts {
+            f.composer.prompt = draft
+            XCTAssertTrue(f.composer.canSend(workflow: f.workflow, operation: f.operation), draft)
+            let run = Task { await f.submit() }
+            let requested = await f.requested(autopilot, of: f.session)
+            XCTAssertTrue(requested, draft)
+            XCTAssertEqual(try f.confirm(autopilot, of: f.session)["autopilot"] as? Bool, asked, draft)
+            await run.value
+            XCTAssertEqual(f.composer.prompt, "", draft)
+            XCTAssertNil(f.composer.statusMessage, draft)
+        }
+        XCTAssertEqual(f.sent.count, 0)
+
+        // Anything else after it is an objective, which only Copilot takes: it goes as a message.
+        f.composer.prompt = "/autopilot fix the tests"
+        await f.submit()
+        XCTAssertEqual(f.sent.map(\.prompt), ["/autopilot fix the tests"])
+        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/au").map(\.title), ["/autopilot"])
+        // Nothing was typed into the terminal.
+        XCTAssertFalse(typed().contains("/autopilot"))
+    }
+
+    func testAutopilotSaysWhyItCannotRunAndAsksNothing() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let composer = f.composer
+        var blocked: String? { composer.slashCommandBlockedReason }
+        composer.prompt = "/autopilot off"
+        XCTAssertNil(blocked)
+
+        f.model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
+        XCTAssertEqual(blocked, "This session is parked")
+        f.model.projects[0].sessions[0].parked = nil
+
+        // A tracker that offers no switch, or has stopped, leaves the terminal.
+        let useTerminal = "Autopilot can't be switched from here. Run /autopilot in the session's terminal."
+        try f.heartbeat(f.session, offering: ["session-send"])
+        XCTAssertEqual(blocked, useTerminal)
+        XCTAssertFalse(composer.canSend(workflow: f.workflow, operation: f.operation))
+        await f.submit()
+        XCTAssertEqual(composer.statusMessage, useTerminal)
+        XCTAssertEqual(composer.prompt, "/autopilot off")
+        try f.stopTracker(of: f.session)
+        XCTAssertEqual(blocked, useTerminal)
+
+        let requested = await f.requested(RemoteSessionActionKind.autopilot.rawValue, of: f.session)
+        XCTAssertFalse(requested)
+        XCTAssertEqual(f.sent.count, 0)
+    }
+
+    func testASessionInAutopilotSaysSoOnItsRowAndInTheSnapshotOtherClientsRead() throws {
+        let f = try Fixture()
+        defer { f.close() }
+        func row() -> SessionRow {
+            SessionRow(session: f.model.projects[0].sessions[0], isActive: false, onSelect: {}, onClose: {})
+        }
+        func served() -> String? { f.model.remoteWorkspaceSnapshot().projects[0].sessions[0].mode }
+        let unmarked = row()
+        XCTAssertFalse(unmarked.accessibilityStatus.contains("Autopilot"))
+        XCTAssertNil(served())
+
+        // The row is drawn again when the mode changes, and says so.
+        try f.heartbeat(f.session, mode: "autopilot")
+        XCTAssertTrue(row().accessibilityStatus.hasSuffix(", Autopilot"))
+        XCTAssertNotEqual(row(), unmarked)
+        XCTAssertEqual(served(), "autopilot")
+
+        // Copilot's other modes are passed on and not marked.
+        try f.heartbeat(f.session, mode: "plan")
+        XCTAssertEqual(row(), unmarked)
+        XCTAssertEqual(served(), "plan")
+
+        // A tracker that has stopped reports none.
+        try f.heartbeat(f.session, mode: "autopilot")
+        try f.stopTracker(of: f.session)
+        XCTAssertEqual(row(), unmarked)
+        XCTAssertNil(served())
+    }
+
     func testRenameTakesTheRestOfItsLineAsTheNameAndIsNeverAMessage() {
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/ren").map(\.title), ["/rename <new name>"])
         XCTAssertEqual(ComposerSlashCommand.rename.completion, "/rename ")
@@ -502,7 +593,7 @@ final class SlashCommandTests: XCTestCase {
     }
 
     func testSuggestionsAreOfferedWhileTheDraftCouldStillBecomeTheCommand() {
-        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/").map(\.command), ["/restart", "/rename"])
+        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/").map(\.command), ["/restart", "/rename", "/autopilot"])
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: " /RES").map(\.command), ["/restart"])
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/restart").map(\.summary), [
             "Restart Copilot and preserve this session",

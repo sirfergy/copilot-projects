@@ -246,6 +246,20 @@ rename; in the last case run `/rename` in the session's terminal. **Rename…** 
 disabled under the same conditions, and says why if one arises while its dialog is
 open.
 
+`/autopilot` in the composer switches Copilot's autopilot mode: on its own it toggles
+the mode, as Copilot's own command does, and `/autopilot on` or `/autopilot off` says
+which way. The app asks the session's tracker to queue Copilot's own `/autopilot`,
+working or not; Copilot runs a queued command after the running turn and anything queued
+before it. Nothing is typed into the terminal. Anything else after `/autopilot` is an objective, which the composer
+sends to Copilot as a message. The composer refuses, and says why, while the session is
+parked or its tracker is not offering the switch; in the last case run `/autopilot` in
+the session's terminal.
+
+A session whose Copilot is in autopilot shows an airplane mark on its row in the sidebar,
+however it got there: **Start in autopilot**, `--autopilot`, `/autopilot`, or `Shift+Tab` in
+the terminal. The session's tracker reads the mode from Copilot on its five-second
+heartbeat and when Copilot announces a change, so the mark can be a few seconds late.
+
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
 title, description, default, and limits the schema gives. Where the question allows

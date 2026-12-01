@@ -274,6 +274,9 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
     /// Optional (omitted when absent) so older clients decode without this field
     /// and so a session that hasn't reported its catalog yet simply has no picker.
     public fileprivate(set) var availableModels: [RemoteAvailableModel]?
+    /// Copilot's agent mode, in its own word: `interactive`, `plan` or `autopilot`.
+    /// Present while the session's tracker reports one.
+    public let mode: String?
     public let conversationEpoch: String?
     public let operationSupport: RemoteOperationSupport?
     public let operationReceipts: [RemoteOperationReceipt]?
@@ -337,6 +340,7 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         pendingElicitations: [RemoteElicitationRequest]? = nil,
         model: RemoteModelInfo? = nil,
         availableModels: [RemoteAvailableModel]? = nil,
+        mode: String? = nil,
         conversationEpoch: String? = nil,
         operationSupport: RemoteOperationSupport? = nil,
         operationReceipts: [RemoteOperationReceipt]? = nil,
@@ -370,6 +374,7 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         self.pendingElicitations = pendingElicitations
         self.model = model
         self.availableModels = availableModels
+        self.mode = mode
         self.conversationEpoch = conversationEpoch
         self.operationSupport = operationSupport
         self.operationReceipts = operationReceipts

@@ -44,6 +44,16 @@ final class SessionWorkflowTests: XCTestCase {
                 #"{"kind":"session-rename","name":"New name"}"#.utf8)),
             RemoteSessionAction(kind: .rename, name: "New name")
         )
+        // The autopilot action may say on or off; no other action may.
+        XCTAssertTrue(RemoteSessionAction(kind: .autopilot).isValid)
+        XCTAssertTrue(RemoteSessionAction(kind: .autopilot, autopilot: false).isValid)
+        XCTAssertFalse(RemoteSessionAction(kind: .autopilot, prompt: "an objective").isValid)
+        XCTAssertFalse(RemoteSessionAction(kind: .abort, autopilot: true).isValid)
+        XCTAssertEqual(
+            try JSONDecoder().decode(RemoteSessionAction.self, from: Data(
+                #"{"kind":"session-autopilot","autopilot":true}"#.utf8)),
+            RemoteSessionAction(kind: .autopilot, autopilot: true)
+        )
         // An action without a name encodes as it did before the field existed.
         XCTAssertEqual(
             String(decoding: try JSONEncoder().encode(RemoteSessionAction(kind: .abort)), as: UTF8.self),

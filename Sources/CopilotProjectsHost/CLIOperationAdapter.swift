@@ -15,6 +15,7 @@ enum CLISDKOperationKind: String, Codable {
     case sessionQueueSendNow = "session-queue-send-now"
     case sessionQueueRemove = "session-queue-remove"
     case sessionRename = "session-rename"
+    case sessionAutopilot = "session-autopilot"
     /// Asked by the host before parking; never offered to remote clients.
     case sessionParkCheck = "session-park-check"
     /// Asked by `reload-session-mcp`; never offered to remote clients.
@@ -95,6 +96,7 @@ struct CLIOperationAdapter {
         "session-queue-send-now.json",
         "session-queue-remove.json",
         "session-rename.json",
+        "session-autopilot.json",
         "session-park-check.json",
         "session-reload-mcp.json",
     ]

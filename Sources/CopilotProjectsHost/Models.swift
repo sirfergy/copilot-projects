@@ -83,6 +83,7 @@ struct Session: Identifiable, Codable, Equatable {
 
     var activeSubagentCount: Int { agentActivity?.activeSubagents.count ?? 0 }
     var schedules: [TrackedSchedule] { agentActivity?.schedules ?? [] }
+    var inAutopilot: Bool { agentActivity?.mode == "autopilot" }
     var hasBackgroundWork: Bool {
         backgroundAgentsActive || scheduledTurnActive || activeSubagentCount > 0
     }

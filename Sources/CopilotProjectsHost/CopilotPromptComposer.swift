@@ -401,9 +401,13 @@ struct ComposerSlashCommand: Identifiable, Equatable {
 
     static let rename = ComposerSlashCommand(command: "/rename", summary: "Rename this session", argument: "new name")
     static let renameUnavailable = "This session can't be renamed from here. Run /rename in its terminal."
+    static let autopilot = ComposerSlashCommand(
+        command: "/autopilot", summary: "Toggle autopilot; add on or off to set it")
+    static let autopilotUnavailable = "Autopilot can't be switched from here. Run /autopilot in the session's terminal."
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
+        autopilot,
     ]
 
     /// The known command `draft` starts with, whatever its case, and what follows
@@ -413,6 +417,9 @@ struct ComposerSlashCommand: Identifiable, Equatable {
         let name = text.prefix { !$0.isWhitespace }
         guard let command = known.first(where: { $0.command == name.lowercased() }) else { return nil }
         let argument = text.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Anything but on or off after /autopilot is an objective, which only Copilot takes.
+        let setting = argument.lowercased()
+        if command == autopilot, ["on", "off"].contains(setting) { return (command, setting) }
         return command.argument == nil && !argument.isEmpty ? nil : (command, argument)
     }
 
@@ -468,6 +475,12 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var rename: @MainActor (String) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
+    /// Set by the model: why `/autopilot` can't run, and the call that asks the session's
+    /// tracker to switch autopilot on or off, or, when nil, to toggle it.
+    var autopilotBlockedReason: @MainActor () -> String? = { ComposerSlashCommand.autopilotUnavailable }
+    var switchAutopilot: @MainActor (Bool?) async -> RemoteWorkflowActionResult = { _ in
+        RemoteWorkflowActionResult(state: .rejected)
+    }
 
     /// The slash command the draft is. Send runs it rather than sending the
     /// draft to Copilot as a message.
@@ -478,6 +491,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
     /// Why the draft's slash command can't run right now; nil when it can.
     var slashCommandBlockedReason: String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
+        if command == .autopilot { return autopilotBlockedReason() }
         return command == .rename ? renameBlockedReason(argument) : restartBlockedReason()
     }
 
@@ -900,16 +914,19 @@ final class DesktopSessionPromptComposer: ObservableObject {
         onAction: @MainActor (RemoteSessionAction) async -> RemoteWorkflowActionResult,
         now: Date = Date()
     ) async {
-        if let (command, name) = ComposerSlashCommand.parse(prompt) {
+        if let (command, argument) = ComposerSlashCommand.parse(prompt) {
             // The request waits for the tracker's answer: a second Run in that time
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
             let draft = prompt
             isSending = true
             statusMessage = "Waiting for Copilot to confirm..."
-            let result = await (command == .rename ? rename(name) : restart())
+            let result = await (
+                command == .autopilot ? switchAutopilot(argument.isEmpty ? nil : argument == "on")
+                    : command == .rename ? rename(argument) : restart())
             isSending = false
-            let refused = command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
+            let refused = command == .autopilot ? "Copilot did not take /autopilot."
+                : command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
             statusMessage = result.state == .applied ? nil : result.message ?? refused
             if statusMessage == nil, prompt == draft { prompt = "" }
             return

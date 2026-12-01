@@ -891,6 +891,7 @@ extension AppModel {
                             model: session.agentActivity?.remoteModelInfo(),
                             availableModels: session.agentActivity?
                                 .remoteAvailableModels(),
+                            mode: session.agentActivity?.mode,
                             conversationEpoch: operation.conversationEpoch,
                             operationSupport: operation.support,
                             operationReceipts: operation.receipts?.filter {
@@ -1201,6 +1202,27 @@ extension AppModel {
         }
         return await performLocalSessionAction(
             sessionId: sessionId, action: RemoteSessionAction(kind: .rename, name: name)
+        )
+    }
+
+    /// Why this session's tracker can't be asked to switch autopilot right now; nil when it can.
+    func autopilotBlockedReason(sessionId: String) -> String? {
+        guard let location = locateIndex(sessionId) else { return "This session is no longer open" }
+        let session = projects[location.p].sessions[location.s]
+        if session.parked != nil { return "This session is parked" }
+        return session.agentActivity?.workflow?.supports(.autopilot) == true
+            ? nil : ComposerSlashCommand.autopilotUnavailable
+    }
+
+    /// The composer's `/autopilot`: asks the session's tracker to queue Copilot's own command,
+    /// working or not, to switch autopilot on or off or, when `on` is nil, to toggle it.
+    /// Nothing is typed into the terminal.
+    func switchAutopilot(_ sessionId: String, on: Bool?) async -> RemoteWorkflowActionResult {
+        if let reason = autopilotBlockedReason(sessionId: sessionId) {
+            return RemoteWorkflowActionResult(state: .rejected, message: reason)
+        }
+        return await performLocalSessionAction(
+            sessionId: sessionId, action: RemoteSessionAction(kind: .autopilot, autopilot: on)
         )
     }
 
@@ -1594,7 +1616,7 @@ extension AppModel {
                               ) else { return false }
                     }
                     return true
-                case .abort, .queueSendNow, .queueRemove, .rename:
+                case .abort, .queueSendNow, .queueRemove, .rename, .autopilot:
                     return true
                 case .restart:
                     return self.sessionIsSettledIdle(
@@ -1676,6 +1698,10 @@ extension AppModel {
         composer.renameBlockedReason = { [weak self] in self?.renameBlockedReason(sessionId: sessionId, name: $0) }
         composer.rename = { [weak self] in
             await self?.renameSession(sessionId, to: $0) ?? RemoteWorkflowActionResult(state: .rejected)
+        }
+        composer.autopilotBlockedReason = { [weak self] in self?.autopilotBlockedReason(sessionId: sessionId) }
+        composer.switchAutopilot = { [weak self] in
+            await self?.switchAutopilot(sessionId, on: $0) ?? RemoteWorkflowActionResult(state: .rejected)
         }
         if locateIndex(sessionId) != nil {
             sessionPromptComposers[sessionId] = composer
