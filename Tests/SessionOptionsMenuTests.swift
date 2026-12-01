@@ -72,6 +72,9 @@ final class SessionOptionsMenuTests: XCTestCase {
         model.projects[0].sessions[0].title = "Renamed"
         XCTAssertEqual(itemChanges(), 0, "a session changed")
 
+        model.setAutoDiscoverSSHHosts(false)
+        XCTAssertGreaterThan(itemChanges(), 0, "an SSH setting changed")
+
         // The sessions pane observes the menu bar's state, for the SSH settings alone.
         var menuBar = model.menuState.snapshot
         menuBar.hasWorkspaceSheet = true
@@ -80,8 +83,5 @@ final class SessionOptionsMenuTests: XCTestCase {
         menuBar.manualSSHHosts = [RemoteHostInfo(id: "manual", displayName: "manual")]
         model.menuState.update(menuBar)
         XCTAssertGreaterThan(itemChanges(), 0, "the menu bar's state changed an SSH setting")
-
-        model.setAutoDiscoverSSHHosts(false)
-        XCTAssertGreaterThan(itemChanges(), 0, "an SSH setting changed")
     }
 }
