@@ -71,37 +71,27 @@ extension AppModel {
                 + "copilot-projects questions --session \(sessionId)", code: result.state.rawValue)
     }
 
-    /// Steers a parent that answers its children's questions with each question in `snapshot`
-    /// its conversation was not asked yet: the question, and the command that answers it.
-    /// Returns whether all that `snapshot` waits on is questions the parent's Copilot took, or
-    /// that its tracker was just handed.
+    /// Steers a parent that answers its children's questions with each question in `snapshot`: the
+    /// question, and the command that answers it. The session goes on waiting for the user.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
-    ) -> Bool {
-        // A parked parent is not woken for a question, and answers none while it is parked.
+    ) {
+        // A parked parent is not woken for a question, and one the app has no reading of has no
+        // conversation to send it into.
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
               let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
-              parent.answersChildQuestions, parent.parked == nil else { return false }
-        let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
-        var pending: [(id: String, question: any Encodable, answer: String)] = questions.map {
+              parent.answersChildQuestions, parent.parked == nil,
+              let conversation = ownedActivity(parent)?.conversationEpoch else { return }
+        var pending: [(id: String, question: any Encodable, answer: String)] = (snapshot.trackedUserInputs ?? []).map {
             ($0.requestId, $0, "--choice TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
                 + "--text TEXT gives another answer instead.")
         }
         // Values answer only a form, and a form is what the session's own card shows one for.
-        pending += forms.filter { $0.remoteRequest().form != nil }.map {
+        pending += (snapshot.trackedElicitations ?? []).filter { $0.remoteRequest().form != nil }.map {
             ($0.requestId, $0, "--values-file PATH\nPATH is a file that holds a JSON object with a value for each "
                 + "property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH.")
         }
-        // A prompt's request id names the parent, its conversation and the question. So an app that
-        // starts again does not ask twice, and another parent or a new conversation is asked again.
-        let conversation = ownedActivity(parent)?.conversationEpoch ?? ""
-        let requestIds = pending.map { ask in
-            SHA256.hash(data: Data("\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(ask.id)".utf8))
-                .withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
-        }
-        var taken = (questionsParentTook[sessionId] ?? []).intersection(requestIds)
-        var allTaken = true
-        for (ask, requestId) in zip(pending, requestIds) where !taken.contains(requestId) {
+        for ask in pending {
             let id = "'" + ask.id.replacingOccurrences(of: "'", with: "'\\''") + "'"
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
@@ -111,18 +101,15 @@ extension AppModel {
             let prompt = Self.questionJSON(ask.question).map { "\(start)answer this one:\n\n\($0)\n\n\(answer)" }
                 .flatMap { SessionInputValidation.isValidPrompt($0) ? $0 : nil }
                 ?? "\(start)read this one with:\ncopilot-projects questions --session \(sessionId)\n\n\(answer)"
-            let response = sendPullRequestsSessionPrompt(
+            // The request id names the parent, its conversation and the question, and the send keeps a
+            // record of each id. So this is asked at every status pass and sends once: not again by an
+            // app that starts again, and again to another parent or a new conversation.
+            let named = "\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(ask.id)"
+            let requestId = SHA256.hash(data: Data(named.utf8)).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+            _ = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
                 expectedConversationEpoch: conversation, now: now)
-            allTaken = allTaken && response.ok
-            // Only a delivery is remembered. Until the tracker's receipt says the prompt was
-            // applied, it is read again at each status pass, as a refused one is.
-            if response.code == "applied" { taken.insert(requestId) }
         }
-        questionsParentTook[sessionId] = taken.isEmpty ? nil : taken
-        var others = snapshot
-        (others.trackedUserInputs, others.trackedElicitations) = (nil, nil)
-        return !others.hasPendingInput && pending.count == questions.count + forms.count && allTaken
     }
 
     private nonisolated static func questionJSON(_ value: some Encodable) -> String? {

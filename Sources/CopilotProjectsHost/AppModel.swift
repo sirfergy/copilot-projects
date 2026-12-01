@@ -94,9 +94,6 @@ final class AppModel: ObservableObject {
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
-    /// For each session, the request ids of the prompts its parent's Copilot took: the
-    /// questions the parent was asked to answer.
-    var questionsParentTook: [String: Set<UUID>] = [:]
     private var selectedTranscriptController: TranscriptController? {
         didSet {
             selectedTranscriptCancellable = selectedTranscriptController?.$snapshot
@@ -2034,7 +2031,6 @@ final class AppModel: ObservableObject {
         sessionPromptComposers.removeValue(forKey: sid)?.clearAttachments(force: true)
         sessionWorkingModels.removeValue(forKey: sid)?.update(nil)
         localQuestionOperations = localQuestionOperations.filter { !$0.key.hasPrefix("\(sid):") }
-        questionsParentTook[sid] = nil
         if selectedTranscriptController?.sessionId == sid {
             selectedTranscriptController = nil
         }

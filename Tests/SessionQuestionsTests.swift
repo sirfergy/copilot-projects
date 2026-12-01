@@ -4,7 +4,7 @@ import CopilotProjectsCore
 import CopilotProjectsProtocol
 @testable import CopilotProjectsHost
 
-/// The scripted question commands, and a parent session that answers its children's questions.
+/// The scripted question commands, and a parent session that is sent its children's questions.
 @MainActor
 final class SessionQuestionsTests: XCTestCase {
     private var root: URL!
@@ -215,7 +215,13 @@ final class SessionQuestionsTests: XCTestCase {
         let session = Session(title: "Worker", cwd: root.path)
         try startApp([session])
         let questions = [question("ask"), question("other")]
-        let forms = [form("form"), form("unwanted"), form("strict")]
+        let links = ["link", "other-link"].map {
+            var link = form($0)
+            link.mode = "url"
+            link.url = "https://example.com/sign-in"
+            return link
+        }
+        let forms = [form("form"), form("unwanted"), form("strict")] + links
         try publish(session, questions: questions, forms: forms)
 
         struct Listing: Decodable {
@@ -235,6 +241,8 @@ final class SessionQuestionsTests: XCTestCase {
              ["action": "accept"], .applied, "applied"),
             ("unwanted", "decline", nil, "elicitation-response", .answerElicitation,
              ["action": "decline"], .rejected, "rejected"),
+            ("link", "decline", nil, "elicitation-response", .answerElicitation,
+             ["action": "decline"], .applied, "applied"),
         ]
         for outcome in outcomes {
             let request = command(
@@ -272,10 +280,14 @@ final class SessionQuestionsTests: XCTestCase {
             let refused = await model.questionCommand(request)
             XCTAssertEqual(refused.code, "bad-request", request.action ?? "")
         }
-        // Values the form does not take, and a choice the question does not offer, are refused by the app's checks.
+        // Values the form does not take, a choice the question does not offer, and values for a question
+        // that opens a link are refused by the app's checks.
         let unfit = [
             command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "{}"),
             command("answer-question", session: session.id, requestId: "other", action: "choice", text: "Maybe"),
+            command(
+                "answer-question", session: session.id, requestId: "other-link", action: "values-file",
+                text: #"{"pick":"a"}"#),
         ]
         for request in unfit {
             let refused = await model.questionCommand(request)
@@ -307,7 +319,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(missing.code, "gone")
     }
 
-    func testAParentThatAnswersItsChildrensQuestionsIsAskedOnceAndTheyDoNotWaitForTheUser() async throws {
+    func testAParentThatAnswersItsChildrensQuestionsIsSentEachOnceAndTheChildGoesOnWaiting() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let second = Session(title: "Second worker", cwd: root.path, parentSessionId: parent.id)
@@ -316,13 +328,11 @@ final class SessionQuestionsTests: XCTestCase {
         let first = question("first"), pick = form("pick"), other = form("other")
         try publish(parent)
 
-        // A child of a parent that does not answer for it waits for the user, as it always has.
+        // A parent that does not answer for its children is sent nothing.
         try publish(child, questions: [first])
         XCTAssertEqual(status(child), .waiting)
-        XCTAssertEqual(alerts.events.map(\.kind), [.elicitation])
         XCTAssertFalse(hasPrompt(parent))
         try publish(child)
-        model.markSessionRead(sessionId: child.id)
         alerts.events.removeAll()
 
         // The parent's setting is saved with the session, and only while it is set.
@@ -333,17 +343,10 @@ final class SessionQuestionsTests: XCTestCase {
         let saved = try XCTUnwrap((state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]])
         XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
 
-        // The question is steered into the parent with the command that answers it, and the child does not wait.
+        // The question is steered into the parent with the command that answers it. The parent's tracker
+        // holds one prompt at a time, so the second child's question is sent at a later pass.
         try publish(child, questions: [first])
-        XCTAssertEqual(status(child), .running)
-        XCTAssertNil(model.projects[0].sessions[1].attention)
-        XCTAssertEqual(model.projects[0].waitingCount, 0)
-        XCTAssertTrue(alerts.events.isEmpty)
-
-        // The parent's tracker has not taken that prompt yet, so the next one is refused as busy. The
-        // second child waits for the user until the parent takes its question, at a later pass.
         try publish(second, forms: [pick])
-        XCTAssertEqual(status(second), .waiting)
         let asked = try takePrompt(parent)
         XCTAssertEqual(asked.action.mode, .immediate)
         let prompt = try XCTUnwrap(asked.action.prompt)
@@ -352,37 +355,34 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains(#""choices":["Yes","No"]"#), prompt)
         XCTAssertTrue(prompt.contains(
             "copilot-projects answer-question --session \(child.id) --request-id 'first' --choice TEXT"), prompt)
-        XCTAssertEqual(status(second), .running)
         let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(#""message":"Which one?""#), formPrompt)
         XCTAssertTrue(formPrompt.contains(
             "copilot-projects answer-question --session \(second.id) --request-id 'pick' --values-file PATH"),
             formPrompt)
 
-        // A question the parent's Copilot took is not handed over again.
+        // The child goes on waiting for the user, with its mark and its notification, also once the
+        // parent's Copilot has taken the question.
+        XCTAssertEqual(status(child), .waiting)
+        XCTAssertEqual(model.projects[0].sessions[1].attention, .waiting)
+        XCTAssertEqual(model.projects[0].waitingCount, 2)
+        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id, second.id])
+
+        // A question the parent's Copilot took is not sent again.
         try publish(child, questions: [first])
         XCTAssertFalse(hasPrompt(parent))
-        XCTAssertEqual(status(child), .running)
 
-        // A prompt the parent's tracker refuses leaves the question with the user.
+        // Neither is one whose prompt the parent's tracker refused.
         try publish(second, forms: [pick, other])
-        XCTAssertEqual(status(second), .running)
         try takePrompt(parent, .rejected)
-        XCTAssertEqual(status(second), .waiting)
-        try publish(second)
+        try publish(second, forms: [pick, other])
+        XCTAssertFalse(hasPrompt(parent))
 
-        // A permission request is not the parent's to answer, so the child waits for the user.
-        try publish(child, questions: [first], permissions: ["permission"])
-        XCTAssertEqual(status(child), .waiting)
-        try publish(child, questions: [first])
-        XCTAssertEqual(status(child), .running)
-
-        // Neither is a question with no form to fill in, such as one that opens a link.
+        // A question that opens a link cannot be answered in full by the command, so it is not sent.
         var link = form("link")
         link.mode = "url"
         link.url = "https://example.com/sign-in"
         try publish(second, forms: [link])
-        XCTAssertEqual(status(second), .waiting)
         XCTAssertFalse(hasPrompt(parent))
         try publish(second)
 
@@ -392,15 +392,12 @@ final class SessionQuestionsTests: XCTestCase {
         try startApp([parent, child, second])
         try publish(parent)
         try publish(child, questions: [first])
-        XCTAssertEqual(status(child), .running)
-        XCTAssertTrue(alerts.events.isEmpty)
         XCTAssertFalse(hasPrompt(parent))
 
-        // A new conversation of the parent has not seen the question, so it is asked again.
+        // A new conversation of the parent has not seen the question, so it is sent again.
         conversations[parent.id] = "next-conversation"
         try publish(parent)
         XCTAssertEqual(try takePrompt(parent).action.prompt, prompt)
-        XCTAssertEqual(status(child), .running)
         try publish(child)
 
         // A question too long for a prompt is read with the command.
@@ -411,7 +408,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertFalse(longPrompt.contains("xxxx"))
     }
 
-    func testAParentThatCannotTakeAQuestionLeavesItToTheUser() async throws {
+    func testAParentIsSentAQuestionWhenItCanTakeIt() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let stepparent = Session(title: "Second orchestrator", cwd: root.path)
@@ -422,36 +419,30 @@ final class SessionQuestionsTests: XCTestCase {
         let asking = question("asking")
 
         // A parent with no Copilot running takes no prompt, and neither does one whose tracker has
-        // published its conversation and offers no send yet. Once it does, it is asked.
+        // published its conversation and offers no send yet. Once it does, it is sent the question.
         try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
         try publish(parent, sends: false)
-        XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
         try publish(parent)
-        XCTAssertEqual(status(child), .running)
+        XCTAssertTrue(hasPrompt(parent))
 
-        // A prompt in the tracker's hands that cannot be read for a moment is read again, and is taken on the receipt.
+        // A prompt in the tracker's hands that cannot be read for a moment is not sent a second time.
         try publish(parent, readingAge: 20)
-        XCTAssertEqual(status(child), .waiting)
         try takePrompt(parent)
-        XCTAssertEqual(status(child), .running)
+        try publish(child, questions: [asking])
+        XCTAssertFalse(hasPrompt(parent))
 
-        // A parent that waits for the user is busy. It is asked once it no longer waits.
+        // A parent that waits for the user is busy. It is sent the question once it no longer waits.
         try publish(parent, permissions: ["permission"])
         try publish(child, questions: [asking, question("while-busy")])
-        XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
         try publish(parent)
-        XCTAssertEqual(status(child), .running)
-        try takePrompt(parent)
+        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-busy'"))
 
         // The parent starts a new conversation, and a status pass runs before the app has scanned it. The
         // prompt was made for the old conversation, so it is not sent into the new one: the new one is asked once.
         try publish(parent, sends: false)
         try publish(child, questions: [asking, question("at-the-change")])
-        XCTAssertEqual(status(child), .waiting)
         conversations[parent.id] = "next-conversation"
         try JSONEncoder().encode(snapshot(parent)).write(to: file(parent, "agent-activity"), options: .atomic)
         model.reconcileStatus(now: Date())
@@ -460,43 +451,31 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'asking'"))
         XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'at-the-change'"))
         XCTAssertFalse(hasPrompt(parent))
-        XCTAssertEqual(status(child), .running)
 
-        // A parked parent is not woken, and while it is parked the questions it took wait for the user too.
+        // A parked parent is not woken, and is sent nothing while it is parked.
         model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
         try publish(child, questions: [asking, question("while-parked")])
-        XCTAssertEqual(status(child), .waiting)
         XCTAssertEqual(model.parkedState(parent.id), .parked)
         XCTAssertFalse(hasPrompt(parent))
-        try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .waiting)
         model.projects[0].sessions[0].parked = nil
-        try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .running)
-        alerts.events.removeAll()
+        try publish(child, questions: [asking, question("while-parked")])
+        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-parked'"))
 
-        // A question the parent took waits for the user again when the parent stops answering, or is closed.
+        // With the setting off, and once the parent is closed, nothing is sent.
         let off = await model.questionCommand(command("answer-child-questions", session: parent.id, action: "off"))
         XCTAssertEqual(off.code, "off")
-        try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-        try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .running)
+        try publish(child, questions: [asking, question("after-off")])
         XCTAssertFalse(hasPrompt(parent))
         model.closeSession(projectId: model.projects[0].id, sessionId: parent.id)
         try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id, child.id])
+        XCTAssertFalse(hasPrompt(parent))
 
         // Grouped under another parent that answers, in a conversation of the same name, the question
-        // is that parent's to take.
+        // is sent to that parent.
         conversations[stepparent.id] = "next-conversation"
         try publish(stepparent)
         _ = model.setParentSession(projectId: nil, sessionId: child.id, parentSessionId: stepparent.id)
         try publish(child, questions: [asking])
-        XCTAssertEqual(status(child), .running)
         XCTAssertTrue(try XCTUnwrap(takePrompt(stepparent).action.prompt).contains("--request-id 'asking'"))
 
         // The setting is not saved once it is off.
