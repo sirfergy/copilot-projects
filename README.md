@@ -749,7 +749,9 @@ steer that holds the question and the `answer-question` command for it. The chil
 waiting for you until someone answers: it shows as waiting and notifies as it does without
 the setting, and the first answer wins, yours or the parent's. Only what `answer-question`
 can answer in full is sent: not a question that opens a link, not a permission request, and
-nothing that is listed under `questions`.
+nothing that is listed under `questions`. A form that a tool such as an MCP server asks for
+(it has an `elicitationSource`) is not sent either: it is that tool's request to you, and
+`answer-question` still answers it.
 
 A conversation of the parent is sent a question once, for as long as the app remembers the
 prompt (about a week): a parent that starts a new conversation, or whose Copilot is started

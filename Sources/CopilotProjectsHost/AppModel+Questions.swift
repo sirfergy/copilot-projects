@@ -78,7 +78,9 @@ extension AppModel {
             sessionsDirectory: agentActivityDirectory).path
         // Only a form is handed over, and a form is what the session's own card shows one for. What Copilot
         // asks with choices or for a typed answer, as for a consent of its own, stays with the user.
-        for form in snapshot.trackedElicitations ?? [] where form.remoteRequest().form != nil {
+        // So does a form with a source: Copilot names one for the request of a tool such as an MCP server.
+        for form in snapshot.trackedElicitations ?? []
+        where form.elicitationSource == nil && form.remoteRequest().form != nil {
             guard !FileManager.default.fileExists(atPath: slot) else { return }
             let id = TerminalController.shellSingleQuote(form.requestId)
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "

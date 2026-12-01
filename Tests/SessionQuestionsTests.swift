@@ -73,7 +73,8 @@ final class SessionQuestionsTests: XCTestCase {
         snapshot.operationReceipts = receipts[session.id] ?? []
         snapshot.workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64((now.timeIntervalSince1970 - 1) * 1_000),
-            capabilities: sends ? [RemoteSessionActionKind.send.rawValue] : [], sendReady: true, limitsKnown: true)
+            capabilities: sends ? [RemoteSessionActionKind.send.rawValue] : [],
+            sendReady: questions.isEmpty && forms.isEmpty && permissions.isEmpty, limitsKnown: true)
         return snapshot
     }
 
@@ -108,6 +109,13 @@ final class SessionQuestionsTests: XCTestCase {
                 ])]),
             ]),
             elicitationSource: nil, requestedAt: Date().ISO8601Format())
+    }
+
+    /// A form that a tool such as an MCP server asks for carries that tool as its source.
+    private func toolForm(_ id: String) -> TrackedElicitation {
+        var form = form(id)
+        form.elicitationSource = "server"
+        return form
     }
 
     private func file(_ session: Session, _ name: String) -> URL {
@@ -232,7 +240,7 @@ final class SessionQuestionsTests: XCTestCase {
             link.url = "https://example.com/sign-in"
             return link
         }
-        let forms = [form("form"), form("unwanted"), form("strict")] + links
+        let forms = [form("form"), form("unwanted"), form("strict"), toolForm("tool")] + links
         try publish(session, questions: questions, forms: forms)
 
         struct Listing: Decodable {
@@ -250,6 +258,7 @@ final class SessionQuestionsTests: XCTestCase {
             ("form", "values-file", #"{"pick":"a"}"#, "accept", .applied, "applied"),
             ("unwanted", "decline", nil, "decline", .rejected, "rejected"),
             ("link", "decline", nil, "decline", .applied, "applied"),
+            ("tool", "values-file", #"{"pick":"a"}"#, "accept", .applied, "applied"),
         ]
         var open = forms
         for outcome in outcomes {
@@ -356,8 +365,9 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
 
         // What Copilot asks with choices or for a typed answer, as for a consent of its own, stays with the
-        // user: the child waits for the user and the parent is sent nothing.
-        try publish(child, questions: [question("consent")])
+        // user, and so does a form that a tool such as an MCP server asks for: the child waits for the user
+        // and the parent is sent nothing.
+        try publish(child, questions: [question("consent")], forms: [toolForm("tool")])
         XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
         try publish(child)
