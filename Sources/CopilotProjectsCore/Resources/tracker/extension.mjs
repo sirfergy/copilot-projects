@@ -2151,6 +2151,7 @@ if (validSessionId && socketPath) {
             restartRequested, processing: runtimeActivity?.processing ?? null,
             foregroundTurnActive, scheduledTurnActive, subagents: activeSubagents.size,
             questionEvents: pendingQuestionRequestIds.size, pendingInput: workflowHasPendingInput(),
+            ...(context.kind === "session-park-check" && { schedules: schedules.length, pendingMessages: pendingMessages.length }),
         }));
     }
 
@@ -2805,13 +2806,13 @@ if (validSessionId && socketPath) {
             const preparingKey = operationExecutionKey(context.conversationEpoch, context.operationId);
             activeOperationKeys.add(preparingKey);
             let ready = false;
-            let processing, activity;
+            let processing, activity, scheduled, queue;
             try {
-                const scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
+                scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
                 processing = await workflowRead("session.metadata.isProcessing", {}, context);
                 activity = await workflowRead("session.metadata.activity", {}, context);
                 // The published list leaves out what it can't show, so read the queue itself.
-                const queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
+                queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
                 await recoverQuestionsBounded();
                 ready = processing?.processing === false && activity?.hasActiveWork === false
                     && (!parkCheck || (Array.isArray(scheduled?.entries) && scheduled.entries.length === 0
@@ -2830,10 +2831,17 @@ if (validSessionId && socketPath) {
                         || runtimeActivityRevision !== activityRevision))) {
                 // Copilot's answers to the two reads above, null when one gave no boolean.
                 // The line's plain `processing` is the tracker's reading from before them.
+                // A park check adds what its own reads gave: counts, null for one that gave none.
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
                     sendStarted: nativeSendRevision !== sendRevision,
+                    ...(parkCheck && {
+                        scheduleEntries: scheduled?.entries?.length ?? null, queueItems: queue?.items?.length ?? null,
+                        steeringMessages: queue?.steeringMessages?.length ?? null,
+                        inFlightSteeringCount: queue?.inFlightSteeringCount ?? null,
+                        activityMoved: runtimeActivityRevision !== activityRevision,
+                    }),
                 });
                 publishRejectedPreflight(context, "target-unavailable", path, encoded);
                 return;

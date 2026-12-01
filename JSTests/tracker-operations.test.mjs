@@ -1166,23 +1166,30 @@ const idleChecks = {
   foregroundTurnActive: false, scheduledTurnActive: false, subagents: 0, questionEvents: 0, pendingInput: false,
 };
 
-test("the log says which check refused a busy session's restart", {
+test("the log says which check refused a busy session's restart or park check", {
   concurrency: false,
 }, async (t) => {
   const refusalsOf = captureRefusals(t);
-  for (const [busy, failed] of [
+  for (const [busy, failed, kind = "session-restart"] of [
     ["question", { questionEvents: 1, pendingInput: true }],
     ["runtime", { freshActiveWork: true }],
+    // What only a park check reads: here a schedule the tracker has not listed yet.
+    ["schedule", {
+      scheduleEntries: 1, queueItems: 0, steeringMessages: 0, inFlightSteeringCount: 0, activityMoved: false,
+      schedules: 0, pendingMessages: 0,
+    }, "session-park-check"],
   ]) {
     const runtime = await createRuntime(t);
     await workflowReady(runtime);
     if (busy === "question") {
       await runtime.session.emit("elicitation.requested", pendingURLQuestion("missed"), {}, false);
-    } else {
+    } else if (busy === "runtime") {
       runtime.session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
+    } else {
+      runtime.session.scheduleListHandler = async () => ({ entries: [{ id: 1 }] });
     }
-    const request = workflowHandoff(runtime, "session-restart", {});
-    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "busy restart not rejected");
+    const request = workflowHandoff(runtime, kind, {});
+    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", `busy ${kind} not rejected`);
     assert.deepEqual(refusalsOf(request), [{
       freshProcessing: false, freshActiveWork: false, sendStarted: false, ...idleChecks, ...failed,
     }]);
@@ -1206,7 +1213,10 @@ test("the log of a restart or park check refused during a heartbeat's question r
   for (const kind of ["session-restart", "session-park-check"]) {
     const request = workflowHandoff(runtime, kind, {});
     await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", `${kind} not rejected`);
-    assert.deepEqual(refusalsOf(request), [{ payload: true, capable: true, ...idleChecks, questionsCaughtUp: false }]);
+    assert.deepEqual(refusalsOf(request), [{
+      payload: true, capable: true, ...idleChecks, questionsCaughtUp: false,
+      ...(kind === "session-park-check" && { schedules: 0, pendingMessages: 0 }),
+    }]);
   }
 });
 
