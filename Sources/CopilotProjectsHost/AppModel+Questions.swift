@@ -83,8 +83,8 @@ extension AppModel {
               parent.answersChildQuestions, parent.parked == nil,
               let conversation = ownedActivity(parent)?.conversationEpoch else { return }
         var pending: [(id: String, question: any Encodable, answer: String)] = (snapshot.trackedUserInputs ?? []).map {
-            ($0.requestId, $0, "--choice TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
-                + "--text TEXT gives another answer instead.")
+            ($0.requestId, $0, "--choice=TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
+                + "--text=TEXT gives another answer instead.")
         }
         // Values answer only a form, and a form is what the session's own card shows one for.
         pending += (snapshot.trackedElicitations ?? []).filter { $0.remoteRequest().form != nil }.map {

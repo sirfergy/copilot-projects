@@ -710,8 +710,8 @@ To see the questions a session's Copilot waits on, and to answer one, use `quest
 
 ```bash
 copilot-projects questions --session <id>
-copilot-projects answer-question --session <id> --request-id <requestId> --choice "Yes"
-copilot-projects answer-question --session <id> --request-id <requestId> --text "Use the other branch"
+copilot-projects answer-question --session <id> --request-id <requestId> --choice="Yes"
+copilot-projects answer-question --session <id> --request-id <requestId> --text="Use the other branch"
 copilot-projects answer-question --session <id> --request-id <requestId> --values-file values.json
 copilot-projects answer-question --session <id> --request-id <requestId> --decline
 ```
@@ -723,8 +723,10 @@ and one of its choices, or with `--text` when it allows free text. A form has `r
 with a value for each property of the schema, or `--decline` it. A question that opens a
 link can only be declined this way, and a permission request is not answered this way. A
 form whose `mode` is `terminal` or `terminal-default` is a question Copilot handles in its
-terminal: it is answered there, cannot be declined this way, and is not sent to a parent
-session.
+terminal, and it is not sent to a parent session. The command takes one answer for it:
+`--values-file` with the default that the schema of a `terminal-default` form names. The app
+then presses Return in that terminal while it shows the question, and exit 0 means that the
+key was sent, not that Copilot's receipt was seen. Other values, and `--decline`, exit 1.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has two rules of

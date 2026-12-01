@@ -146,6 +146,9 @@ final class SessionQuestionsTests: XCTestCase {
     }
 
     func testCLISendsTheQuestionCommandsAndRefusesMalformedOnes() throws {
+        for name in ["questions", "answer-question", "answer-child-questions"] {
+            XCTAssertTrue(CLIMain.isCommand(name), name)
+        }
         let socketPath = root.appendingPathComponent("control.sock").path
         var received: [ControlRequest] = []
         var nextResponse = ControlResponse.success("{}")
@@ -170,6 +173,7 @@ final class SessionQuestionsTests: XCTestCase {
         let answerQuestion = ["answer-question", "--session", "s1", "--request-id", "q1"]
         let answers: [(flags: [String], action: String, text: String)] = [
             (["--choice", "Yes"], "choice", "Yes"),
+            (["--choice=--squash"], "choice", "--squash"),
             (["--text", "Use the other one"], "text", "Use the other one"),
             (["--values-file", values.path], "values-file", #"{"pick":"a"}"#),
             (["--decline"], "decline", ""),
@@ -363,7 +367,8 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains(#""question":"Deploy?""#), prompt)
         XCTAssertTrue(prompt.contains(#""choices":["Yes","No"]"#), prompt)
         XCTAssertTrue(prompt.contains(
-            "copilot-projects answer-question --session \(child.id) --request-id 'first' --choice TEXT"), prompt)
+            "copilot-projects answer-question --session \(child.id) --request-id 'first' --choice=TEXT"), prompt)
+        XCTAssertTrue(prompt.contains("--text=TEXT gives another answer instead."), prompt)
         let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(#""message":"Which one?""#), formPrompt)
         XCTAssertTrue(formPrompt.contains(
@@ -413,7 +418,7 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(second, questions: [question("long", String(repeating: "x", count: 9_000))])
         let longPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(longPrompt.contains("copilot-projects questions --session \(second.id)"), longPrompt)
-        XCTAssertTrue(longPrompt.contains("--request-id 'long' --choice TEXT"), longPrompt)
+        XCTAssertTrue(longPrompt.contains("--request-id 'long' --choice=TEXT"), longPrompt)
         XCTAssertFalse(longPrompt.contains("xxxx"))
     }
 
