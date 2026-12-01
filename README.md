@@ -718,14 +718,14 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 form has `requestId`, `message` and `schema`: answer it with `--values-file` and a file that
 holds a JSON object with a value for each property of the schema, or `--decline` it. A
 question has `requestId`, `question`, `choices` and `allowFreeform`: Copilot asks one with
-choices, as it does for a consent of its own. It is answered in the session, and the command
-refuses its id. A question that opens a link can only be declined this way, and a permission
-request is not answered this way. A form whose `mode` is `terminal` or `terminal-default` is
-a question Copilot handles in its terminal, and it is not sent to a parent session. The
-command takes one answer for it: `--values-file` with the default that the schema of a
-`terminal-default` form names. The app then presses Return in that terminal while it shows
-the question, and exit 0 means that the key was sent, not that Copilot's receipt was seen.
-Other values, and `--decline`, exit 1.
+choices or for a typed answer, as it does for a consent of its own. It is answered in the
+session, and the command refuses its id. A question that opens a link can only be declined
+this way, and a permission request is not answered this way. A form whose `mode` is
+`terminal` or `terminal-default` is a question Copilot handles in its terminal, and it is
+not sent to a parent session. The command takes one answer for it: `--values-file` with the
+default that the schema of a `terminal-default` form names. The app then presses Return in
+that terminal while it shows the question, and exit 0 means that the key was sent, not that
+Copilot's receipt was seen. Other values, and `--decline`, exit 1.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of
@@ -749,7 +749,7 @@ steer that holds the question and the `answer-question` command for it. The chil
 waiting for you until someone answers: it shows as waiting and notifies as it does without
 the setting, and the first answer wins, yours or the parent's. Only what `answer-question`
 can answer in full is sent: not a question that opens a link, not a permission request, and
-not a question Copilot asks with choices.
+nothing that is listed under `questions`.
 
 A conversation of the parent is sent a question once, for as long as the app remembers the
 prompt (about a week): a parent that starts a new conversation, or whose Copilot is started

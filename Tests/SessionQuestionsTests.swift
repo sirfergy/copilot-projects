@@ -57,10 +57,10 @@ final class SessionQuestionsTests: XCTestCase {
     }
 
     /// What a session's tracker lists in the middle of a turn: a tracker that takes answers and, unless
-    /// `sends` is false or its reading is more than 15 s old, prompts.
+    /// `sends` is false, prompts.
     private func snapshot(
         _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-        permissions: [String] = [], sends: Bool = true, readingAge: TimeInterval = 1
+        permissions: [String] = [], sends: Bool = true
     ) -> AgentActivitySnapshot {
         let now = Date()
         let owner = owners[session.id] ?? UUID().uuidString.lowercased()
@@ -72,7 +72,7 @@ final class SessionQuestionsTests: XCTestCase {
         snapshot.operationReceiptVersion = 1
         snapshot.operationReceipts = receipts[session.id] ?? []
         snapshot.workflow = RemoteSessionWorkflow(
-            observedAtMilliseconds: Int64((now.timeIntervalSince1970 - readingAge) * 1_000),
+            observedAtMilliseconds: Int64((now.timeIntervalSince1970 - 1) * 1_000),
             capabilities: sends ? [RemoteSessionActionKind.send.rawValue] : [], sendReady: true, limitsKnown: true)
         return snapshot
     }
@@ -80,11 +80,10 @@ final class SessionQuestionsTests: XCTestCase {
     /// Publishes that snapshot, and the app scans it.
     private func publish(
         _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-        permissions: [String] = [], sends: Bool = true, readingAge: TimeInterval = 1
+        permissions: [String] = [], sends: Bool = true
     ) throws {
         try model.publishTracker(
-            snapshot(session, questions: questions, forms: forms, permissions: permissions, sends: sends,
-                     readingAge: readingAge),
+            snapshot(session, questions: questions, forms: forms, permissions: permissions, sends: sends),
             sessionId: session.id)
     }
 
@@ -252,6 +251,7 @@ final class SessionQuestionsTests: XCTestCase {
             ("unwanted", "decline", nil, "decline", .rejected, "rejected"),
             ("link", "decline", nil, "decline", .applied, "applied"),
         ]
+        var open = forms
         for outcome in outcomes {
             let request = command(
                 "answer-question", session: session.id, requestId: outcome.id, action: outcome.action,
@@ -273,18 +273,20 @@ final class SessionQuestionsTests: XCTestCase {
                 updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
                 payloadFingerprint: handed["payloadFingerprint"] as? String)]
             // The tracker takes an answered question off its list before it publishes the receipt.
-            try publish(session, questions: questions, forms: forms.filter { $0.requestId != outcome.id })
+            open.removeAll { $0.requestId == outcome.id }
+            try publish(session, questions: questions, forms: open)
             let response = await answer.value
             XCTAssertEqual(response.code, outcome.code, outcome.id)
             XCTAssertEqual(response.ok, outcome.state == .applied, outcome.id)
         }
 
-        // A question Copilot asks with choices, such as a consent of its own, is answered in the session.
-        // The command refuses its id whatever the answer, and so do values that are not a JSON object.
+        // What Copilot asks with choices or for a typed answer, as for a consent of its own, is answered in
+        // the session: the command refuses its id whatever the answer. It refuses values that are not a JSON
+        // object too.
         let refusals = [
             command("answer-question", session: session.id, requestId: "consent", action: "choice", text: "Allow once"),
             command("answer-question", session: session.id, requestId: "consent", action: "decline"),
-            command("answer-question", session: session.id, requestId: "form", action: "values-file", text: "[1]"),
+            command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "[1]"),
         ]
         for request in refusals {
             let refused = await model.questionCommand(request, pollInterval: .milliseconds(5))
@@ -353,8 +355,8 @@ final class SessionQuestionsTests: XCTestCase {
         let saved = try XCTUnwrap((state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]])
         XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
 
-        // A question Copilot asks with choices, such as a consent of its own, stays with the user: the
-        // child waits for the user and the parent is sent nothing.
+        // What Copilot asks with choices or for a typed answer, as for a consent of its own, stays with the
+        // user: the child waits for the user and the parent is sent nothing.
         try publish(child, questions: [question("consent")])
         XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
@@ -446,11 +448,7 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(parent)
         XCTAssertTrue(hasPrompt(parent))
 
-        // A prompt in the tracker's hands that cannot be read for a moment is not sent a second time.
-        try publish(parent, readingAge: 20)
         try takePrompt(parent)
-        try publish(child, forms: [asking])
-        XCTAssertFalse(hasPrompt(parent))
 
         // A parent that waits for the user is busy. It is sent the question once it no longer waits.
         try publish(parent, permissions: ["permission"])

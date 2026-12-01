@@ -36,7 +36,7 @@ extension AppModel {
         }
         let requestId = request.requestId ?? ""
         guard forms.contains(where: { $0.requestId == requestId }) else {
-            // A question Copilot asks with choices, such as a consent of its own, stays with the user.
+            // What Copilot asks with choices or for a typed answer, as for a consent of its own, stays with the user.
             return questions.contains { $0.requestId == requestId }
                 ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
                 : .failure("That question is no longer waiting for an answer.", code: "gone")
@@ -76,8 +76,8 @@ extension AppModel {
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        // Only a form is handed over, and a form is what the session's own card shows one for. A question
-        // Copilot asks with choices, such as a consent of its own, stays with the user.
+        // Only a form is handed over, and a form is what the session's own card shows one for. What Copilot
+        // asks with choices or for a typed answer, as for a consent of its own, stays with the user.
         for form in snapshot.trackedElicitations ?? [] where form.remoteRequest().form != nil {
             guard !FileManager.default.fileExists(atPath: slot) else { return }
             let id = TerminalController.shellSingleQuote(form.requestId)
