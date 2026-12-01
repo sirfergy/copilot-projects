@@ -10,7 +10,7 @@ extension AppModel {
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
-    /// `answer-question` answers one through the app's checks for an answer, and answers
+    /// `answer-question` answers a form through the app's checks for an answer, and answers
     /// with the tracker's receipt. `answer-child-questions` sets whether a session answers
     /// the questions of its child sessions.
     func questionCommand(
@@ -35,44 +35,32 @@ extension AppModel {
                 ?? .failure("could not encode the session's questions")
         }
         let requestId = request.requestId ?? ""
-        let isQuestion = questions.contains { $0.requestId == requestId }
-        guard isQuestion || forms.contains(where: { $0.requestId == requestId }) else {
-            return .failure("That question is no longer waiting for an answer.", code: "gone")
+        guard forms.contains(where: { $0.requestId == requestId }) else {
+            // A question Copilot asks with choices, such as a consent of its own, stays with the user.
+            return questions.contains { $0.requestId == requestId }
+                ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
+                : .failure("That question is no longer waiting for an answer.", code: "gone")
         }
-        let result: RemoteWorkflowActionResult
-        switch (isQuestion, request.action) {
-        case (true, "choice"), (true, "text"):
-            result = await performLocalUserInputAnswer(
-                sessionId: sessionId,
-                answer: RemoteUserInputAnswer(
-                    requestId: requestId, answer: request.text ?? "", wasFreeform: request.action == "text"),
-                pollInterval: pollInterval)
-        case (false, "decline"):
-            result = await performLocalElicitationAnswer(
-                sessionId: sessionId, answer: RemoteElicitationAnswer(requestId: requestId, action: .decline),
-                pollInterval: pollInterval)
-        case (false, "values-file"):
+        var answer = RemoteElicitationAnswer(requestId: requestId, action: .decline)
+        if request.action == "values-file" {
             guard let values = try? JSONDecoder().decode(
                 [String: RemoteJSONValue].self, from: Data((request.text ?? "").utf8)) else {
                 return .failure("the values file must hold a JSON object", code: "bad-request")
             }
-            result = await performLocalElicitationAnswer(
-                sessionId: sessionId,
-                answer: RemoteElicitationAnswer(requestId: requestId, action: .accept, content: values),
-                pollInterval: pollInterval)
-        default:
-            return .failure(
-                isQuestion ? "this question takes --choice or --text" : "this form takes --values-file or --decline",
-                code: "bad-request")
+            answer = RemoteElicitationAnswer(requestId: requestId, action: .accept, content: values)
+        } else if request.action != "decline" {
+            return .failure("a form takes --values-file or --decline", code: "bad-request")
         }
+        let result = await performLocalElicitationAnswer(
+            sessionId: sessionId, answer: answer, pollInterval: pollInterval)
         if result.state == .applied { return .success(code: "applied") }
         return .failure(
             "\(result.message ?? "Copilot did not apply this answer.") See what the session asks with: "
                 + "copilot-projects questions --session \(sessionId)", code: result.state.rawValue)
     }
 
-    /// Steers a parent that answers its children's questions with each question in `snapshot`: the
-    /// question, and the command that answers it. The session goes on waiting for the user.
+    /// Steers a parent that answers its children's questions with each form in `snapshot`: the
+    /// form, and the command that answers it. The session goes on waiting for the user.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) {
@@ -83,35 +71,29 @@ extension AppModel {
               parent.answersChildQuestions, parent.parked == nil,
               parent.status != .waiting, !parent.hasPendingInput,
               let conversation = ownedActivity(parent)?.conversationEpoch else { return }
-        var pending: [(id: String, question: any Encodable, answer: String)] = (snapshot.trackedUserInputs ?? []).map {
-            ($0.requestId, $0, "--choice=TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
-                + "--text=TEXT gives another answer instead.")
-        }
-        // Values answer only a form, and a form is what the session's own card shows one for.
-        pending += (snapshot.trackedElicitations ?? []).filter { $0.remoteRequest().form != nil }.map {
-            ($0.requestId, $0, "--values-file PATH\nPATH is a file that holds a JSON object with a value for each "
-                + "property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH.")
-        }
         // The parent's tracker takes one prompt at a time and keeps its file until its receipt. Asking
         // the send while the file is there writes the ledger and sends nothing.
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        for ask in pending {
+        // Only a form is handed over, and a form is what the session's own card shows one for. A question
+        // Copilot asks with choices, such as a consent of its own, stays with the user.
+        for form in snapshot.trackedElicitations ?? [] where form.remoteRequest().form != nil {
             guard !FileManager.default.fileExists(atPath: slot) else { return }
-            let id = TerminalController.shellSingleQuote(ask.id)
+            let id = TerminalController.shellSingleQuote(form.requestId)
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
             let answer = "To answer, run:\ncopilot-projects answer-question --session \(sessionId) "
-                + "--request-id \(id) \(ask.answer)"
+                + "--request-id \(id) --values-file PATH\nPATH is a file that holds a JSON object with a value for "
+                + "each property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH."
             // A question too long for a prompt, or with a character a prompt cannot hold, is read with the command.
-            let prompt = Self.questionJSON(ask.question).map { "\(start)answer this one:\n\n\($0)\n\n\(answer)" }
+            let prompt = Self.questionJSON(form).map { "\(start)answer this one:\n\n\($0)\n\n\(answer)" }
                 .flatMap { SessionInputValidation.isValidPrompt($0) ? $0 : nil }
                 ?? "\(start)read this one with:\ncopilot-projects questions --session \(sessionId)\n\n\(answer)"
             // The request id names the parent, its conversation and the question, and the send keeps a
             // record of each id. So this is asked at every status pass and sends once: not again by an
             // app that starts again, and again to another parent or a new conversation.
-            let named = "\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(ask.id)"
+            let named = "\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(form.requestId)"
             let requestId = SHA256.hash(data: Data(named.utf8)).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
             _ = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,

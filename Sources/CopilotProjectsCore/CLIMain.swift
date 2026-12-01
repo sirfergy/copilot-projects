@@ -396,16 +396,14 @@ public enum CLIMain {
 
     // MARK: - questions (automation)
 
-    /// `questions` lists what a session asks, `answer-question` answers one of them, and
+    /// `questions` lists what a session asks, `answer-question` answers a form among them, and
     /// `answer-child-questions` has a session answer the questions of its child sessions.
     private static func questionCommand(
         _ command: String, _ args: [String], environment: [String: String]
     ) -> Int32 {
-        let answers = ["choice", "text", "values-file", "decline"]
+        let answers = ["values-file", "decline"]
         let own: (usage: String, flags: [String]) = switch command {
-        case "answer-question":
-            (" --request-id ID (--choice TEXT | --text TEXT | --values-file PATH | --decline)",
-             ["request-id"] + answers)
+        case "answer-question": (" --request-id ID (--values-file PATH | --decline)", ["request-id"] + answers)
         case "answer-child-questions": (" [--off]", ["off"])
         default: ("", [])
         }
@@ -817,8 +815,8 @@ public enum CLIMain {
               --session ID [--project ID] [--send-now MESSAGE_ID | --remove MESSAGE_ID]
           copilot-projects questions               List the questions a session's Copilot waits on, as JSON
               --session ID [--project ID]
-          copilot-projects answer-question         Answer one of them, and wait for the result
-              --session ID [--project ID] --request-id ID (--choice TEXT | --text TEXT | --values-file PATH | --decline)
+          copilot-projects answer-question         Answer a form among them, and wait for the result
+              --session ID [--project ID] --request-id ID (--values-file PATH | --decline)
           copilot-projects answer-child-questions  Have a session answer the questions of its child sessions
               --session ID [--project ID] [--off]
           copilot-projects set-parent-session      Group a session under a parent or ungroup it

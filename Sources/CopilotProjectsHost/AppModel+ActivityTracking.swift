@@ -103,7 +103,7 @@ extension AppModel {
         let waiting = tracker.state != .gone
             && snapshot?.isFresh(at: now) == true && snapshot?.hasPendingInput == true
         session.status = waiting ? .waiting : tracker.status
-        // A parent that answers its children's questions is sent the ones this session waits on.
+        // A parent that answers its children's questions is sent the forms this session waits on.
         if waiting, let snapshot { askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, now: now) }
 
         // The elapsed timer's start marks a foreground turn in progress: the
