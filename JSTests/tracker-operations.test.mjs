@@ -851,6 +851,14 @@ test("the park check answers idle or busy and never sends anything to the runtim
     return receipt(runtime, request.operationId).state;
   };
   assert.equal(await ask(), "applied");
+  // A tracker whose watcher failed to start reads the question in its poll,
+  // which has just begun a read of the question events.
+  const watcher = runtime.watchCallback;
+  runtime.watchCallback = () => {};
+  const polled = ask();
+  runtime.intervalCallback();
+  assert.equal(await polled, "applied");
+  runtime.watchCallback = watcher;
 
   const idleActivity = runtime.session.activityHandler;
   runtime.session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
@@ -1181,7 +1189,7 @@ test("the log says which check refused a busy session's restart", {
   }
 });
 
-test("the log of a restart refused during a heartbeat's question read shows only questions not caught up", {
+test("the log of a restart or park check refused during a heartbeat's question read shows only questions not caught up", {
   concurrency: false,
 }, async (t) => {
   const refusalsOf = captureRefusals(t);
@@ -1195,9 +1203,11 @@ test("the log of a restart refused during a heartbeat's question read shows only
   t.after(() => finish?.());
   runtime.intervalCallback();
   await waitFor(() => finish, "heartbeat question read did not start");
-  const request = workflowHandoff(runtime, "session-restart", {});
-  await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "restart not rejected");
-  assert.deepEqual(refusalsOf(request), [{ payload: true, capable: true, ...idleChecks, questionsCaughtUp: false }]);
+  for (const kind of ["session-restart", "session-park-check"]) {
+    const request = workflowHandoff(runtime, kind, {});
+    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", `${kind} not rejected`);
+    assert.deepEqual(refusalsOf(request), [{ payload: true, capable: true, ...idleChecks, questionsCaughtUp: false }]);
+  }
 });
 
 test("a completed native send invalidates restart preflight before a delayed turn-start event", {

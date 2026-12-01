@@ -318,6 +318,8 @@ if (validSessionId && socketPath) {
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
     const queuedCommands = new Map([["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]);
+    // The kinds answered only for an idle session: those commands and the park check.
+    const idleKinds = new Set([...queuedCommands.keys(), "session-park-check"]);
     const workflowPaths = new Map(workflowKinds.map((kind) => [
         kind, join(sessionsDir, `${appSessionId}.${kind}.json`),
     ]));
@@ -2137,11 +2139,12 @@ if (validSessionId && socketPath) {
         return sessionIsIdle() && (!parkCheck || schedules.length === 0);
     }
 
-    // A refused restart or MCP reload answers `target-unavailable` whichever
-    // check failed. On Nov 13 an idle session (F7F48511) refused a restart and
-    // nothing recorded which, so the log carries what the checks read.
+    // A refused restart, MCP reload or park check answers `target-unavailable`
+    // whichever check failed. On Nov 13 an idle session (F7F48511) refused a restart,
+    // and on Dec 1 the idle sessions of one host refused 416 park checks, and nothing
+    // recorded which check, so the log carries what the checks read.
     function logRefusal(context, checks) {
-        if (!queuedCommands.has(context.kind)) return;
+        if (!idleKinds.has(context.kind)) return;
         console.error(`[copilot-projects] refused ${context.kind} ${context.operationId}:`, JSON.stringify({
             ...checks, authority: operationAuthorityCurrent(context), operations: activeOperationKeys.size,
             questionsCaughtUp: questionEventStream?.sessionId === copilotSessionId && questionEventStream.caughtUp === true,
@@ -2778,7 +2781,7 @@ if (validSessionId && socketPath) {
         // plus no waiting schedule and an empty message queue. An MCP reload asks
         // it too: restarting the servers would cut off a running turn's MCP calls.
         const parkCheck = kind === "session-park-check";
-        const needsIdle = queuedCommands.has(kind) || parkCheck;
+        const needsIdle = idleKinds.has(kind);
         const valid = request.schemaVersion === 1 && validWorkflowAction(action, kind)
             && workflow.capabilities.includes(kind)
             && ((kind !== "session-send" && kind !== "session-queue-send-now") || workflow.sendReady)
@@ -6124,11 +6127,11 @@ if (validSessionId && socketPath) {
         processSetModelRequest();
         processCloseSessionRequest();
         // Replay receipts immediately, but let recovery settle before a new restart,
-        // MCP reload or tracker reload.
-        for (const kind of workflowKinds) processWorkflowAction(kind, !queuedCommands.has(kind));
+        // MCP reload, park check or tracker reload.
+        for (const kind of workflowKinds) processWorkflowAction(kind, !idleKinds.has(kind));
         questionRecovery.then(() => {
             if (shuttingDown || generation !== conversationGeneration) return;
-            for (const kind of queuedCommands.keys()) processWorkflowAction(kind);
+            for (const kind of idleKinds) processWorkflowAction(kind);
             reloadNewerTracker();
         });
         scheduleDurableReconcile(0);

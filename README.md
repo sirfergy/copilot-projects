@@ -94,7 +94,8 @@ there if it does not resume. Save unsent text before restarting.
 A session whose tracker has stopped cannot be restarted this way; run `/restart`
 in its terminal.
 
-When the tracker's own checks refuse a restart or MCP reload, the receipt reports
+When the tracker's own checks refuse a restart or MCP reload, or answer no when a park
+or a scripted close asks whether Copilot is idle, the receipt reports
 `target-unavailable` whichever check failed. The tracker writes what each check read to its
 process log (`~/.copilot/logs/process-<start ms>-<tracker pid>.log`) as
 `[copilot-projects] refused <kind> <operation ID>:`.
