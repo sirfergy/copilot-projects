@@ -2831,14 +2831,15 @@ if (validSessionId && socketPath) {
                         || runtimeActivityRevision !== activityRevision))) {
                 // Copilot's answers to the two reads above, null when one gave no boolean.
                 // The line's plain `processing` is the tracker's reading from before them.
-                // A park check adds what its own reads gave: counts, null for one that gave none.
+                // A park check adds what its own reads gave: counts, null for one that gave no list.
+                const count = (list) => Array.isArray(list) ? list.length : null;
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
                     sendStarted: nativeSendRevision !== sendRevision,
                     ...(parkCheck && {
-                        scheduleEntries: scheduled?.entries?.length ?? null, queueItems: queue?.items?.length ?? null,
-                        steeringMessages: queue?.steeringMessages?.length ?? null,
+                        scheduleEntries: count(scheduled?.entries), queueItems: count(queue?.items),
+                        steeringMessages: count(queue?.steeringMessages),
                         inFlightSteeringCount: queue?.inFlightSteeringCount ?? null,
                         activityMoved: runtimeActivityRevision !== activityRevision,
                     }),

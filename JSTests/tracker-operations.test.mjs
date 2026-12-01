@@ -851,14 +851,6 @@ test("the park check answers idle or busy and never sends anything to the runtim
     return receipt(runtime, request.operationId).state;
   };
   assert.equal(await ask(), "applied");
-  // A tracker whose watcher failed to start reads the question in its poll,
-  // which has just begun a read of the question events.
-  const watcher = runtime.watchCallback;
-  runtime.watchCallback = () => {};
-  const polled = ask();
-  runtime.intervalCallback();
-  assert.equal(await polled, "applied");
-  runtime.watchCallback = watcher;
 
   const idleActivity = runtime.session.activityHandler;
   runtime.session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
@@ -1021,11 +1013,13 @@ test("restart waits for oversized questions that cannot be displayed remotely", 
   }
 });
 
-test("a heartbeat restart or MCP reload waits for question recovery without delaying exact receipt replay", {
+test("a heartbeat restart, MCP reload or park check waits for question recovery without delaying exact receipt replay", {
   concurrency: false,
 }, async (t) => {
-  const kinds = ["session-restart", "session-reload-mcp"];
+  const kinds = ["session-restart", "session-reload-mcp", "session-park-check"];
   for (const [kind, delayed] of kinds.flatMap((kind) => [[kind, false], [kind, true]])) {
+    // A park check is answered without a call to the runtime.
+    const calls = kind === "session-park-check" ? 0 : 1;
     const runtime = await createRuntime(t);
     await workflowReady(runtime);
     const emptyPage = { events: [], cursor: "tail", hasMore: false, cursorStatus: "ok" };
@@ -1051,7 +1045,7 @@ test("a heartbeat restart or MCP reload waits for question recovery without dela
     await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, fields.operationId)?.state),
       `heartbeat did not dispatch ${kind} after recovery`);
     assert.equal(receipt(runtime, fields.operationId).state, "applied");
-    assert.equal(runtime.session.workflowCalls.length, 1);
+    assert.equal(runtime.session.workflowCalls.length, calls);
 
     const applied = receipt(runtime, fields.operationId);
     runtime.session.questionEventHandler = () => new Promise(resolve => { finish = resolve; });
@@ -1059,7 +1053,7 @@ test("a heartbeat restart or MCP reload waits for question recovery without dela
     runtime.intervalCallback();
     await waitFor(() => !realExistsSync(path), "receipt replay waited for question recovery");
     assert.deepEqual(receipt(runtime, fields.operationId), applied);
-    assert.equal(runtime.session.workflowCalls.length, 1);
+    assert.equal(runtime.session.workflowCalls.length, calls);
   }
 });
 
@@ -1430,6 +1424,7 @@ test("a waiting schedule does not block a restart or an MCP reload", {
 test("unavailable or malformed schedule observations cannot admit a park", {
   concurrency: false,
 }, async (t) => {
+  const refusalsOf = captureRefusals(t);
   for (const result of [null, {}, { entries: "unknown" }, new Error("schedule query failed")]) {
     const runtime = await createRuntime(t, (session) => {
       session.rpc.schedule.list = async () => ({ entries: [] });
@@ -1442,6 +1437,7 @@ test("unavailable or malformed schedule observations cannot admit a park", {
     const request = workflowHandoff(runtime, "session-park-check", {});
     await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "unknown schedules were accepted");
     assert.deepEqual(runtime.session.workflowCalls, []);
+    assert.equal(refusalsOf(request)[0].scheduleEntries, null);
   }
 });
 
