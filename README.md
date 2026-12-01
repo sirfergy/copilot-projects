@@ -120,9 +120,9 @@ under that prompt, and the images a tool returned, under that tool's row in the
 turn's Tools section, whose collapsed header counts them. Both are
 read from that session's own Copilot event log, so they do not depend on what the
 terminal still holds. A sub-agent's tool images are not shown. A turn that has
-images from the event log shows only those: the terminal draws its own copy of
-them when a tool call is expanded there, so its images for that turn are left out.
-A turn the log holds no image for shows the terminal's images as before.
+images the app could read from the event log shows only those: the terminal draws
+its own copy of them when a tool call is expanded there, so its images for that
+turn are left out. A turn with no such image shows the terminal's images as before.
 Select an image for a larger, zoomable native preview;
 Done, Command-W, or Escape dismiss the preview without ending the session.
 Loading and unavailable states keep their space, and decoding is bounded and

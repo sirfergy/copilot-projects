@@ -628,11 +628,11 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
 
 /// Pure association of images to transcript turns.
 ///
-/// A turn gets the images the session's event log holds for its prompt and its
-/// tools, each marked with where it belongs. Only a turn the log holds no image
-/// for gets the terminal's captures: the terminal draws its own copy of a log
-/// image, re-encoded at the size of its cells, so the two cannot be told apart
-/// by their bytes and a turn with both would show one image twice.
+/// A turn gets the images of its prompt and its tools that could be read from
+/// the session's event log, each marked with where it belongs. Only a turn with
+/// no such image gets the terminal's captures: the terminal draws its own copy
+/// of a log image, re-encoded at the size of its cells, so the two cannot be
+/// told apart by their bytes and a turn with both would show one image twice.
 ///
 /// A capture is attached to the turn active at its retained content's origin —
 /// the turn with the greatest `startedAt` that is still `<= displayedAt`.

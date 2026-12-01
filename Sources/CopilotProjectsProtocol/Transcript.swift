@@ -232,10 +232,11 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
     public let assistantMessages: [TranscriptAssistantMessage]
     public let tools: [TranscriptTool]
     public let isAborted: Bool
-    /// The images the host associated with this turn: the ones the session's
-    /// event log holds for its prompt and its tools, or, when it holds none, the
-    /// currently retained Kitty captures whose display time fell within this
-    /// turn. Absent in the CLI-written snapshot and populated only by the host.
+    /// The images the host associated with this turn: the ones it could read
+    /// from the session's event log for the turn's prompt and its tools, or,
+    /// when it could read none, the currently retained Kitty captures whose
+    /// display time fell within this turn. Absent in the CLI-written snapshot
+    /// and populated only by the host.
     public let images: [TranscriptImageRef]?
     /// Why the request failed, when it ended in a request-level
     /// `session.error` the agent did not recover from. Absent for successful,
@@ -420,7 +421,8 @@ public struct TranscriptTurnError: Codable, Equatable, Sendable {
 /// `RemoteTerminalImageContract.path`
 /// (`/terminal-image?s=&i=&v=`). `contentVersionText` is the decimal string form
 /// of `contentVersion` for JavaScript clients, which cannot represent the full
-/// `UInt64` range exactly (it carries a random 32-bit epoch in its high bits);
+/// `UInt64` range exactly (a capture's carries a random 32-bit epoch in its
+/// high bits, and an event-log image's is a 64-bit hash);
 /// mirrors `RemoteTerminalImagePlacement`'s own JS-safe version handling.
 public struct TranscriptImageRef: Codable, Equatable, Sendable {
     public let imageId: UInt32

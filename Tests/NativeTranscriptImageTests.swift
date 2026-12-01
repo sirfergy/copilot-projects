@@ -1463,6 +1463,48 @@ final class NativeTranscriptImageTests: XCTestCase {
         XCTAssertNil(next?.images.data(imageId: firstRef.imageId, version: firstRef.contentVersion))
     }
 
+    func testATurnTheTrackerEvictedKeepsItsEventLogImagesForAnotherClient() async throws {
+        Paths.ensureStateDir()
+        let session = try makeToolImageSession()
+        let appSessionId = UUID().uuidString
+        defer { SessionArtifacts.removeFiles(sessionId: appSessionId) }
+        let png = remoteKittyTestPNGBytes(width: 120, height: 60)
+        try Self.write([
+            Self.assetLine("sha256:evicted", png),
+            Self.promptLine("turn-1"),
+            Self.toolImageLine("call-evicted", ["sha256:evicted"]),
+            Self.promptLine("turn-2"),
+        ], to: session.events)
+        // The tracker keeps the turns it evicted last in the transcript, and the answer serves them.
+        let live = Self.toolTurn("turn-2", tools: [])
+        let evicted = TranscriptTurn(
+            id: "turn-1", startedAt: live.startedAt.addingTimeInterval(-100), endedAt: live.startedAt,
+            kind: "foreground", userContent: "Look at this", assistantMessages: [],
+            tools: [TranscriptTool(id: "call-evicted", name: "view", title: "shot.png", success: true)],
+            isAborted: false
+        )
+        try publish(
+            TranscriptSnapshot(
+                schemaVersion: 4, updatedAt: live.startedAt.addingTimeInterval(100),
+                copilotSessionId: session.copilotSessionId, turns: [live], droppedTurns: [evicted]
+            ),
+            sessionId: appSessionId
+        )
+
+        let held = RemoteLogImages(copilotHome: session.home.path)
+        let response = await TranscriptResponse.encodedResponse(
+            sessionId: appSessionId, images: [], logImages: held, limit: nil, after: nil
+        )
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let served = try decoder.decode(TranscriptSnapshot.self, from: try XCTUnwrap(response))
+        XCTAssertEqual(served.turns.map(\.id), ["turn-1", "turn-2"])
+        let ref = try XCTUnwrap(served.turns[0].images?.first)
+        XCTAssertEqual(ref.toolCallId, "call-evicted")
+        let loaded = await held.load(sessionId: appSessionId)
+        XCTAssertEqual(loaded?.images.data(imageId: ref.imageId, version: ref.contentVersion), png)
+    }
+
     func testImageRouteServesATerminalImageAndAnEventLogImageByTheRefATranscriptCarries() async throws {
         Paths.ensureStateDir()
         let root = FileManager.default.temporaryDirectory
