@@ -18,8 +18,8 @@ struct Session: Identifiable, Codable, Equatable {
     var verifiedPullRequestKeys: [String]?
     var pendingLedgerPullRequestKeys: [String]?
     var parentSessionId: String?
-    /// This session answers the questions its child sessions ask, so they are sent to
-    /// it and do not wait for the user. Persisted only while set.
+    /// This session is sent the questions its child sessions ask, to answer them.
+    /// Persisted only while set.
     var answersChildQuestions = false
     var startingPrompt: String? = nil
     /// Set while Copilot is stopped to free memory, or is being stopped or started

@@ -437,7 +437,7 @@ public enum CLIMain {
         if req.action == "values-file" {
             guard let values = FileManager.default.contents(atPath: req.text ?? ""),
                   let text = String(data: values, encoding: .utf8) else {
-                fail("could not read the values file as UTF-8")
+                fail("the values file is missing, unreadable or not UTF-8")
                 return 2
             }
             req.text = text

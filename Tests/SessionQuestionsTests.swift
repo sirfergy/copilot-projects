@@ -127,7 +127,8 @@ final class SessionQuestionsTests: XCTestCase {
         receipts[session.id, default: []].append(TrackedOperationReceipt(
             operationId: handed.operationId, conversationEpoch: conversations[session.id] ?? "epoch",
             kind: CLISDKOperationKind.sessionSend.rawValue, state: state,
-            updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
+            updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            errorCode: state == .rejected ? "target-unavailable" : nil,
             payloadFingerprint: handed.payloadFingerprint))
         try publish(session)
         return handed
@@ -214,7 +215,9 @@ final class SessionQuestionsTests: XCTestCase {
     func testQuestionsAreListedAndAnsweredThroughTheAppsChecksForAnAnswer() async throws {
         let session = Session(title: "Worker", cwd: root.path)
         try startApp([session])
-        let questions = [question("ask"), question("other")]
+        var open = question("open", "Which branch?")
+        open.allowFreeform = true
+        let questions = [question("ask"), question("other"), open]
         let links = ["link", "other-link"].map {
             var link = form($0)
             link.mode = "url"
@@ -237,6 +240,8 @@ final class SessionQuestionsTests: XCTestCase {
         let outcomes: [(id: String, action: String, text: String?, file: String, kind: CLISDKOperationKind,
                         handed: [String: String], state: RemoteOperationState, code: String)] = [
             ("ask", "choice", "Yes", "user-input-response", .answerUserInput, ["answer": "Yes"], .applied, "applied"),
+            ("open", "text", "Another branch", "user-input-response", .answerUserInput,
+             ["answer": "Another branch"], .applied, "applied"),
             ("form", "values-file", #"{"pick":"a"}"#, "elicitation-response", .answerElicitation,
              ["action": "accept"], .applied, "applied"),
             ("unwanted", "decline", nil, "elicitation-response", .answerElicitation,
@@ -255,6 +260,9 @@ final class SessionQuestionsTests: XCTestCase {
             let handed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
             XCTAssertEqual(handed["requestId"] as? String, outcome.id)
             for (key, value) in outcome.handed { XCTAssertEqual(handed[key] as? String, value, outcome.id) }
+            if outcome.kind == .answerUserInput {
+                XCTAssertEqual(handed["wasFreeform"] as? Bool, outcome.action == "text", outcome.id)
+            }
             if outcome.action == "values-file" {
                 XCTAssertEqual(handed["content"] as? [String: String], ["pick": "a"])
             }
@@ -280,11 +288,12 @@ final class SessionQuestionsTests: XCTestCase {
             let refused = await model.questionCommand(request)
             XCTAssertEqual(refused.code, "bad-request", request.action ?? "")
         }
-        // Values the form does not take, a choice the question does not offer, and values for a question
-        // that opens a link are refused by the app's checks.
+        // Values the form does not take, a choice the question does not offer, free text for a question
+        // that takes none, and values for a question that opens a link are refused by the app's checks.
         let unfit = [
             command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "{}"),
             command("answer-question", session: session.id, requestId: "other", action: "choice", text: "Maybe"),
+            command("answer-question", session: session.id, requestId: "other", action: "text", text: "Yes"),
             command(
                 "answer-question", session: session.id, requestId: "other-link", action: "values-file",
                 text: #"{"pick":"a"}"#),

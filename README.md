@@ -721,12 +721,15 @@ question has `requestId`, `question`, `choices` and `allowFreeform`: answer it w
 and one of its choices, or with `--text` when it allows free text. A form has `requestId`,
 `message` and `schema`: answer it with `--values-file` and a file that holds a JSON object
 with a value for each property of the schema, or `--decline` it. A question that opens a
-link can only be declined this way, and a permission request is not answered this way.
+link can only be declined this way, and a permission request is not answered this way. A
+form whose `mode` is `terminal` or `terminal-default` is a question Copilot handles in its
+terminal: it is answered there, cannot be declined this way, and is not sent to a parent
+session.
 
 An answer goes through the app's checks for an answer, which every answer to the session
-passes, and the command waits for Copilot to take it. The question card's form has two
-rules of its own that the command does not apply: it takes a blank typed answer, and a
-multiple choice that names a value twice. `answer-question` exits 0 when Copilot took the
+passes, and the command waits for Copilot to take it. The question card has two rules of
+its own that the command does not apply: `--text` may be only spaces, and a values file may
+name a value twice in a multiple choice. `answer-question` exits 0 when Copilot took the
 answer, and 4 when the question was no longer waiting when the command looked. It exits 2
 when the flag belongs to the other kind of question, or the values file holds no JSON
 object. It exits 1, with a message, when the answer does not fit the question, when another
@@ -748,10 +751,11 @@ can answer in full is sent: not a question that opens a link, and not a permissi
 
 A conversation of the parent is sent a question once, for as long as the app remembers the
 prompt (about a week): a parent that starts a new conversation, or whose Copilot is started
-again, is sent the questions that are still open again. A parent whose Copilot cannot take
-a prompt at that moment is tried again while the question is open, and a prompt its Copilot
-refused is not sent again in that conversation. A parked parent is not woken, and is sent
-nothing while it is parked. The setting is saved with the parent session.
+again, is sent the questions that are still open again. A parent that the app sees cannot
+take a prompt at that moment is tried again while the question is open. A prompt the app
+has handed to the parent's tracker is not sent again in that conversation, also when the
+tracker then refuses it. A parked parent is not woken, and is sent nothing while it is
+parked. The setting is saved with the parent session.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:

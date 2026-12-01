@@ -3064,13 +3064,11 @@ extension AppModel {
         }
 
         let freshSnapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: clock)
-        if let expectedConversationEpoch,
-           let epoch = freshSnapshot?.remoteOperationProjection(at: clock()).conversationEpoch,
-           epoch != expectedConversationEpoch {
-            return .failure("The session is in another conversation than the prompt was made for.", code: "busy")
-        }
         if let snapshot = freshSnapshot,
            let epoch = snapshot.remoteOperationProjection(at: clock()).conversationEpoch {
+            if let expectedConversationEpoch, epoch != expectedConversationEpoch {
+                return .failure("The session is in another conversation than the prompt was made for.", code: "busy")
+            }
             let operation = CLIOperationRequest(operationId: requestId.uuidString, conversationEpoch: epoch)
             let existingOutcome = adapter.submittedOperationOutcome(
                 sessionId: sessionId,

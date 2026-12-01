@@ -92,7 +92,7 @@ extension AppModel {
                 + "property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH.")
         }
         for ask in pending {
-            let id = "'" + ask.id.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            let id = TerminalController.shellSingleQuote(ask.id)
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
             let answer = "To answer, run:\ncopilot-projects answer-question --session \(sessionId) "
