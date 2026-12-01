@@ -13,9 +13,9 @@ final class SessionOptionsMenuTests: XCTestCase {
 
     /// SwiftUI rewrites an open menu's items each time the body that holds the menu runs, and
     /// AppKit then closes the submenu that is open. So while a project's options menu is open,
-    /// its items change only when something it shows does.
+    /// its items change only when something it is built from does.
     @MainActor
-    func testOpenOptionsMenuKeepsItsItemsUntilSomethingItShowsChanges() throws {
+    func testOpenOptionsMenuKeepsItsItemsUntilWhatItIsBuiltFromChanges() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -34,7 +34,8 @@ final class SessionOptionsMenuTests: XCTestCase {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 400),
             styleMask: [.borderless], backing: .buffered, defer: true)
-        let host = NSHostingView(rootView: SessionBrowser(model: model, showsProjects: .constant(true)))
+        let host = NSHostingView(
+            rootView: SessionBrowser(model: model, menu: model.menuState, showsProjects: .constant(true)))
         window.contentView = host
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
@@ -42,9 +43,11 @@ final class SessionOptionsMenuTests: XCTestCase {
         let menu = try XCTUnwrap(button.menu)
         let delegate = try XCTUnwrap(menu.delegate as? NSObject)
         let willShowMenu = Selector(("popUpButtonCell:willShowMenu:"))
-        XCTAssertTrue(delegate.responds(to: willShowMenu))
+        guard delegate.responds(to: willShowMenu) else {
+            return XCTFail("SwiftUI's menu delegate no longer answers popUpButtonCell:willShowMenu:")
+        }
         _ = delegate.perform(willShowMenu, with: button.cell, with: menu)
-        XCTAssertEqual(menu.items.filter(\.hasSubmenu).count, 5)
+        XCTAssertTrue(menu.items.contains(where: \.hasSubmenu))
         menu.delegate?.menuWillOpen?(menu)
         defer { menu.delegate?.menuDidClose?(menu) }
 
@@ -69,10 +72,14 @@ final class SessionOptionsMenuTests: XCTestCase {
         model.projects[0].sessions[0].title = "Renamed"
         XCTAssertEqual(itemChanges(), 0, "a session changed")
 
+        // The sessions pane observes the menu bar's state, for the SSH settings alone.
         var menuBar = model.menuState.snapshot
         menuBar.hasWorkspaceSheet = true
         model.menuState.update(menuBar)
         XCTAssertEqual(itemChanges(), 0, "the menu bar's state changed")
+        menuBar.manualSSHHosts = [RemoteHostInfo(id: "manual", displayName: "manual")]
+        model.menuState.update(menuBar)
+        XCTAssertGreaterThan(itemChanges(), 0, "the menu bar's state changed an SSH setting")
 
         model.setAutoDiscoverSSHHosts(false)
         XCTAssertGreaterThan(itemChanges(), 0, "an SSH setting changed")

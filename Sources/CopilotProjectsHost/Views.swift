@@ -34,7 +34,7 @@ struct RootView: View {
                 .accessibilityHidden(!showsProjects)
             } content: {
                 HSplitView {
-                    SessionBrowser(model: model, showsProjects: $showsProjects)
+                    SessionBrowser(model: model, menu: model.menuState, showsProjects: $showsProjects)
                         .frame(minWidth: 200, idealWidth: 224, maxWidth: 280)
                         .background(SplitViewAutosaver(name: "copilot-projects.sessions"))
                     VStack(spacing: 0) {
@@ -1150,6 +1150,7 @@ private struct ParkedSessionPlaceholder: View {
 
 struct SessionBrowser: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var menu: WorkspaceMenuState
     @Binding var showsProjects: Bool
 
     var body: some View {
@@ -1180,8 +1181,8 @@ struct SessionBrowser: View {
                         defaultHostId: project.defaultHostId,
                         hosts: model.availableHosts,
                         closedItems: model.recentlyClosedSessionItems(forProjectId: project.id),
-                        autoDiscoverSSHHosts: model.menuState.snapshot.autoDiscoverSSHHosts,
-                        manualSSHHosts: model.menuState.snapshot.manualSSHHosts
+                        autoDiscoverSSHHosts: menu.snapshot.autoDiscoverSSHHosts,
+                        manualSSHHosts: menu.snapshot.manualSSHHosts
                     ))
                     .equatable()
                 }
@@ -1387,7 +1388,7 @@ private struct SessionList: View {
 }
 
 private struct SessionCreationButtons: View, Equatable {
-    /// Everything the options menu shows. SwiftUI rewrites an open menu's items each time the
+    /// What the options menu is built from. SwiftUI rewrites an open menu's items each time the
     /// body that holds the menu runs, and AppKit then closes the submenu that is open, so the
     /// body runs only when one of these changes.
     struct Shown: Equatable {
