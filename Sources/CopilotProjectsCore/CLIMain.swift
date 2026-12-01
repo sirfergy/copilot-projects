@@ -19,6 +19,7 @@ public enum CLIMain {
         "new-copilot-session",
         "send-session-prompt",
         "queued-prompts",
+        "questions", "answer-question", "answer-child-questions",
         "set-parent-session",
         "close-session",
         "restart-session",
@@ -128,6 +129,8 @@ public enum CLIMain {
             return sendSessionPrompt(rest, environment: environment)
         case "queued-prompts":
             return queuedPrompts(rest, environment: environment)
+        case "questions", "answer-question", "answer-child-questions":
+            return questionCommand(command, rest, environment: environment)
         case "set-parent-session":
             return setParentSession(rest, environment: environment)
         case "close-session", "restart-session", "reload-session-mcp", "park-session", "unpark-session",
@@ -389,6 +392,59 @@ public enum CLIMain {
         // An action answers once the tracker's receipt is known, as a park does, so its client waits longer.
         return sendAutomationRequest(
             req, environment: environment, timeout: req.action == nil ? ControlClient().timeout : 30)
+    }
+
+    // MARK: - questions (automation)
+
+    /// `questions` lists what a session asks, `answer-question` answers one of them, and
+    /// `answer-child-questions` has a session answer the questions of its child sessions.
+    private static func questionCommand(
+        _ command: String, _ args: [String], environment: [String: String]
+    ) -> Int32 {
+        let answers = ["choice", "text", "values-file", "decline"]
+        let own: (usage: String, flags: [String]) = switch command {
+        case "answer-question":
+            (" --request-id ID (--choice TEXT | --text TEXT | --values-file PATH | --decline)",
+             ["request-id"] + answers)
+        case "answer-child-questions": (" [--off]", ["off"])
+        default: ("", [])
+        }
+        let usage = "usage: copilot-projects \(command) --session ID [--project ID]\(own.usage)"
+        let parsed = parseFlags(args)
+        let allowed = Set(["session", "project"] + own.flags)
+        let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
+        guard unknown.isEmpty, parsed.positionals.isEmpty else {
+            let extras = unknown.map { "--\($0)" } + parsed.positionals
+            fail("\(command): unexpected \(extras.joined(separator: " "))\n\(usage)")
+            return 2
+        }
+        // One answer, and only --decline comes without a value.
+        let given = answers.filter { parsed.flags[$0] != nil }
+        guard let sessionId = parsed.flags["session"], !sessionId.isEmpty,
+              parsed.flags["project"].map({ !$0.isEmpty }) ?? true,
+              (parsed.flags["off"] ?? "").isEmpty,
+              command != "answer-question" || (parsed.flags["request-id"]?.isEmpty == false && given.count == 1
+                  && (parsed.flags[given[0]] == "") == (given[0] == "decline")) else {
+            fail(usage)
+            return 2
+        }
+        var req = ControlRequest(command: command)
+        req.sessionId = sessionId
+        req.projectId = parsed.flags["project"]
+        req.requestId = parsed.flags["request-id"]
+        req.action = given.first ?? (parsed.flags["off"] != nil ? "off" : nil)
+        req.text = given.first.flatMap { parsed.flags[$0] }
+        if req.action == "values-file" {
+            guard let values = FileManager.default.contents(atPath: req.text ?? ""),
+                  let text = String(data: values, encoding: .utf8) else {
+                fail("could not read the values file as UTF-8")
+                return 2
+            }
+            req.text = text
+        }
+        // An answer returns once the tracker's receipt is known, so its client waits longer.
+        return sendAutomationRequest(
+            req, environment: environment, timeout: command == "answer-question" ? 30 : ControlClient().timeout)
     }
 
     private static func readPromptFile(atPath promptPath: String) -> String? {
@@ -759,6 +815,12 @@ public enum CLIMain {
               --session ID [--project ID] [--request-id UUID] [--steer] (--prompt TEXT | --prompt-file PATH)
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back
               --session ID [--project ID] [--send-now MESSAGE_ID | --remove MESSAGE_ID]
+          copilot-projects questions               List the questions a session's Copilot waits on, as JSON
+              --session ID [--project ID]
+          copilot-projects answer-question         Answer one of them, and wait for the result
+              --session ID [--project ID] --request-id ID (--choice TEXT | --text TEXT | --values-file PATH | --decline)
+          copilot-projects answer-child-questions  Have a session answer the questions of its child sessions
+              --session ID [--project ID] [--off]
           copilot-projects set-parent-session      Group a session under a parent or ungroup it
               --session ID [--parent-session ID | --no-parent] [--project ID]
           copilot-projects set-default-host [host] Set default host for a project [--project ID]

@@ -705,6 +705,45 @@ the action is refused. Both requests are experimental in
 Copilot's SDK and were run on Copilot CLI 1.0.113; a Copilot without them refuses the
 first attempt, and its tracker stops offering that action.
 
+To see the questions a session's Copilot waits on, and to answer one, use `questions` and
+`answer-question`:
+
+```bash
+copilot-projects questions --session <id>
+copilot-projects answer-question --session <id> --request-id <requestId> --choice "Yes"
+copilot-projects answer-question --session <id> --request-id <requestId> --text "Use the other branch"
+copilot-projects answer-question --session <id> --request-id <requestId> --values-file values.json
+copilot-projects answer-question --session <id> --request-id <requestId> --decline
+```
+
+`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them. A
+question has `requestId`, `question`, `choices` and `allowFreeform`: answer it with `--choice`
+and one of its choices, or with `--text` when it allows free text. A form has `requestId`,
+`message` and `schema`: answer it with `--values-file` and a file that holds a JSON object
+with a value for each property of the schema, or `--decline` it. An answer goes through the
+checks the session's own question card applies, and the command waits for Copilot to take
+it. It exits 0 when Copilot did, 4 when the question is no longer waiting (it was answered
+first), 7 when the answer does not fit the question or another answer is already on its
+way, and 2 when the flag belongs to the other kind of question. A permission request, and
+a question that opens a link, are not answered this way.
+
+A session can answer the questions of its child sessions, so that they do not wait for you:
+
+```bash
+copilot-projects answer-child-questions --session <parent-id>          # --off turns it off
+```
+
+While it is on, a question a child asks is sent into the parent once, as a steer that holds
+the question and the `answer-question` command for it. From the moment the parent's session
+takes it, the child shows as running, not as waiting: no mark, no count and no notification.
+Its question card stays, and the first answer wins, yours or the parent's. A child still
+waits for you when it waits on anything else (a permission request, a question that opens a
+link), when the parent is parked or has no Copilot running, and once the parent is closed or
+the setting is turned off. A parent that is busy when the question arrives (it waits for you
+itself, or is taking another prompt) is sent it as soon as it can take it, and the child
+waits for you until then. Nothing reminds you of a question the parent took and did not
+answer: it stays open in the child's tab. The setting is saved with the parent session.
+
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:
 

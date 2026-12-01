@@ -94,6 +94,9 @@ final class AppModel: ObservableObject {
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
+    /// For each session, the questions its parent was asked to answer, by the question's id:
+    /// whether the parent's session took the prompt.
+    var questionsAskedOfParent: [String: [String: Bool]] = [:]
     private var selectedTranscriptController: TranscriptController? {
         didSet {
             selectedTranscriptCancellable = selectedTranscriptController?.$snapshot
@@ -713,6 +716,9 @@ final class AppModel: ObservableObject {
         let server = ControlServer(socketPath: socketPath, waiting: { [weak self] req in
             if req.command == "queued-prompts" {
                 return { [weak self] in await self?.queuedPromptsCommand(req) ?? .failure("app shutting down") }
+            }
+            if ["questions", "answer-question", "answer-child-questions"].contains(req.command) {
+                return { [weak self] in await self?.questionCommand(req) ?? .failure("app shutting down") }
             }
             if req.command == "close-session" {
                 // Taken here, so a wait for the main actor counts against it too.
@@ -2028,6 +2034,7 @@ final class AppModel: ObservableObject {
         sessionPromptComposers.removeValue(forKey: sid)?.clearAttachments(force: true)
         sessionWorkingModels.removeValue(forKey: sid)?.update(nil)
         localQuestionOperations = localQuestionOperations.filter { !$0.key.hasPrefix("\(sid):") }
+        questionsAskedOfParent[sid] = nil
         if selectedTranscriptController?.sessionId == sid {
             selectedTranscriptController = nil
         }

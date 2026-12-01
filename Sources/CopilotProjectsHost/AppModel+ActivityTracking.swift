@@ -102,6 +102,8 @@ extension AppModel {
         // disconnected one keeps republishing a question it can no longer see answered.
         let waiting = tracker.state != .gone
             && snapshot?.isFresh(at: now) == true && snapshot?.hasPendingInput == true
+            // Questions the session's parent was asked to answer do not wait for the user.
+            && snapshot.map { !parentAnswers($0, projectIndex: pi, sessionId: sid, now: now) } == true
         session.status = waiting ? .waiting : tracker.status
 
         // The elapsed timer's start marks a foreground turn in progress: the
