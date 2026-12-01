@@ -715,29 +715,29 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 ```
 
 `questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them. A
-form has `requestId`, `message` and `schema`: answer it with `--values-file` and a file that
-holds a JSON object with a value for each required property of the schema, and for any other
-property you answer, or `--decline` it. A question has `requestId`, `question`, `choices`
-and `allowFreeform`: Copilot asks one with choices or for a typed answer, as it does for a
-consent of its own. It is answered in the session, and the command refuses its id. A
-question that opens a link can only be declined this way, and a permission request is not
-answered this way. A form whose `mode` is `terminal` or `terminal-default` is a question
-Copilot handles in its terminal, and a parent session is not told of it. The command takes
-one answer for it: `--values-file` with the default that the schema of a `terminal-default`
-form names. The app then presses Return in that terminal while it shows the question, and
-exit 0 means that the key was sent, not that Copilot's receipt was seen. Other values, and
-`--decline`, exit 1.
+form has `requestId` and `message`, and a `schema` when it takes values: answer it with
+`--values-file` and a file that holds a JSON object with a value for each required property
+of the schema, and for any other property you answer, or `--decline` it. A question has
+`requestId`, `question`, `choices` and `allowFreeform`: Copilot asks one with choices or for
+a typed answer, as it does for a consent of its own. It is answered in the session, and the
+command refuses its id. A question that opens a link can only be declined this way, and a
+permission request is not answered this way. A form whose `mode` is `terminal` or
+`terminal-default` is a question Copilot handles in its terminal, and a parent session is
+not told of it. The command takes one answer for it: `--values-file` with the default that
+the schema of a `terminal-default` form names. The app then presses Return in that terminal
+while it shows the question, and exit 0 means that the key was sent, not that Copilot's
+receipt was seen. Other values, and `--decline`, exit 1.
 
 An answer goes through the app's checks for an answer, which every answer to the session
-passes, and the command waits for Copilot to take it. The question card has one rule of
-its own that the command does not apply: a values file may name a value twice in a multiple
+passes, and the command waits for Copilot to take it. The question card has one rule of its
+own that the command does not apply: a values file may name a value twice in a multiple
 choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the question was
-no longer waiting when the command looked. It exits 2 for a question that is answered in
-the session, and when the values file holds no JSON object. It exits 1, with a message, when
-the answer does not fit the question, when another answer is on its way or got there first,
-when Copilot refused it, and when the outcome is unknown. Both commands exit 8 when the
-session's tracker is not ready: try again. Their other exit codes are those of
-`close-session`.
+no longer waiting when the command looked. It exits 2 for a question that is answered in the
+session, and when the values file holds no JSON object. It exits 1, with a message, when the
+answer does not fit the question, when another answer is on its way or got there first, when
+Copilot refused it, and when the outcome is unknown. Both commands exit 9 for a parked
+session. They exit 8 when the session's tracker is not ready: try again. Their other exit
+codes are those of `close-session`.
 
 A session can be told of the questions its child sessions ask, to answer them:
 

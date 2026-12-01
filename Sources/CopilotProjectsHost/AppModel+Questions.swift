@@ -23,6 +23,10 @@ extension AppModel {
             save()
             return .success(code: request.action == "off" ? "off" : "on")
         }
+        // A parked session's Copilot is stopped. Its tracker would never be ready, so the answer says why.
+        guard parkedState(sessionId) == nil else {
+            return .failure("The session is parked, so it has no open questions.", code: "parked")
+        }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
         // The snapshot an answer binds to: a disconnected tracker's list, or another Copilot's, is not read.
@@ -83,6 +87,14 @@ extension AppModel {
         // So does a form with a source: Copilot names one for the request of a tool such as an MCP server.
         for form in snapshot.trackedElicitations ?? []
         where form.elicitationSource == nil && form.remoteRequest().form != nil {
+            // The request id names the parent, its conversation and the question, and the send keeps a record
+            // of each id. So a form is sent once, and again to another parent or a new conversation. The send is
+            // asked for it until the app holds that record, and once by an app that starts again: the ledger answers.
+            let named = "\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(form.requestId)"
+            let requestId = SHA256.hash(data: Data(named.utf8)).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+            // For a prompt it holds a record of, the send only looks up how it ended, in the parent's file.
+            // An outcome that stays unknown would be read again at every status pass.
+            guard sentPullRequestsPrompts[requestId] == nil else { continue }
             guard !FileManager.default.fileExists(atPath: slot) else { return }
             let id = TerminalController.shellSingleQuote(form.requestId)
             // The steer holds no text of the question. The parent reads it with the command, so it reaches
@@ -96,11 +108,6 @@ extension AppModel {
                 + "and for any other property you answer. To decline to answer, pass --decline in place of "
                 + "--values-file PATH.\nOnly the request named in that command is yours to answer: anything else "
                 + "the questions command lists stays with the user."
-            // The request id names the parent, its conversation and the question, and the send keeps a
-            // record of each id. So this is asked at every status pass and sends once: not again by an
-            // app that starts again, and again to another parent or a new conversation.
-            let named = "\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(form.requestId)"
-            let requestId = SHA256.hash(data: Data(named.utf8)).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
             _ = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
                 expectedConversationEpoch: conversation, now: now)

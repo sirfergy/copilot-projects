@@ -38,7 +38,10 @@ final class SessionQuestionsTests: XCTestCase {
     private var receipts: [String: [TrackedOperationReceipt]] = [:]
 
     /// Starts an app instance over the saved sessions, in the background, with every Copilot running.
-    private func startApp(_ sessions: [Session]) throws {
+    /// `terminal` is what a session's terminal shows, for a question Copilot handles there.
+    private func startApp(
+        _ sessions: [Session], terminal: ((String) -> RemoteElicitationTerminalTarget?)? = nil
+    ) throws {
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         if !FileManager.default.fileExists(atPath: root.appendingPathComponent("state.json").path) {
             try repository.save(PersistedState(
@@ -48,7 +51,7 @@ final class SessionQuestionsTests: XCTestCase {
             stateRepository: repository,
             elicitationReplyRetryDelaysNanoseconds: [],
             isAppActive: { false },
-            agentActivityDirectory: root, resumeMarkerDirectory: root,
+            agentActivityDirectory: root, resumeMarkerDirectory: root, remoteElicitationTarget: terminal,
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json"))
         )
         model.setLiveAgentSessionsForTesting(Set(sessions.map(\.id)))
@@ -203,8 +206,9 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(CLIMain.run(["answer-child-questions", "--session", "s1", "--off"], environment: environment), 0)
         XCTAssertEqual(received.last?.action, "off")
 
-        // A question that is no longer waiting has its own exit code. Any other refusal exits 1.
-        for (code, status) in [("gone", Int32(4)), ("rejected", 1)] {
+        // A question that is no longer waiting and a parked session have their own exit codes. Any other
+        // refusal exits 1.
+        for (code, status) in [("gone", Int32(4)), ("parked", 9), ("rejected", 1)] {
             nextResponse = .failure("refused", code: code)
             XCTAssertEqual(CLIMain.run(answerQuestion + ["--decline"], environment: environment), status)
         }
@@ -340,6 +344,49 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(missing.code, "gone")
     }
 
+    func testAFormCopilotHandlesInItsTerminalTakesItsDefaultAndNothingElse() async throws {
+        let session = Session(title: "Worker", cwd: root.path)
+        var asked = form("synthetic::durable-ask-user::call")
+        asked.message = "Rerun failed jobs?"
+        asked.mode = "terminal-default"
+        asked.elicitationSource = "durable-ask-user"
+        asked.schema = .object([
+            "x-copilot-projects-terminal-default": .bool(true),
+            "properties": .object(["rerun": .object(["type": .string("boolean"), "default": .bool(true)])]),
+        ])
+        var returns = 0
+        try startApp([session]) { _ in
+            RemoteElicitationTerminalTarget(
+                isAtLiveBottom: true,
+                screen: RemoteTerminalScreen(
+                    sessionId: session.id, cols: 80, rows: 4, scrollMode: .terminal, historyStartLine: 0,
+                    firstLine: 0, liveTopLine: 0, reset: true,
+                    lines: ["Copilot needs information.", "Rerun failed jobs?", "❯ Yes", "  No"]),
+                sendEnter: {
+                    returns += 1
+                    return true
+                })
+        }
+        try publish(session, forms: [asked])
+
+        // Another value and a decline are refused, and no key is sent.
+        for (action, text) in [("values-file", #"{"rerun":false}"#), ("decline", nil)] as [(String, String?)] {
+            let refused = await model.questionCommand(command(
+                "answer-question", session: session.id, requestId: asked.requestId, action: action, text: text))
+            XCTAssertEqual(refused.code, "rejected", action)
+        }
+        XCTAssertEqual(returns, 0)
+
+        // The default presses Return in the terminal that shows the question, once, and no answer is
+        // handed to the tracker.
+        let taken = await model.questionCommand(command(
+            "answer-question", session: session.id, requestId: asked.requestId, action: "values-file",
+            text: #"{"rerun":true}"#))
+        XCTAssertEqual(taken.code, "applied")
+        XCTAssertEqual(returns, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "elicitation-response").path))
+    }
+
     func testAParentThatAnswersItsChildrensQuestionsIsSentEachOnceAndTheChildGoesOnWaiting() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
@@ -400,10 +447,14 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertTrue(prompt.hasSuffix("pass --decline in place of --values-file PATH.\nOnly the request named "
             + "in that command is yours to answer: anything else the questions command lists stays with the user."),
             prompt)
+        // Once the app holds its record of a prompt it asks the send nothing more for it, so the ledger
+        // is not written again when the parent's tracker lists the receipt.
+        let handed = try ledgerFile()
         let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(
             "copilot-projects answer-question --session \(second.id) --request-id 'pick' --values-file PATH"),
             formPrompt)
+        XCTAssertEqual(try ledgerFile(), handed)
 
         // The child goes on waiting for the user, with its mark and its notification, also once the
         // parent's Copilot has taken the question.
@@ -498,6 +549,8 @@ final class SessionQuestionsTests: XCTestCase {
         model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
         try publish(child, forms: [asking, form("while-parked")])
         XCTAssertEqual(model.parkedState(parent.id), .parked)
+        let listing = await model.questionCommand(command("questions", session: parent.id))
+        XCTAssertEqual(listing.code, "parked")
         XCTAssertFalse(hasPrompt(parent))
         model.projects[0].sessions[0].parked = nil
         try publish(child, forms: [asking, form("while-parked")])
