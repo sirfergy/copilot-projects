@@ -324,9 +324,8 @@ final class RemoteModelBridge: SessionHost {
 
     /// The exact bytes for `(imageId, version)`: a capture retained from `sessionId`'s
     /// terminal, or an image its event log holds. `.notYet` while the terminal's captures
-    /// are still restoring from disk, or the transcript kept changing under the read: an
-    /// image a client already knows about is then not gone, and the client remembers
-    /// `.absent`.
+    /// are still restoring from disk, or the transcript kept changing under the read: the
+    /// image may be there, so the answer is not `.absent`.
     func terminalImageData(
         sessionId: String,
         imageId: UInt32,

@@ -45,7 +45,7 @@ public protocol HostIntegration: AnyObject {
 /// What a host has for the image a client asks for by id and content version.
 public enum TerminalImageData: Equatable, Sendable {
     case found(Data)
-    /// Not known yet, so the client asks again. A client remembers `absent`.
+    /// Not known yet: the image may be there, so this is not `absent`.
     case notYet
     case absent
 }

@@ -6,7 +6,7 @@ import CopilotProjectsProtocol
 /// reader starts from the value the load before left. A load that finds nothing new took 7 to
 /// 14 ms on the largest real sessions, in a debug build. An actor: loads run one at a time.
 actor RemoteLogImages {
-    /// Two clients can each have one session open.
+    /// Enough for two clients with one session open each.
     private static let heldSessions = 2
 
     private let copilotHome: String?
