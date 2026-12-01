@@ -36,7 +36,8 @@ struct SessionCreationRecord: Codable, Equatable, Sendable {
         hostId: String? = nil,
         model: RemoteModelSelection? = nil,
         promptTemplate: String? = nil,
-        autopilot: Bool = false
+        autopilot: Bool = false,
+        workingDirectory: String? = nil
     ) -> String {
         var hash = SHA256()
         var fields: [String?] = [
@@ -61,6 +62,9 @@ struct SessionCreationRecord: Codable, Equatable, Sendable {
         }
         if autopilot {
             fields += ["autopilot", "on"]
+        }
+        if let workingDirectory {
+            fields += ["cwd", workingDirectory]
         }
         for field in fields {
             guard let field else {

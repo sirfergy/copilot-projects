@@ -646,6 +646,14 @@ final class ProtocolContractTests: XCTestCase {
         guard case .created = out1 else { return XCTFail("Expected created, got \(out1)") }
         XCTAssertEqual(model.projects[0].sessions.last?.hostId, "woodhaven")
 
+        // A named directory is used on the session's host, not checked on this Mac.
+        let remoteCwd = model.createLocalCopilotSession(
+            requestId: UUID(), projectId: "p1", title: "Child", prompt: "Work",
+            workingDirectory: "/home/me/work tree"
+        )
+        guard case .created = remoteCwd else { return XCTFail("Expected created, got \(remoteCwd)") }
+        XCTAssertEqual(model.projects[0].sessions.last?.cwd, "/home/me/work tree")
+
         // 2. Explicit "local" overrides project's defaultHostId and clears stale .remote-host marker
         let req2 = UUID()
         let staleHostMarker = dir.appendingPathComponent("\(req2.uuidString).remote-host")

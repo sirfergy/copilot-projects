@@ -514,7 +514,9 @@ copilot-projects new-copilot-session --project <id> \
 
 It launches Copilot with the file's contents (UTF-8, at most 8 KiB, not blank, and with
 no control characters other than line breaks and tabs) as the starting
-prompt, then prints the session id. Local sessions use `COPILOT_PROJECTS_DEFAULT_DIR`
+prompt, then prints the session id. With `--cwd DIR`, the session starts in that absolute
+directory on its host; a local directory the app cannot enter exits 7, and the request id is
+bound to it. Without `--cwd`, local sessions use `COPILOT_PROJECTS_DEFAULT_DIR`
 from the app's environment, or `~/Repos` when unset; the path must expand to an
 existing absolute directory. The app must inherit the variable at launch; an rc
 export does not affect an already-running app or Finder/Dock launches. The request id

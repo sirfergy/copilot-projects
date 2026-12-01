@@ -16,7 +16,7 @@ PROJECT_ID=$(python3 "$SKILL_DIR/scripts/coordinator.py" resolve-project)
 PROJECT_ID=$(python3 "$SKILL_DIR/scripts/coordinator.py" resolve-project --name "Reliability" --create)
 ```
 
-For parallel coding tracks on the same repository, **always fetch `origin` first** (never trust a cached `origin/main` or `origin/master` ref), pin `BASE_SHA` from the freshly fetched remote-tracking ref, and pre-create a separate worktree and branch (`../<repo>-<slug>`) with a **disjoint file scope** for each track so sessions never contend on the same checkout or files or build against stale signatures/flags:
+For parallel coding tracks on the same repository, **always fetch `origin` first** (never trust a cached `origin/main` or `origin/master` ref), pin `BASE_SHA` from the freshly fetched remote-tracking ref, and pre-create a separate worktree and branch at an **absolute path** (for example, `$REPO_DIR/../<repo>-<slug>`) with a **disjoint file scope** for each track so sessions never contend on the same checkout or files or build against stale signatures/flags. Set `$WORKTREE` to that absolute path before launching sessions:
 
 ```bash
 git -C "$REPO_DIR" fetch --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || exit 1
@@ -42,7 +42,8 @@ Launch one session at a time, waiting for each session to reach `running` in `li
 python3 "$SKILL_DIR/scripts/coordinator.py" launch \
   --project "$PROJECT_ID" \
   --title "Track 1: ..." \
-  --prompt-file "$SESSION_FILES/prompt-1.md"
+  --prompt-file "$SESSION_FILES/prompt-1.md" \
+  --worktree "$WORKTREE"
 
 # Or launch a batch sequentially from a JSON manifest:
 python3 "$SKILL_DIR/scripts/coordinator.py" launch-batch \
@@ -60,3 +61,5 @@ python3 "$SKILL_DIR/scripts/coordinator.py" launch-batch \
   }
 ]
 ```
+
+`--worktree` (or a manifest `worktree`) must be a non-empty absolute path. It is passed to `new-copilot-session --cwd`, so the child starts in that directory on its execution host. `launch-batch` validates every worktree before starting any child. Without a worktree, the child starts in the app's default directory.

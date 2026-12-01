@@ -5788,6 +5788,32 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(restarted.handle(request()).code, "gone")
         XCTAssertEqual(restarted.handle(request(prompt: "a different prompt")).code, "conflict")
         XCTAssertEqual(launches.count, 2)
+
+        // A named directory starts the session there and is bound to the request id.
+        let worktree = root.appendingPathComponent("work tree")
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        var inWorktree = request(id: UUID())
+        inWorktree.cwd = worktree.path
+        XCTAssertEqual(restarted.handle(inWorktree).code, "created")
+        XCTAssertEqual(restarted.project("p1")?.sessions.last?.cwd, worktree.path)
+        XCTAssertEqual(restarted.handle(inWorktree).code, "existing")
+        var moved = inWorktree
+        moved.cwd = repos.path
+        XCTAssertEqual(restarted.handle(moved).code, "conflict")
+        moved.cwd = nil
+        XCTAssertEqual(restarted.handle(moved).code, "conflict")
+        // A directory this Mac cannot enter fails instead of starting elsewhere.
+        let closed = root.appendingPathComponent("closed")
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
+        let launched = launches.count
+        for bad in [root.appendingPathComponent("missing").path, closed.path, "relative/path"] {
+            var invalid = request(id: UUID())
+            invalid.cwd = bad
+            XCTAssertEqual(restarted.handle(invalid).code, "invalid", bad)
+        }
+        XCTAssertEqual(launches.count, launched)
     }
 
     @MainActor
@@ -8008,6 +8034,9 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(received.last?.title, "Review o/r#1")
         XCTAssertNil(received.last?.sessionId)
         XCTAssertEqual(received.last?.parentSessionId, "calling-session")
+        XCTAssertNil(received.last?.cwd)
+        XCTAssertEqual(CLIMain.run(valid + ["--cwd", "/work tree"], environment: environment), 0)
+        XCTAssertEqual(received.last?.cwd, "/work tree")
 
         XCTAssertEqual(
             CLIMain.run(valid + ["--parent-session", "  explicit-parent  "], environment: environment),
@@ -8045,7 +8074,7 @@ final class AppLogicTests: XCTestCase {
         try Data([0xff, 0xfe, 0x41]).write(to: notUTF8)
         let rejected: [[String]] = [
             valid + ["--help"],
-            valid + ["--cwd", "/tmp"],
+            valid + ["--cwd="],
             valid + ["positional"],
             valid + ["--no-parent", "--parent-session", "p"],
             valid + ["--no-parent", "unexpected"],

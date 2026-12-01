@@ -281,6 +281,7 @@ extension AppModel {
         model: RemoteModelSelection? = nil,
         promptTemplate: String? = nil,
         autopilot: Bool = false,
+        workingDirectory: String? = nil,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -307,6 +308,7 @@ extension AppModel {
             model: model,
             promptTemplate: promptTemplate,
             autopilot: autopilot,
+            workingDirectory: workingDirectory,
             now: now
         )
     }
@@ -393,6 +395,7 @@ extension AppModel {
         model: RemoteModelSelection? = nil,
         promptTemplate: String? = nil,
         autopilot: Bool = false,
+        workingDirectory: String? = nil,
         now: Date
     ) -> RemoteSessionCreationOutcome {
         // A failed startup load leaves the in-memory workspace empty, so neither
@@ -415,7 +418,8 @@ extension AppModel {
             hostId: normalizedRequestedHostId,
             model: model,
             promptTemplate: promptTemplate,
-            autopilot: autopilot
+            autopilot: autopilot,
+            workingDirectory: workingDirectory
         )
         let creationRecord: SessionCreationRecord?
         do {
@@ -537,7 +541,17 @@ extension AppModel {
         let cwd: String
         switch placement {
         case .remote:
-            if resolvedHost.isLocal {
+            if let workingDirectory {
+                // A named directory is used on the session's host, or the request fails.
+                var isDirectory: ObjCBool = false
+                guard workingDirectory.hasPrefix("/"),
+                      !resolvedHost.isLocal
+                        || (FileManager.default.fileExists(atPath: workingDirectory, isDirectory: &isDirectory)
+                            && isDirectory.boolValue && access(workingDirectory, X_OK) == 0) else {
+                    return .invalid
+                }
+                cwd = workingDirectory
+            } else if resolvedHost.isLocal {
                 guard let repos = remoteReposDirectory() else { return .invalid }
                 cwd = repos
             } else if let folder = resolvedHost.defaultCwd {

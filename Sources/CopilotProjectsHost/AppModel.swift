@@ -196,7 +196,8 @@ final class AppModel: ObservableObject {
                         modelId: $0, reasoningEffort: request.reasoningEffort, contextTier: request.contextTier)
                 },
                 promptTemplate: request.promptTemplate,
-                autopilot: request.autopilot == true
+                autopilot: request.autopilot == true,
+                workingDirectory: request.cwd
             )
             // A template that cannot be used is refused as any bad request is; the store says why.
             if outcome == .badRequest, SessionInputValidation.isValidPrompt(prompt), let name = request.promptTemplate,
