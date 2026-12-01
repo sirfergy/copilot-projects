@@ -25,7 +25,8 @@ extension AppModel {
         }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
-        guard let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }) else {
+        // The snapshot an answer binds to: a disconnected tracker's list, or another Copilot's, is not read.
+        guard let snapshot = adapter.loadReceiptBoundSnapshot(sessionId: sessionId, now: { Date() }) else {
             return .failure("the session's tracker is not ready", code: "busy")
         }
         let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
@@ -65,26 +66,21 @@ extension AppModel {
                 code: "bad-request")
         }
         if result.state == .applied { return .success(code: "applied") }
-        // With no operation the tracker was handed nothing: the answer does not fit the question,
-        // the question was answered meanwhile, or another answer is on its way. A receipt is final.
-        guard result.operationId != nil else {
-            return .failure(
-                "\(result.message ?? "The answer could not be sent.") Check it against the question: "
-                    + "copilot-projects questions --session \(sessionId)", code: "invalid")
-        }
-        return .failure(result.message ?? "Copilot did not apply this answer.", code: result.state.rawValue)
+        return .failure(
+            "\(result.message ?? "Copilot did not apply this answer.") See what the session asks with: "
+                + "copilot-projects questions --session \(sessionId)", code: result.state.rawValue)
     }
 
     /// Steers a parent that answers its children's questions with each question in `snapshot`
-    /// it was not asked yet: the question, and the command that answers it. Returns whether
-    /// all that `snapshot` waits on is questions the parent's session took.
+    /// its conversation was not asked yet: the question, and the command that answers it.
+    /// Returns whether all that `snapshot` waits on is questions the parent's Copilot took.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) -> Bool {
+        // A parked parent is not woken for a question, and answers none while it is parked.
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
-              projects[pi].sessions.contains(where: { $0.id == parentId && $0.answersChildQuestions }) else {
-            return false
-        }
+              let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
+              parent.answersChildQuestions, parent.parked == nil else { return false }
         let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
         var pending: [(id: String, question: any Encodable, answer: String)] = questions.map {
             ($0.requestId, $0, "--choice TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
@@ -95,8 +91,20 @@ extension AppModel {
             ($0.requestId, $0, "--values-file PATH\nPATH is a file that holds a JSON object with a value for each "
                 + "property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH.")
         }
-        var asked = (questionsAskedOfParent[sessionId] ?? [:]).filter { id, _ in pending.contains { $0.id == id } }
-        for ask in pending where asked[ask.id] == nil {
+        // A prompt's request id names the parent, its conversation and the question. So an app that
+        // starts again does not ask twice, and another parent or a new conversation is asked again.
+        let conversation = ownedActivity(parent)?.conversationEpoch ?? ""
+        let requestIds = pending.map { ask in
+            SHA256.hash(data: Data("\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(ask.id)".utf8))
+                .withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+        }
+        var asked = (questionsAskedOfParent[sessionId] ?? [:]).filter { requestIds.contains($0.key) }
+        var taken = true
+        for (ask, requestId) in zip(pending, requestIds) {
+            if let known = asked[requestId] {
+                taken = taken && known
+                continue
+            }
             let id = "'" + ask.id.replacingOccurrences(of: "'", with: "'\\''") + "'"
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
@@ -106,19 +114,17 @@ extension AppModel {
             let prompt = Self.questionJSON(ask.question).map { "\(start)answer this one:\n\n\($0)\n\n\(answer)" }
                 .flatMap { SessionInputValidation.isValidPrompt($0) ? $0 : nil }
                 ?? "\(start)read this one with:\ncopilot-projects questions --session \(sessionId)\n\n\(answer)"
-            // The request id comes from the question's, so an app that starts again does not ask twice.
-            let requestId = SHA256.hash(data: Data("\(parentId)\u{0}\(sessionId)\u{0}\(ask.id)".utf8))
-                .withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
             let response = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate, now: now)
-            // A parent that is busy, as one that waits for the user is, is asked again at the next status pass.
-            if response.ok || response.code != "busy" { asked[ask.id] = response.ok }
+            taken = taken && response.ok
+            // The tracker's receipt and a refusal are final. A prompt its tracker has not answered
+            // for yet, and a parent that is busy, are read again at the next status pass.
+            if response.code != "queued" && response.code != "busy" { asked[requestId] = response.ok }
         }
         questionsAskedOfParent[sessionId] = asked.isEmpty ? nil : asked
         var others = snapshot
         (others.trackedUserInputs, others.trackedElicitations) = (nil, nil)
-        return !others.hasPendingInput && pending.count == questions.count + forms.count
-            && pending.allSatisfy { asked[$0.id] == true }
+        return !others.hasPendingInput && pending.count == questions.count + forms.count && taken
     }
 
     private nonisolated static func questionJSON(_ value: some Encodable) -> String? {

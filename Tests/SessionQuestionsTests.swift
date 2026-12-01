@@ -30,14 +30,21 @@ final class SessionQuestionsTests: XCTestCase {
         let action: RemoteSessionAction
     }
 
-    /// An app instance over the saved sessions, in the background, with every Copilot running.
-    private func makeModel(_ sessions: [Session]) throws -> (model: AppModel, alerts: AlertSpy) {
+    private var model: AppModel!
+    private var alerts: AlertSpy!
+    /// Each session's Copilot, the conversation it is in, and the receipts its tracker lists.
+    private var owners: [String: String] = [:]
+    private var conversations: [String: String] = [:]
+    private var receipts: [String: [TrackedOperationReceipt]] = [:]
+
+    /// Starts an app instance over the saved sessions, in the background, with every Copilot running.
+    private func startApp(_ sessions: [Session]) throws {
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         if !FileManager.default.fileExists(atPath: root.appendingPathComponent("state.json").path) {
             try repository.save(PersistedState(
                 projects: [Project(name: "Fleet", cwd: root.path, sessions: sessions)], selectedProjectId: nil))
         }
-        let model = AppModel(
+        model = AppModel(
             stateRepository: repository,
             elicitationReplyRetryDelaysNanoseconds: [],
             isAppActive: { false },
@@ -45,26 +52,32 @@ final class SessionQuestionsTests: XCTestCase {
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json"))
         )
         model.setLiveAgentSessionsForTesting(Set(sessions.map(\.id)))
-        let alerts = AlertSpy()
+        alerts = AlertSpy()
         model.attach(notifications: alerts)
-        return (model, alerts)
     }
 
-    /// What a tracker that takes answers and prompts publishes in the middle of a turn.
-    private func tracker(
-        owner: String, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-        permissions: [String] = [], receipts: [TrackedOperationReceipt] = []
-    ) -> AgentActivitySnapshot {
+    /// Publishes what a session's tracker lists in the middle of a turn: a tracker that takes answers and prompts.
+    private func publish(
+        _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
+        permissions: [String] = []
+    ) throws {
         let now = Date()
+        let owner = owners[session.id] ?? UUID().uuidString.lowercased()
+        owners[session.id] = owner
         var snapshot = AgentActivitySnapshot.tracker(processing: true, permissions: permissions, owner: owner, at: now)
         snapshot.trackedUserInputs = questions
         snapshot.trackedElicitations = forms
+        snapshot.conversationEpoch = conversations[session.id] ?? "epoch"
         snapshot.operationReceiptVersion = 1
-        snapshot.operationReceipts = receipts
+        snapshot.operationReceipts = receipts[session.id] ?? []
         snapshot.workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000) - 1_000,
             capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true, limitsKnown: true)
-        return snapshot
+        try model.publishTracker(snapshot, sessionId: session.id)
+    }
+
+    private func status(_ session: Session) -> SessionStatus? {
+        model.projects[0].sessions.first { $0.id == session.id }?.status
     }
 
     private func question(_ id: String, _ text: String = "Deploy?") -> TrackedUserInput {
@@ -85,15 +98,26 @@ final class SessionQuestionsTests: XCTestCase {
             elicitationSource: nil, requestedAt: Date().ISO8601Format())
     }
 
-    private func handoff(_ sessionId: String, _ name: String) -> URL {
-        root.appendingPathComponent("\(sessionId).\(name).json")
+    private func handoff(_ session: Session, _ name: String) -> URL {
+        root.appendingPathComponent("\(session.id).\(name).json")
     }
 
-    /// The prompt handed to a session's tracker, which this takes as the tracker would.
-    private func takeSend(_ sessionId: String) throws -> SendHandoff {
-        let url = handoff(sessionId, "session-send")
+    private func hasPrompt(_ session: Session) -> Bool {
+        FileManager.default.fileExists(atPath: handoff(session, "session-send").path)
+    }
+
+    /// The session's tracker takes the prompt handed to it and lists its receipt.
+    @discardableResult
+    private func takePrompt(_ session: Session, _ state: RemoteOperationState = .applied) throws -> SendHandoff {
+        let url = handoff(session, "session-send")
         let handed = try JSONDecoder().decode(SendHandoff.self, from: Data(contentsOf: url))
         try FileManager.default.removeItem(at: url)
+        receipts[session.id, default: []].append(TrackedOperationReceipt(
+            operationId: handed.operationId, conversationEpoch: conversations[session.id] ?? "epoch",
+            kind: CLISDKOperationKind.sessionSend.rawValue, state: state,
+            updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
+            payloadFingerprint: handed.payloadFingerprint))
+        try publish(session)
         return handed
     }
 
@@ -151,8 +175,8 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(CLIMain.run(["answer-child-questions", "--session", "s1", "--off"], environment: environment), 0)
         XCTAssertEqual(received.last?.action, "off")
 
-        // A question that is no longer waiting, and an answer that does not fit it, have their own exit codes.
-        for (code, status) in [("gone", Int32(4)), ("invalid", 7)] {
+        // A question that is no longer waiting has its own exit code. Any other refusal exits 1.
+        for (code, status) in [("gone", Int32(4)), ("rejected", 1)] {
             nextResponse = .failure("refused", code: code)
             XCTAssertEqual(CLIMain.run(answerQuestion + ["--decline"], environment: environment), status)
         }
@@ -177,12 +201,10 @@ final class SessionQuestionsTests: XCTestCase {
 
     func testQuestionsAreListedAndAnsweredAsTheSessionsCardAnswersThem() async throws {
         let session = Session(title: "Worker", cwd: root.path)
-        let model = try makeModel([session]).model
-        let owner = UUID().uuidString.lowercased()
-        var snapshot = tracker(
-            owner: owner, questions: [question("ask"), question("other")],
-            forms: [form("form"), form("unwanted"), form("strict")])
-        try model.publishTracker(snapshot, sessionId: session.id)
+        try startApp([session])
+        let questions = [question("ask"), question("other")]
+        let forms = [form("form"), form("unwanted"), form("strict")]
+        try publish(session, questions: questions, forms: forms)
 
         struct Listing: Decodable {
             let questions: [TrackedUserInput]
@@ -190,8 +212,8 @@ final class SessionQuestionsTests: XCTestCase {
         }
         let listed = await model.questionCommand(command("questions", session: session.id))
         let listing = try JSONDecoder().decode(Listing.self, from: Data((listed.text ?? "").utf8))
-        XCTAssertEqual(listing.questions, snapshot.trackedUserInputs)
-        XCTAssertEqual(listing.forms, snapshot.trackedElicitations)
+        XCTAssertEqual(listing.questions, questions)
+        XCTAssertEqual(listing.forms, forms)
 
         // Each answer reaches the tracker as the card's does, and the command answers with the receipt.
         let outcomes: [(id: String, action: String, text: String?, file: String, kind: CLISDKOperationKind,
@@ -208,7 +230,7 @@ final class SessionQuestionsTests: XCTestCase {
                 text: outcome.text)
             // A task made here starts on the main actor, so one yield lets it write its handoff.
             let answer = Task { await model.questionCommand(request, pollInterval: .milliseconds(5)) }
-            let file = handoff(session.id, outcome.file)
+            let file = handoff(session, outcome.file)
             for _ in 0..<20 where !FileManager.default.fileExists(atPath: file.path) { await Task.yield() }
             let handed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
             XCTAssertEqual(handed["requestId"] as? String, outcome.id)
@@ -217,12 +239,12 @@ final class SessionQuestionsTests: XCTestCase {
                 XCTAssertEqual(handed["content"] as? [String: String], ["pick": "a"])
             }
             try FileManager.default.removeItem(at: file)
-            snapshot.operationReceipts = [TrackedOperationReceipt(
+            receipts[session.id] = [TrackedOperationReceipt(
                 operationId: handed["operationId"] as? String, conversationEpoch: "epoch",
                 kind: outcome.kind.rawValue, state: outcome.state,
                 updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
                 payloadFingerprint: handed["payloadFingerprint"] as? String)]
-            try model.publishTracker(snapshot, sessionId: session.id)
+            try publish(session, questions: questions, forms: forms)
             let response = await answer.value
             XCTAssertEqual(response.code, outcome.code, outcome.id)
             XCTAssertEqual(response.ok, outcome.state == .applied, outcome.id)
@@ -245,26 +267,30 @@ final class SessionQuestionsTests: XCTestCase {
         ]
         for request in unfit {
             let refused = await model.questionCommand(request)
-            XCTAssertEqual(refused.code, "invalid", request.requestId ?? "")
+            XCTAssertEqual(refused.code, "rejected", request.requestId ?? "")
             XCTAssertEqual(
                 refused.error,
-                "The answer could not be sent. Check it against the question: "
+                "The answer could not be sent. See what the session asks with: "
                     + "copilot-projects questions --session \(session.id)")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: handoff(session.id, "elicitation-response").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: handoff(session.id, "user-input-response").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: handoff(session, "elicitation-response").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: handoff(session, "user-input-response").path))
 
         // The user answered first, so the question is gone from the list.
-        snapshot.trackedUserInputs = []
-        try model.publishTracker(snapshot, sessionId: session.id)
+        try publish(session, forms: forms)
         let late = await model.questionCommand(
             command("answer-question", session: session.id, requestId: "other", action: "choice", text: "Yes"))
         XCTAssertEqual(late.code, "gone")
         XCTAssertEqual(late.error, "That question is no longer waiting for an answer.")
 
-        try model.removeTracker(sessionId: session.id)
+        // A tracker that lost its connection republishes its last list. It is not read: nothing in it can be answered.
+        var disconnected = AgentActivitySnapshot.tracker(
+            processing: true, error: "Connection is closed.", question: "Deploy?", owner: owners[session.id]!)
+        disconnected.operationReceiptVersion = 1
+        try model.publishTracker(disconnected, sessionId: session.id)
         let blind = await model.questionCommand(command("questions", session: session.id))
         XCTAssertEqual(blind.code, "busy")
+        XCTAssertNil(blind.text)
         let missing = await model.questionCommand(command("questions", session: "missing"))
         XCTAssertEqual(missing.code, "gone")
     }
@@ -273,32 +299,16 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let second = Session(title: "Second worker", cwd: root.path, parentSessionId: parent.id)
-        let owners = [parent, child, second].reduce(into: [String: String]()) {
-            $0[$1.id] = UUID().uuidString.lowercased()
-        }
-        var (model, alerts) = try makeModel([parent, child, second])
-        func status(_ session: Session) -> SessionStatus? {
-            model.projects[0].sessions.first { $0.id == session.id }?.status
-        }
-        func publish(
-            _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-            permissions: [String] = [], receipts: [TrackedOperationReceipt] = []
-        ) throws {
-            try model.publishTracker(
-                tracker(owner: owners[session.id]!, questions: questions, forms: forms,
-                        permissions: permissions, receipts: receipts),
-                sessionId: session.id)
-        }
-        let sent = handoff(parent.id, "session-send")
+        try startApp([parent, child, second])
         // A tracker lists a question as it first read it, so each is one value here.
-        let first = question("first"), pick = form("pick")
+        let first = question("first"), pick = form("pick"), other = form("other")
         try publish(parent)
 
         // A child of a parent that does not answer for it waits for the user, as it always has.
         try publish(child, questions: [first])
         XCTAssertEqual(status(child), .waiting)
         XCTAssertEqual(alerts.events.map(\.kind), [.elicitation])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
+        XCTAssertFalse(hasPrompt(parent))
         try publish(child)
         model.markSessionRead(sessionId: child.id)
         alerts.events.removeAll()
@@ -317,7 +327,12 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertNil(model.projects[0].sessions[1].attention)
         XCTAssertEqual(model.projects[0].waitingCount, 0)
         XCTAssertTrue(alerts.events.isEmpty)
-        let asked = try JSONDecoder().decode(SendHandoff.self, from: Data(contentsOf: sent))
+
+        // The parent's tracker has not taken that prompt yet, so the next one is refused as busy. The
+        // second child waits for the user until the parent takes its question, at a later pass.
+        try publish(second, forms: [pick])
+        XCTAssertEqual(status(second), .waiting)
+        let asked = try takePrompt(parent)
         XCTAssertEqual(asked.action.mode, .immediate)
         let prompt = try XCTUnwrap(asked.action.prompt)
         XCTAssertTrue(prompt.hasPrefix("Your child session \(child.id) asks a question"), prompt)
@@ -325,25 +340,24 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains(#""choices":["Yes","No"]"#), prompt)
         XCTAssertTrue(prompt.contains(
             "copilot-projects answer-question --session \(child.id) --request-id 'first' --choice TEXT"), prompt)
-
-        // The parent's tracker has not taken that prompt yet, so the next one is refused as busy. The
-        // second child waits for the user until the parent takes its question, at a later pass.
-        try publish(second, forms: [pick])
-        XCTAssertEqual(status(second), .waiting)
-        XCTAssertEqual(try takeSend(parent.id).operationId, asked.operationId)
-        try publish(second, forms: [pick])
         XCTAssertEqual(status(second), .running)
-        let formPrompt = try XCTUnwrap(takeSend(parent.id).action.prompt)
+        let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(#""message":"Which one?""#), formPrompt)
         XCTAssertTrue(formPrompt.contains(
             "copilot-projects answer-question --session \(second.id) --request-id 'pick' --values-file PATH"),
             formPrompt)
-        try publish(second)
 
-        // A question that was handed over is not handed over again.
+        // A question the parent's Copilot took is not handed over again.
         try publish(child, questions: [first])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
+        XCTAssertFalse(hasPrompt(parent))
         XCTAssertEqual(status(child), .running)
+
+        // A prompt the parent's tracker refuses leaves the question with the user.
+        try publish(second, forms: [pick, other])
+        XCTAssertEqual(status(second), .running)
+        try takePrompt(parent, .rejected)
+        XCTAssertEqual(status(second), .waiting)
+        try publish(second)
 
         // A permission request is not the parent's to answer, so the child waits for the user.
         try publish(child, questions: [first], permissions: ["permission"])
@@ -357,25 +371,29 @@ final class SessionQuestionsTests: XCTestCase {
         link.url = "https://example.com/sign-in"
         try publish(second, forms: [link])
         XCTAssertEqual(status(second), .waiting)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
+        XCTAssertFalse(hasPrompt(parent))
         try publish(second)
 
-        // An app that starts again while the question waits finds the prompt in its ledger.
-        let delivered = TrackedOperationReceipt(
-            operationId: asked.operationId, conversationEpoch: "epoch",
-            kind: CLISDKOperationKind.sessionSend.rawValue, state: .applied,
-            updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), errorCode: nil,
-            payloadFingerprint: asked.payloadFingerprint)
-        (model, alerts) = try makeModel([parent, child, second])
-        try publish(parent, receipts: [delivered])
+        // An app that starts again while the question waits finds the prompt in its ledger,
+        // also when the parent's tracker no longer lists the receipt.
+        receipts[parent.id] = []
+        try startApp([parent, child, second])
+        try publish(parent)
         try publish(child, questions: [first])
         XCTAssertEqual(status(child), .running)
         XCTAssertTrue(alerts.events.isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
+        XCTAssertFalse(hasPrompt(parent))
+
+        // A new conversation of the parent has not seen the question, so it is asked again.
+        conversations[parent.id] = "next-conversation"
+        try publish(parent)
+        XCTAssertEqual(try takePrompt(parent).action.prompt, prompt)
+        XCTAssertEqual(status(child), .running)
+        try publish(child)
 
         // A question too long for a prompt is read with the command.
         try publish(second, questions: [question("long", String(repeating: "x", count: 9_000))])
-        let longPrompt = try XCTUnwrap(takeSend(parent.id).action.prompt)
+        let longPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(longPrompt.contains("copilot-projects questions --session \(second.id)"), longPrompt)
         XCTAssertTrue(longPrompt.contains("--request-id 'long' --choice TEXT"), longPrompt)
         XCTAssertFalse(longPrompt.contains("xxxx"))
@@ -384,60 +402,68 @@ final class SessionQuestionsTests: XCTestCase {
     func testAParentThatCannotTakeAQuestionLeavesItToTheUser() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
-        let owners = [parent.id: UUID().uuidString.lowercased(), child.id: UUID().uuidString.lowercased()]
-        let (model, alerts) = try makeModel([parent, child])
-        var childStatus: SessionStatus? { model.projects[0].sessions.first { $0.id == child.id }?.status }
-        func publish(_ session: Session, questions: [TrackedUserInput] = [], permissions: [String] = []) throws {
-            try model.publishTracker(
-                tracker(owner: owners[session.id]!, questions: questions, permissions: permissions),
-                sessionId: session.id)
+        let stepparent = Session(title: "Second orchestrator", cwd: root.path)
+        try startApp([parent, child, stepparent])
+        for session in [parent, stepparent] {
+            _ = await model.questionCommand(command("answer-child-questions", session: session.id))
         }
-        let sent = handoff(parent.id, "session-send")
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        let asking = question("asking")
 
-        // A parent that waits for the user takes no prompt. It is asked once it no longer waits.
-        try publish(parent, permissions: ["permission"])
-        try publish(child, questions: [question("while-waiting")])
-        XCTAssertEqual(childStatus, .waiting)
+        // A parent with no Copilot running takes no prompt. Once its Copilot is there, it is asked.
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .waiting)
         XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
         try publish(parent)
-        XCTAssertEqual(childStatus, .running)
-        _ = try takeSend(parent.id)
-        try publish(child)
-        alerts.events.removeAll()
+        XCTAssertEqual(status(child), .running)
+        try takePrompt(parent)
 
-        // A parked parent refuses the prompt. That question stays with the user, also once the parent is back.
+        // A parent that waits for the user is busy. It is asked once it no longer waits.
+        try publish(parent, permissions: ["permission"])
+        try publish(child, questions: [asking, question("while-busy")])
+        XCTAssertEqual(status(child), .waiting)
+        XCTAssertFalse(hasPrompt(parent))
+        try publish(parent)
+        XCTAssertEqual(status(child), .running)
+        try takePrompt(parent)
+
+        // A parked parent is not woken, and while it is parked the questions it took wait for the user too.
         model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
-        try publish(child, questions: [question("while-parked")])
-        XCTAssertEqual(childStatus, .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
+        try publish(child, questions: [asking, question("while-parked")])
+        XCTAssertEqual(status(child), .waiting)
+        XCTAssertEqual(model.parkedState(parent.id), .parked)
+        XCTAssertFalse(hasPrompt(parent))
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .waiting)
         model.projects[0].sessions[0].parked = nil
-        try publish(child, questions: [question("while-parked")])
-        XCTAssertEqual(childStatus, .waiting)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sent.path))
-        try publish(child)
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .running)
         alerts.events.removeAll()
 
         // A question the parent took waits for the user again when the parent stops answering, or is closed.
-        let handedOver = question("handed-over")
-        try publish(child, questions: [handedOver])
-        XCTAssertEqual(childStatus, .running)
-        _ = try takeSend(parent.id)
         let off = await model.questionCommand(command("answer-child-questions", session: parent.id, action: "off"))
         XCTAssertEqual(off.code, "off")
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .waiting)
+        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .running)
+        XCTAssertFalse(hasPrompt(parent))
+        model.closeSession(projectId: model.projects[0].id, sessionId: parent.id)
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .waiting)
+        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id, child.id])
+
+        // Grouped under another parent that answers, the question is that parent's to take.
+        try publish(stepparent)
+        _ = model.setParentSession(projectId: nil, sessionId: child.id, parentSessionId: stepparent.id)
+        try publish(child, questions: [asking])
+        XCTAssertEqual(status(child), .running)
+        XCTAssertTrue(try XCTUnwrap(takePrompt(stepparent).action.prompt).contains("--request-id 'asking'"))
+
+        // The setting is not saved once it is off.
+        _ = await model.questionCommand(command("answer-child-questions", session: stepparent.id, action: "off"))
         XCTAssertFalse(try String(contentsOf: root.appendingPathComponent("state.json"), encoding: .utf8)
             .contains("answersChildQuestions"))
-        try publish(child, questions: [handedOver])
-        XCTAssertEqual(childStatus, .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id])
-
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-        try publish(child, questions: [handedOver])
-        XCTAssertEqual(childStatus, .running)
-        model.closeSession(projectId: model.projects[0].id, sessionId: parent.id)
-        try publish(child, questions: [handedOver])
-        XCTAssertEqual(childStatus, .waiting)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [child.id, child.id])
     }
 }

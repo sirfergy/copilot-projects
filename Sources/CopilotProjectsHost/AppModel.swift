@@ -94,9 +94,9 @@ final class AppModel: ObservableObject {
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
-    /// For each session, the questions its parent was asked to answer, by the question's id:
-    /// whether the parent's session took the prompt.
-    var questionsAskedOfParent: [String: [String: Bool]] = [:]
+    /// For each session, the prompts that asked its parent to answer a question, by their
+    /// request id: whether the parent's Copilot took the prompt.
+    var questionsAskedOfParent: [String: [UUID: Bool]] = [:]
     private var selectedTranscriptController: TranscriptController? {
         didSet {
             selectedTranscriptCancellable = selectedTranscriptController?.$snapshot
