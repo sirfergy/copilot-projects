@@ -417,11 +417,23 @@ and keeps the session in your list with its transcript. Copilot starts again in 
 same row, with the same conversation, when you open the session. That takes a few
 seconds.
 
-Parking is off by default. Turn it on with **Copilot Projects ▸ Park Idle Sessions ▸
-Only When I Choose**. The Session menu then has **Park Session**, **Park All Idle
+Parking is off by default. Turn it on with **Copilot Projects ▸ Park Idle Sessions**. With
+**Only When I Choose**, the Session menu has **Park Session**, **Park All Idle
 Sessions…**, and **Resume Session**, and right-clicking any session offers **Park
 Session** for that session. A script can do both with `park-session` and
 `unpark-session`, described under [Command-line access](#command-line-access).
+
+**After 4 Hours** and **After 24 Hours** add a timer to all of that: a session that has
+been idle that long is parked without being asked. A session counts as idle from the last
+time anything was written to its conversation, or from when its Copilot process started,
+whichever is later. So a session that is resumed gets the full time again, and looking at
+a session without sending anything changes nothing. Time the Mac was asleep counts. The
+app looks about every ten minutes, starting ten minutes after it launches, and parks one
+session at a time. Parking is explained only the first time it is turned on: where it is
+already on, choosing a timed option says nothing, and sessions already idle that long
+start being parked within ten minutes. The timer follows the rules below and also leaves
+alone the session on screen, a session open in another client, and one whose Copilot is
+running another session too.
 
 A session is parked only after Copilot confirms it is idle. Sessions that are working,
 waiting for you, scheduled, or running background work are

@@ -111,9 +111,10 @@ final class SessionParkingTests: XCTestCase {
 
         deinit { try? FileManager.default.removeItem(at: root) }
 
-        /// Writes the tracker's snapshot as of now, after `change`.
+        /// Writes the tracker's snapshot as of now, after `change`, for this session or `sessionId`.
         func publish(
-            at now: Date = Date(), _ change: (inout AgentActivitySnapshot) -> Void = { _ in }
+            at now: Date = Date(), for sessionId: String? = nil,
+            _ change: (inout AgentActivitySnapshot) -> Void = { _ in }
         ) throws {
             let nowMs = Int64(now.timeIntervalSince1970 * 1_000)
             snapshot.updatedAt = now.ISO8601Format(.init(includingFractionalSeconds: true))
@@ -121,17 +122,19 @@ final class SessionParkingTests: XCTestCase {
             snapshot.runtimeActivity = RuntimeActivitySnapshot(processing: false, observedAtMilliseconds: nowMs)
             change(&snapshot)
             try JSONEncoder().encode(snapshot).write(
-                to: sessions.appendingPathComponent("\(id).agent-activity.json")
+                to: sessions.appendingPathComponent("\(sessionId ?? id).agent-activity.json")
             )
         }
 
-        /// Plays the tracker: takes the host's question once it is asked, runs
-        /// `beforeAnswering`, then answers with `state`.
+        /// Plays the tracker of this session or `sessionId`: takes the host's question once
+        /// it is asked, runs `beforeAnswering`, then answers with `state`.
         func answerParkCheck(
             _ state: RemoteOperationState,
+            for sessionId: String? = nil,
             beforeAnswering: () throws -> Void = {},
             change: (inout AgentActivitySnapshot) -> Void = { _ in }
         ) async throws {
+            let question = sessions.appendingPathComponent("\(sessionId ?? id).session-park-check.json")
             var turns = 0
             while !FileManager.default.fileExists(atPath: question.path) {
                 turns += 1
@@ -143,7 +146,7 @@ final class SessionParkingTests: XCTestCase {
                 JSONSerialization.jsonObject(with: Data(contentsOf: question)) as? [String: Any]
             )
             try FileManager.default.removeItem(at: question)
-            try publish {
+            try publish(for: sessionId) {
                 $0.operationReceipts = [TrackedOperationReceipt(
                     operationId: asked["operationId"] as? String, conversationEpoch: "epoch-1",
                     kind: SessionParking.checkKind, state: state,
@@ -152,6 +155,32 @@ final class SessionParkingTests: XCTestCase {
                 )]
                 change(&$0)
             }
+        }
+
+        /// Chooses `setting`, dates the transcript's last write `written` ago, and puts the
+        /// last of the other sessions on screen, where the fixture's own would be.
+        func idle(for written: TimeInterval, under setting: String) throws {
+            defaults.set(setting, forKey: SessionParking.settingKey)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-written)],
+                ofItemAtPath: copilotHome.appendingPathComponent("session-state/\(copilotId)/events.jsonl").path
+            )
+            model.show(projectId: model.projects[0].id, sessionId: model.projects[0].sessions.last?.id)
+        }
+
+        /// Yields until `condition` holds. A park waits 100 ms at a time for Copilot's
+        /// answer, so this is bounded by the clock and not by a count of turns.
+        func wait(until condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+            while !condition() {
+                guard ContinuousClock.now < deadline else { throw CancellationError() }
+                await Task.yield()
+            }
+        }
+
+        /// Waits for the round of timed parking that the last status pass started, if any.
+        func timedRoundEnds() async throws {
+            try await wait { self.model.nextTimedParkRound != .distantFuture }
         }
 
         func savedParked() throws -> ParkedSession? {
@@ -395,6 +424,84 @@ final class SessionParkingTests: XCTestCase {
         f.model.show(projectId: f.model.projects[0].id, sessionId: f.id)
         XCTAssertNotNil(f.model.parkBlocker(for: f.id, unattended: true))
         XCTAssertNil(f.model.parkBlocker(for: f.id), "Park Session may park the visible tab")
+    }
+
+    func testTheStatusPassParksASessionIdleForTheChosenTimeAndNoOther() async throws {
+        let hour: TimeInterval = 3_600
+        // The setting, how long ago the transcript was written and Copilot started, whether
+        // the session is the one on screen, and whether the timer parks it.
+        let rows: [(String, TimeInterval, TimeInterval, Bool, Bool)] = [
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, false, true),
+            // Someone resumed it an hour ago, which wrote nothing to its transcript.
+            (SessionParking.after4Hours, 5 * hour, 1 * hour, false, false),
+            (SessionParking.after4Hours, 3 * hour, 99 * hour, false, false),
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, true, false),
+            (SessionParking.after24Hours, 25 * hour, 99 * hour, false, true),
+            (SessionParking.after24Hours, 5 * hour, 99 * hour, false, false),
+            (SessionParking.manual, 99 * hour, 99 * hour, false, false),
+        ]
+        for (setting, written, started, onScreen, parks) in rows {
+            let name = "\(setting), written \(written / hour) h ago, started \(started / hour) h ago"
+                + (onScreen ? ", on screen" : "")
+            let f = try Fixture(others: [Session(title: "Visible", cwd: "/tmp")])
+            try f.idle(for: written, under: setting)
+            if onScreen { f.model.show(projectId: f.model.projects[0].id, sessionId: f.id) }
+            let cli = TranscriptController.CloseProcessIdentity(
+                pid: 4_242, startSeconds: UInt64(Date().timeIntervalSince1970 - started), startMicroseconds: 0
+            )
+            f.model.parkingRuntime.liveProcesses = { [processes = f.processes] _ in processes.alive ? [cli] : [] }
+            f.model.nextTimedParkRound = .distantPast
+            f.model.refreshAgentActivitySnapshots()
+            if parks { try await f.answerParkCheck(.applied) }
+            try await f.timedRoundEnds()
+            XCTAssertEqual(f.model.parkedState(f.id), parks ? ParkedSession.State.parked : nil, name)
+            XCTAssertEqual(f.processes.stops, parks ? [[f.id]] : [], name)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path), "\(name): asked")
+        }
+    }
+
+    func testATimedRoundStartsOnlyOnceTheModelsDateHasPassed() async throws {
+        let f = try Fixture(others: [Session(title: "Visible", cwd: "/tmp")])
+        try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
+        let almostAnInterval = SessionParking.timedRoundInterval - 60
+        // A new model waits an interval: other clients have not yet said what they have open.
+        let atLaunch = f.model.nextTimedParkRound
+        XCTAssertGreaterThan(atLaunch, Date().addingTimeInterval(almostAnInterval))
+        f.model.refreshAgentActivitySnapshots()
+        XCTAssertEqual(f.model.nextTimedParkRound, atLaunch, "no round at launch")
+
+        // A session whose Copilot says it is busy is asked again an interval after the round, not before.
+        for _ in 0..<2 {
+            f.model.nextTimedParkRound = .distantPast
+            f.model.refreshAgentActivitySnapshots()
+            try await f.answerParkCheck(.rejected)
+            try await f.timedRoundEnds()
+            XCTAssertNil(f.model.parkedState(f.id))
+            let next = f.model.nextTimedParkRound
+            XCTAssertGreaterThan(next, Date().addingTimeInterval(almostAnInterval))
+            f.model.refreshAgentActivitySnapshots()
+            XCTAssertEqual(f.model.nextTimedParkRound, next, "no round before the date")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path))
+        }
+    }
+
+    func testATimedRoundAsksOneSessionAtATime() async throws {
+        let second = Session(title: "Second", cwd: "/tmp")
+        let f = try Fixture(others: [second, Session(title: "Visible", cwd: "/tmp")])
+        try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
+        // A second tab on the same Copilot session, as idle and as parkable as the first.
+        try Data(f.copilotId.utf8).write(to: f.sessions.appendingPathComponent("\(second.id).copilot-session"))
+        try f.publish(for: second.id)
+        f.model.setLiveAgentSessionsForTesting([f.id, second.id])
+        let secondQuestion = f.sessions.appendingPathComponent("\(second.id).session-park-check.json")
+        f.model.nextTimedParkRound = .distantPast
+        f.model.refreshAgentActivitySnapshots()
+        try await f.answerParkCheck(.rejected, beforeAnswering: {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: secondQuestion.path), "the first is still asked")
+        })
+        try await f.wait { FileManager.default.fileExists(atPath: secondQuestion.path) }
+        try await f.answerParkCheck(.rejected, for: second.id)
+        try await f.timedRoundEnds()
     }
 
     func testLaunchSettlesEveryStateTheLastRunLeft() throws {

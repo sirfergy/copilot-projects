@@ -503,6 +503,7 @@ extension AppModel {
             reconcileStatus(now: readTime())
             launchScanPending = false
             reconcileParkedSessions(now: readTime())
+            parkSessionsIdleTooLong(now: readTime())
             for target in budgetNotifications {
                 postNotification(
                     projectId: target.projectId, sessionId: target.sessionId, kind: .permission,

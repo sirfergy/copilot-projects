@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
     var sessionsAskedBeforeClose: Set<String> = []
     /// When the gateway last asked about each session a remote client has open.
     var remoteOpenSessions: [String: (first: Date, last: Date)] = [:]
+    /// No round of timed parking starts before this. It is far in the future while one runs.
+    var nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
