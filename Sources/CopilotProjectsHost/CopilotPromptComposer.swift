@@ -411,7 +411,8 @@ struct ComposerSlashCommand: Identifiable, Equatable {
     ]
 
     /// The known command `draft` starts with, whatever its case, and what follows
-    /// it. A command that takes nothing is one only on its own.
+    /// it. A command that takes nothing is one only on its own; `/autopilot` is also
+    /// one with `on` or `off` after it, whatever its case, answered in lower case.
     static func parse(_ draft: String) -> (command: ComposerSlashCommand, argument: String)? {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = text.prefix { !$0.isWhitespace }
