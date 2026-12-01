@@ -114,6 +114,12 @@ final class SessionQuestionsTests: XCTestCase {
         root.appendingPathComponent("\(session.id).\(name).json")
     }
 
+    /// The ledger is written by replacing its file, so the file's number tells whether it was written.
+    private func ledgerFile() throws -> UInt64 {
+        try XCTUnwrap(FileManager.default.attributesOfItem(
+            atPath: root.appendingPathComponent("ledger.json").path)[.systemFileNumber] as? UInt64)
+    }
+
     private func hasPrompt(_ session: Session) -> Bool {
         FileManager.default.fileExists(atPath: file(session, "session-send").path)
     }
@@ -360,9 +366,12 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
 
         // The question is steered into the parent with the command that answers it. The parent's tracker
-        // holds one prompt at a time, so the second child's question is sent at a later pass.
+        // holds one prompt at a time, so the second child's question is sent at a later pass. Until the
+        // tracker has taken that prompt the app asks it for nothing, so the ledger is not written again.
         try publish(child, questions: [first])
+        let ledger = try ledgerFile()
         try publish(second, forms: [pick])
+        XCTAssertEqual(try ledgerFile(), ledger)
         let asked = try takePrompt(parent)
         XCTAssertEqual(asked.action.mode, .immediate)
         let prompt = try XCTUnwrap(asked.action.prompt)

@@ -76,11 +76,12 @@ extension AppModel {
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) {
-        // A parked parent is not woken for a question, and one the app has no reading of has no
-        // conversation to send it into.
+        // A parked parent is not woken for a question, the send refuses one that waits itself, and one
+        // the app has no reading of has no conversation to send it into.
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
               let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
               parent.answersChildQuestions, parent.parked == nil,
+              parent.status != .waiting, !parent.hasPendingInput,
               let conversation = ownedActivity(parent)?.conversationEpoch else { return }
         var pending: [(id: String, question: any Encodable, answer: String)] = (snapshot.trackedUserInputs ?? []).map {
             ($0.requestId, $0, "--choice=TEXT\nTEXT is one of \"choices\". When \"allowFreeform\" is true, "
@@ -91,7 +92,13 @@ extension AppModel {
             ($0.requestId, $0, "--values-file PATH\nPATH is a file that holds a JSON object with a value for each "
                 + "property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH.")
         }
+        // The parent's tracker takes one prompt at a time and keeps its file until its receipt. Asking
+        // the send while the file is there writes the ledger and sends nothing.
+        let slot = SessionArtifacts.cliOperationHandoffURL(
+            sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
+            sessionsDirectory: agentActivityDirectory).path
         for ask in pending {
+            guard !FileManager.default.fileExists(atPath: slot) else { return }
             let id = TerminalController.shellSingleQuote(ask.id)
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
