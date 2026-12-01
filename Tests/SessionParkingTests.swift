@@ -34,8 +34,12 @@ final class SessionParkingTests: XCTestCase {
         var snapshot: AgentActivitySnapshot
 
         var id: String { session.id }
-        var marker: URL { sessions.appendingPathComponent("\(id).copilot-session") }
-        var question: URL { sessions.appendingPathComponent("\(id).session-park-check.json") }
+        var marker: URL { marker(for: id) }
+        var question: URL { question(for: id) }
+        func marker(for sessionId: String) -> URL { sessions.appendingPathComponent("\(sessionId).copilot-session") }
+        func question(for sessionId: String) -> URL {
+            sessions.appendingPathComponent("\(sessionId).session-park-check.json")
+        }
 
         init(parked: ParkedSession? = nil, others: [Session] = []) throws {
             _ = NSApplication.shared
@@ -134,7 +138,7 @@ final class SessionParkingTests: XCTestCase {
             beforeAnswering: () throws -> Void = {},
             change: (inout AgentActivitySnapshot) -> Void = { _ in }
         ) async throws {
-            let question = sessions.appendingPathComponent("\(sessionId ?? id).session-park-check.json")
+            let question = self.question(for: sessionId ?? id)
             try await wait { FileManager.default.fileExists(atPath: question.path) }
             try beforeAnswering()
             let asked = try XCTUnwrap(
@@ -163,7 +167,7 @@ final class SessionParkingTests: XCTestCase {
             model.show(projectId: model.projects[0].id, sessionId: model.projects[0].sessions.last?.id)
         }
 
-        /// Yields until `condition` holds. A park waits 100 ms at a time for Copilot's
+        /// Yields until `condition` holds. A park sleeps while it waits for Copilot's
         /// answer, so this is bounded by the clock and not by a count of turns.
         func wait(until condition: () -> Bool) async throws {
             let deadline = ContinuousClock.now.advanced(by: .seconds(30))
@@ -424,20 +428,25 @@ final class SessionParkingTests: XCTestCase {
     func testTheStatusPassParksASessionIdleForTheChosenTimeAndNoOther() async throws {
         let hour: TimeInterval = 3_600
         // The setting, how long ago the transcript was written and Copilot started, whether
-        // the session is the one on screen, and whether the timer parks it.
-        let rows: [(String, TimeInterval, TimeInterval, Bool, Bool)] = [
-            (SessionParking.after4Hours, 5 * hour, 99 * hour, false, true),
+        // the session is the one on screen, the setting chosen while Copilot is being asked,
+        // if one is, and whether the timer parks it.
+        let rows: [(String, TimeInterval, TimeInterval, Bool, String?, Bool)] = [
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, false, nil, true),
             // Someone resumed it an hour ago, which wrote nothing to its transcript.
-            (SessionParking.after4Hours, 5 * hour, 1 * hour, false, false),
-            (SessionParking.after4Hours, 3 * hour, 99 * hour, false, false),
-            (SessionParking.after4Hours, 5 * hour, 99 * hour, true, false),
-            (SessionParking.after24Hours, 25 * hour, 99 * hour, false, true),
-            (SessionParking.after24Hours, 5 * hour, 99 * hour, false, false),
-            (SessionParking.manual, 99 * hour, 99 * hour, false, false),
+            (SessionParking.after4Hours, 5 * hour, 1 * hour, false, nil, false),
+            (SessionParking.after4Hours, 3 * hour, 99 * hour, false, nil, false),
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, true, nil, false),
+            (SessionParking.after24Hours, 25 * hour, 99 * hour, false, nil, true),
+            (SessionParking.after24Hours, 5 * hour, 99 * hour, false, nil, false),
+            (SessionParking.manual, 99 * hour, 99 * hour, false, nil, false),
+            // A park under way goes on only while the setting still names a time that short.
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, false, SessionParking.manual, false),
+            (SessionParking.after4Hours, 5 * hour, 99 * hour, false, SessionParking.after24Hours, false),
+            (SessionParking.after24Hours, 25 * hour, 99 * hour, false, SessionParking.after4Hours, true),
         ]
-        for (setting, written, started, onScreen, parks) in rows {
+        for (setting, written, started, onScreen, meanwhile, parks) in rows {
             let name = "\(setting), written \(written / hour) h ago, started \(started / hour) h ago"
-                + (onScreen ? ", on screen" : "")
+                + (onScreen ? ", on screen" : "") + ", then \(meanwhile ?? "no change")"
             let f = try Fixture(others: [Session(title: "Visible", cwd: "/tmp")])
             try f.idle(for: written, under: setting)
             if onScreen { f.model.show(projectId: f.model.projects[0].id, sessionId: f.id) }
@@ -453,7 +462,11 @@ final class SessionParkingTests: XCTestCase {
             }
             f.model.nextTimedParkRound = .distantPast
             f.model.refreshAgentActivitySnapshots()
-            if parks { try await f.answerParkCheck(.applied) }
+            if parks || meanwhile != nil {
+                try await f.answerParkCheck(.applied, beforeAnswering: {
+                    if let meanwhile { f.defaults.set(meanwhile, forKey: SessionParking.settingKey) }
+                })
+            }
             try await f.timedRoundEnds()
             XCTAssertEqual(f.model.parkedState(f.id), parks ? ParkedSession.State.parked : nil, name)
             XCTAssertEqual(f.processes.stops, parks ? [[f.id]] : [], name)
@@ -491,10 +504,10 @@ final class SessionParkingTests: XCTestCase {
         let f = try Fixture(others: [second, Session(title: "Visible", cwd: "/tmp")])
         try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
         // A second tab on the same Copilot session, as idle and as parkable as the first.
-        try Data(f.copilotId.utf8).write(to: f.sessions.appendingPathComponent("\(second.id).copilot-session"))
+        try Data(f.copilotId.utf8).write(to: f.marker(for: second.id))
         try f.publish(for: second.id)
         f.model.setLiveAgentSessionsForTesting([f.id, second.id])
-        let secondQuestion = f.sessions.appendingPathComponent("\(second.id).session-park-check.json")
+        let secondQuestion = f.question(for: second.id)
         f.model.nextTimedParkRound = .distantPast
         f.model.refreshAgentActivitySnapshots()
         try await f.answerParkCheck(.rejected, beforeAnswering: {

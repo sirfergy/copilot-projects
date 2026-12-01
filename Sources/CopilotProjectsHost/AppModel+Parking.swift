@@ -189,7 +189,7 @@ extension AppModel {
     /// Parks one session. Returns nil once Copilot has been told to stop, or why
     /// the session was left alone. A refusal leaves the session untouched.
     @discardableResult
-    func parkSession(_ sessionId: String, unattended: Bool = false) async -> String? {
+    func parkSession(_ sessionId: String, unattended: Bool = false, window: TimeInterval? = nil) async -> String? {
         if unattended, await hostsAnotherSession(sessionId) {
             return "Its Copilot may be running another session too."
         }
@@ -214,6 +214,10 @@ extension AppModel {
             ? parkBlocker(for: sessionId, unattended: unattended, attempt: attempt)
             : "Copilot is busy, or didn't answer." {
             return standDown(sessionId, attempt, reason)
+        }
+        // A park the timer chose also needs the setting to still name a time no longer than its own.
+        if let window, (idleWindow ?? .infinity) > window {
+            return standDown(sessionId, attempt, "Park Idle Sessions was changed.")
         }
         // Saved before the stop, so a restart can tell when the old CLI is gone.
         attempt = setParked(sessionId, .parking, processes: processes)
@@ -531,7 +535,8 @@ extension AppModel {
             for sessionId in sessionIds {
                 // Judged before each park: a round of many takes minutes, and the setting can change.
                 guard let self, let window = self.idleWindow else { break }
-                if self.hasBeenIdle(sessionId, for: window) { await self.parkSession(sessionId, unattended: true) }
+                guard self.hasBeenIdle(sessionId, for: window) else { continue }
+                await self.parkSession(sessionId, unattended: true, window: window)
             }
             self?.nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
         }
