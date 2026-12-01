@@ -10,9 +10,9 @@ extension AppModel {
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
-    /// `answer-question` answers one as the session's own card does, and answers with the
-    /// tracker's receipt. `answer-child-questions` sets whether a session answers the
-    /// questions of its child sessions.
+    /// `answer-question` answers one through the app's checks for an answer, and answers
+    /// with the tracker's receipt. `answer-child-questions` sets whether a session answers
+    /// the questions of its child sessions.
     func questionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
     ) async -> ControlResponse {
@@ -73,7 +73,8 @@ extension AppModel {
 
     /// Steers a parent that answers its children's questions with each question in `snapshot`
     /// its conversation was not asked yet: the question, and the command that answers it.
-    /// Returns whether all that `snapshot` waits on is questions the parent's Copilot took.
+    /// Returns whether all that `snapshot` waits on is questions the parent's Copilot took, or
+    /// that its tracker was just handed.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) -> Bool {
@@ -98,13 +99,9 @@ extension AppModel {
             SHA256.hash(data: Data("\(parentId)\u{0}\(conversation)\u{0}\(sessionId)\u{0}\(ask.id)".utf8))
                 .withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
         }
-        var asked = (questionsAskedOfParent[sessionId] ?? [:]).filter { requestIds.contains($0.key) }
-        var taken = true
-        for (ask, requestId) in zip(pending, requestIds) {
-            if let known = asked[requestId] {
-                taken = taken && known
-                continue
-            }
+        var taken = (questionsParentTook[sessionId] ?? []).intersection(requestIds)
+        var allTaken = true
+        for (ask, requestId) in zip(pending, requestIds) where !taken.contains(requestId) {
             let id = "'" + ask.id.replacingOccurrences(of: "'", with: "'\\''") + "'"
             let start = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so "
@@ -115,16 +112,17 @@ extension AppModel {
                 .flatMap { SessionInputValidation.isValidPrompt($0) ? $0 : nil }
                 ?? "\(start)read this one with:\ncopilot-projects questions --session \(sessionId)\n\n\(answer)"
             let response = sendPullRequestsSessionPrompt(
-                requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate, now: now)
-            taken = taken && response.ok
-            // The tracker's receipt and a refusal are final. A prompt its tracker has not answered
-            // for yet, and a parent that is busy, are read again at the next status pass.
-            if response.code != "queued" && response.code != "busy" { asked[requestId] = response.ok }
+                requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
+                expectedConversationEpoch: conversation, now: now)
+            allTaken = allTaken && response.ok
+            // Only a delivery is remembered. Until the tracker's receipt says the prompt was
+            // applied, it is read again at each status pass, as a refused one is.
+            if response.code == "applied" { taken.insert(requestId) }
         }
-        questionsAskedOfParent[sessionId] = asked.isEmpty ? nil : asked
+        questionsParentTook[sessionId] = taken.isEmpty ? nil : taken
         var others = snapshot
         (others.trackedUserInputs, others.trackedElicitations) = (nil, nil)
-        return !others.hasPendingInput && pending.count == questions.count + forms.count && taken
+        return !others.hasPendingInput && pending.count == questions.count + forms.count && allTaken
     }
 
     private nonisolated static func questionJSON(_ value: some Encodable) -> String? {

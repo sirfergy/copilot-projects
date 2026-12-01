@@ -721,12 +721,14 @@ question has `requestId`, `question`, `choices` and `allowFreeform`: answer it w
 and one of its choices, or with `--text` when it allows free text. A form has `requestId`,
 `message` and `schema`: answer it with `--values-file` and a file that holds a JSON object
 with a value for each property of the schema, or `--decline` it. An answer goes through the
-checks the session's own question card applies, and the command waits for Copilot to take
-it. It exits 0 when Copilot did, 4 when the question is no longer waiting (it was answered
-first), 2 when the flag belongs to the other kind of question, and 1 with the reason
-otherwise: the answer does not fit the question, another answer is on its way, or Copilot
-refused it. A permission request, and a question that opens a link, are not answered this
-way.
+app's checks for an answer, which every answer to the session passes, and the command waits
+for Copilot to take it. The question card's form has two rules of its own that the command
+does not apply: it takes a blank typed answer, and a multiple choice that names a value
+twice. It exits 0 when Copilot took the answer, 4 when the question is no longer waiting (it
+was answered first), 2 when the flag belongs to the other kind of question, and 1 with the
+reason otherwise: the answer does not fit the question, another answer is on its way, or
+Copilot refused it. A permission request, and a question that opens a link, are not answered
+this way.
 
 A session can answer the questions of its child sessions, so that they do not wait for you:
 
@@ -744,13 +746,14 @@ that opens a link), once the parent is closed or the setting is turned off, and 
 parent cannot take the question: it has no Copilot running, or its Copilot refuses the
 prompt. A parent that is busy when the question arrives (it waits for you itself, or is
 taking another prompt) is sent it as soon as it can take it, and the child waits for you
-until then. A parked parent is not woken: while it is parked, its children's questions wait
-for you, also the ones it took before. A parent that starts a new conversation, or whose
-Copilot is started again, is sent each question that is still open once more. If the
-parent's Copilot exits after it took a question, the child keeps showing as running until
-that Copilot is started again or you answer the card. Nothing reminds you of a question the
-parent took and did not answer: it stays open in the child's tab. The setting is saved with
-the parent session.
+until then. A notification the child posted meanwhile stays until the question is answered,
+and its unread dot until you look at the session. A parked parent is not woken: while it is
+parked, its children's questions wait for you, also the ones it took before. A parent that
+starts a new conversation, or whose Copilot is started again, is sent each question that is
+still open once more. If the parent's Copilot exits after it took a question, the child
+keeps showing as running until that Copilot is started again or you answer the card. Nothing
+reminds you of a question the parent took and did not answer: it stays open in the child's
+tab. The setting is saved with the parent session.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:
