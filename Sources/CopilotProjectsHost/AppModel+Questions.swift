@@ -75,10 +75,10 @@ extension AppModel {
         return .failure(result.message ?? "Copilot did not apply this answer.", code: result.state.rawValue)
     }
 
-    /// Whether all that `snapshot` waits on is questions the session's parent was asked to
-    /// answer. A parent that answers its children's questions is steered once with each
-    /// one: the question, and the command that answers it.
-    func parentAnswers(
+    /// Steers a parent that answers its children's questions with each question in `snapshot`
+    /// it was not asked yet: the question, and the command that answers it. Returns whether
+    /// all that `snapshot` waits on is questions the parent's session took.
+    func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) -> Bool {
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
