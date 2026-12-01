@@ -135,12 +135,7 @@ final class SessionParkingTests: XCTestCase {
             change: (inout AgentActivitySnapshot) -> Void = { _ in }
         ) async throws {
             let question = sessions.appendingPathComponent("\(sessionId ?? id).session-park-check.json")
-            var turns = 0
-            while !FileManager.default.fileExists(atPath: question.path) {
-                turns += 1
-                guard turns < 100_000 else { throw CancellationError() }
-                await Task.yield()
-            }
+            try await wait { FileManager.default.fileExists(atPath: question.path) }
             try beforeAnswering()
             let asked = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: Data(contentsOf: question)) as? [String: Any]
@@ -449,7 +444,13 @@ final class SessionParkingTests: XCTestCase {
             let cli = TranscriptController.CloseProcessIdentity(
                 pid: 4_242, startSeconds: UInt64(Date().timeIntervalSince1970 - started), startMicroseconds: 0
             )
-            f.model.parkingRuntime.liveProcesses = { [processes = f.processes] _ in processes.alive ? [cli] : [] }
+            // Its tracker started just now, as a replaced one has: Copilot's start is the one that counts.
+            let tracker = TranscriptController.CloseProcessIdentity(
+                pid: 4_243, startSeconds: UInt64(Date().timeIntervalSince1970), startMicroseconds: 0
+            )
+            f.model.parkingRuntime.liveProcesses = { [processes = f.processes] _ in
+                processes.alive ? [cli, tracker] : []
+            }
             f.model.nextTimedParkRound = .distantPast
             f.model.refreshAgentActivitySnapshots()
             if parks { try await f.answerParkCheck(.applied) }
@@ -499,7 +500,6 @@ final class SessionParkingTests: XCTestCase {
         try await f.answerParkCheck(.rejected, beforeAnswering: {
             XCTAssertFalse(FileManager.default.fileExists(atPath: secondQuestion.path), "the first is still asked")
         })
-        try await f.wait { FileManager.default.fileExists(atPath: secondQuestion.path) }
         try await f.answerParkCheck(.rejected, for: second.id)
         try await f.timedRoundEnds()
     }

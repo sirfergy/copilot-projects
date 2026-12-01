@@ -504,8 +504,8 @@ extension AppModel {
     }
 
     /// Whether the session has done nothing for `window`: its transcript was not written
-    /// and its Copilot did not start. A resume writes nothing, so the start counts as use.
-    /// The process is read only for a transcript that old.
+    /// and its Copilot did not start. The start counts as use, because a session that was
+    /// just resumed may show no write. The process is read only for a transcript that old.
     private func hasBeenIdle(_ sessionId: String, for window: TimeInterval) -> Bool {
         guard let loc = locateIndex(sessionId) else { return false }
         let session = projects[loc.p].sessions[loc.s]
