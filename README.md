@@ -756,10 +756,12 @@ nothing that is listed under `questions`. A form that a tool such as an MCP serv
 A conversation of the parent is sent a question once, for as long as the app remembers the
 prompt (about a week): a parent that starts a new conversation, or whose Copilot is started
 again, is sent the questions that are still open again. A parent that the app sees cannot
-take a prompt at that moment is tried again while the question is open. A prompt the app
-has handed to the parent's tracker is not sent again in that conversation, also when the
-tracker then refuses it. A parked parent is not woken, and is sent nothing while it is
-parked. The setting is saved with the parent session.
+take a prompt at that moment is tried again while the question is open. A parent whose
+tracker never offers a send, such as one whose Copilot is on a remote runtime, is never sent
+a question: its children's questions stay with you. A prompt the app has handed to the
+parent's tracker is not sent again in that conversation, also when the tracker then refuses
+it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
+saved with the parent session.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:
