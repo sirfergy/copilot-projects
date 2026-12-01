@@ -510,7 +510,7 @@ final class SlashCommandTests: XCTestCase {
             XCTAssertTrue(requested, draft)
             XCTAssertEqual(try f.confirm(autopilot, of: f.session)["autopilot"] as? Bool, asked, draft)
             await run.value
-            // The draft clears, and the composer says what Copilot queued: nothing else shows it until it runs.
+            // The draft clears, and the composer says what Copilot queued: the transcript lists queued prompts only.
             XCTAssertEqual(f.composer.prompt, "", draft)
             XCTAssertEqual(f.composer.statusMessage, said, draft)
         }
