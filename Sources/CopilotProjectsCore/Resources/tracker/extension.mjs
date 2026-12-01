@@ -3031,7 +3031,7 @@ if (validSessionId && socketPath) {
             // extension from an older build that cannot validate prompts.
             pendingPermissionRequestIds: [...pendingPermissionRequests],
             ...(currentModel ? { model: currentModel } : {}),
-            ...(currentMode ? { mode: currentMode } : {}),
+            ...(currentMode && !terminalDisconnectError ? { mode: currentMode } : {}),
             ...(availableModels && !restartRequested ? { availableModels } : {}),
             copilotSessionId,
             conversationEpoch,
@@ -5844,7 +5844,7 @@ if (validSessionId && socketPath) {
         currentMode = mode;
         publish();
     }
-    session.on("session.mode_changed", (event) => applyMode(event.data?.newMode));
+    session.on("session.mode_changed", (event) => { if (!event.agentId) applyMode(event.data?.newMode); });
 
     session.on("subagent.started", (event) => {
         sessionIdleAtMilliseconds = null;

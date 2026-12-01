@@ -2040,7 +2040,7 @@ test("an autopilot switch queues Copilot's /autopilot while Copilot works, with 
   assert.equal(await answer({}), "rejected");
 });
 
-test("the snapshot carries Copilot's mode from its metadata, and from its change event at once", {
+test("the snapshot carries Copilot's mode from its metadata and its change event, while the tracker can see Copilot", {
   concurrency: false,
 }, async (t) => {
   const runtime = await createRuntime(t, (session) => {
@@ -2053,10 +2053,22 @@ test("the snapshot carries Copilot's mode from its metadata, and from its change
   runtime.session.currentMode = "interactive";
   await runtime.session.emit("session.mode_changed", { previousMode: "autopilot", newMode: "interactive" });
   assert.equal(readSnapshot(runtime).mode, "interactive");
+  // A sub-agent's change is not the session's.
+  await runtime.session.emit(
+    "session.mode_changed", { previousMode: "interactive", newMode: "autopilot" }, { agentId: "agent-1" }
+  );
+  assert.equal(readSnapshot(runtime).mode, "interactive");
   // A poll finds a change that no event announced.
   runtime.session.currentMode = "plan";
   await heartbeat(runtime);
   await waitFor(() => readSnapshot(runtime).mode === "plan", "the polled mode was not published");
+  // A tracker that has lost Copilot cannot see the mode, and reports none.
+  runtime.session.metadataHandler = async () => { throw new Error("Connection is closed."); };
+  await heartbeat(runtime);
+  await waitFor(
+    () => readSnapshot(runtime).error?.includes("Connection is closed"), "the disconnect was not published"
+  );
+  assert.equal(readSnapshot(runtime).mode, undefined);
 });
 
 test("native sends are fenced by permissions and budget decisions", {

@@ -250,10 +250,11 @@ open.
 the mode, as Copilot's own command does, and `/autopilot on` or `/autopilot off` says
 which way. The app asks the session's tracker to queue Copilot's own `/autopilot`,
 working or not; Copilot runs a queued command after the running turn and anything queued
-before it. Nothing is typed into the terminal. Anything else after `/autopilot` is an
-objective, which the composer sends to Copilot as a message. The composer refuses, and
-says why, while the session is parked or its tracker is not offering the switch; in the
-last case run `/autopilot` in the session's terminal.
+before it. Nothing is typed into the terminal. Anything else after `/autopilot` goes to
+Copilot as a message, as any other slash command does; give autopilot an objective in the
+session's terminal. The composer refuses, and says why, while the session is parked or
+its tracker is not offering the switch; in the last case run `/autopilot` in the
+session's terminal.
 
 A session whose Copilot is in autopilot shows an airplane mark on its row in the sidebar,
 however it got there: **Start in autopilot**, `--autopilot`, `/autopilot`, or `Shift+Tab` in
