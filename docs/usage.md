@@ -531,8 +531,8 @@ are not shown. Copilot
 Projects renders that snapshot in the drawer without changing the terminal's PTY size. For
 images only, the app also reads the session's own `events.jsonl`, for the drawer and when
 another client asks for the session's transcript: the images attached to a prompt and the
-images a tool returned. A turn that has such images shows them in place of the images the
-terminal drew during it. The transcript holds at most
+images a tool returned. A turn that has images the app could read from that log shows only
+those, in place of the images the terminal drew during it. The transcript holds at most
 200 turns, and its two files together at most 5 MB.
 
 The app also installs a read-only Copilot extension at

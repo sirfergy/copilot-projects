@@ -643,8 +643,12 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
 /// before an image's display time, that image's turn assignment is stable.
 ///
 /// Images displayed before the first turn began are dropped (nothing to attach
-/// them to). Only currently-retained images are ever passed in, so an attached
-/// ref's exact `(imageId, version)` is always fetchable — no 404 tombstones.
+/// them to). Only currently-retained captures are ever passed in, so an attached
+/// capture's exact `(imageId, version)` is always fetchable — no 404 tombstones.
+/// An event-log image's ref can outlive its bytes: a newer image took its share
+/// of the 32 MiB the reader holds, or the file a prompt attached changed. A
+/// client holding the ref then shows the image as failed, as the drawer shows
+/// it as unavailable.
 ///
 /// The snapshot's recoverable dropped turns take part on the same timeline (see
 /// `TranscriptSnapshot.interleaving(dropped:into:)`) and keep their own refs, so

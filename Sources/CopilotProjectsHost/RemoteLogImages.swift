@@ -3,9 +3,8 @@ import CopilotProjectsProtocol
 
 /// The event-log images of the sessions another client asked for last. Every request, for a
 /// transcript or for the bytes of one image, loads again: it reads the transcript, and the
-/// reader then reads only what the session's log gained since the load before. A load that
-/// finds nothing new took 7 to 14 ms on the largest real sessions, in a debug build. An actor:
-/// loads run one at a time, each starting from the value the last one left.
+/// reader starts from the value the load before left. A load that finds nothing new took 7 to
+/// 14 ms on the largest real sessions, in a debug build. An actor: loads run one at a time.
 actor RemoteLogImages {
     /// Two clients can each have one session open.
     private static let heldSessions = 2
