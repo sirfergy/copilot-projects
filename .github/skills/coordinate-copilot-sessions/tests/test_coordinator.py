@@ -116,6 +116,8 @@ class CoordinatorTests(unittest.TestCase):
             _os.utime(sock2, (2000, 2000))
             coordinator.DEFAULT_SOCKET_PATH = str(sock_dir / "control.sock")
             self.assertEqual(coordinator.control_socket_path({}), str(sock2))
+            _os.utime(sock1, (3000, 3000))
+            self.assertEqual(coordinator.control_socket_path({}), str(sock1))
         finally:
             coordinator.DEFAULT_SOCKET_PATH = orig_default
             srv1.close()
