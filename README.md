@@ -716,16 +716,17 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 
 `questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them. A
 form has `requestId`, `message` and `schema`: answer it with `--values-file` and a file that
-holds a JSON object with a value for each property of the schema, or `--decline` it. A
-question has `requestId`, `question`, `choices` and `allowFreeform`: Copilot asks one with
-choices or for a typed answer, as it does for a consent of its own. It is answered in the
-session, and the command refuses its id. A question that opens a link can only be declined
-this way, and a permission request is not answered this way. A form whose `mode` is
-`terminal` or `terminal-default` is a question Copilot handles in its terminal, and a parent
-session is not told of it. The command takes one answer for it: `--values-file` with the
-default that the schema of a `terminal-default` form names. The app then presses Return in
-that terminal while it shows the question, and exit 0 means that the key was sent, not that
-Copilot's receipt was seen. Other values, and `--decline`, exit 1.
+holds a JSON object with a value for each required property of the schema, and for any other
+property you answer, or `--decline` it. A question has `requestId`, `question`, `choices`
+and `allowFreeform`: Copilot asks one with choices or for a typed answer, as it does for a
+consent of its own. It is answered in the session, and the command refuses its id. A
+question that opens a link can only be declined this way, and a permission request is not
+answered this way. A form whose `mode` is `terminal` or `terminal-default` is a question
+Copilot handles in its terminal, and a parent session is not told of it. The command takes
+one answer for it: `--values-file` with the default that the schema of a `terminal-default`
+form names. The app then presses Return in that terminal while it shows the question, and
+exit 0 means that the key was sent, not that Copilot's receipt was seen. Other values, and
+`--decline`, exit 1.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of
@@ -748,13 +749,15 @@ While it is on, the parent is told of each question a child's Copilot asks: it i
 steer that says which child asks and waits, and holds the `questions` command to read the
 question with and the `answer-question` command for it. The steer holds no text of the
 question, so that text reaches the parent's Copilot as a command's output and not as a
-message of yours. The child goes on waiting for you until someone answers: it shows as
-waiting and notifies as it does without the setting, and the first answer wins, yours or the
-parent's. A parent is told only of a form that the session's question card shows as a form:
-not of a form the card cannot show, a question that opens a link, a permission request, or
-an entry of the `questions` array. Nor is it told of a form that a tool such as an MCP
-server asks for (it has an `elicitationSource`): that is the tool's request to you, and
-`answer-question` still answers it.
+message of yours. It says that only the request named in its `answer-question` command is
+the parent's to answer, and that anything else `questions` lists stays with you. The child
+goes on waiting for you until someone answers: it shows as waiting and notifies as it does
+without the setting, and the first answer wins, yours or the parent's. A parent is told only
+of a form that the session's question card shows as a form: not of a form the card cannot
+show, a question that opens a link, a permission request, or an entry of the `questions`
+array. Nor is it told of a form that a tool such as an MCP server asks for (it has an
+`elicitationSource`): that is the tool's request to you, and `answer-question` still answers
+it.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is

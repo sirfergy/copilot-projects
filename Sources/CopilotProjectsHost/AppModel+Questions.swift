@@ -64,13 +64,15 @@ extension AppModel {
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) {
-        // A parked parent is not woken for a question, the send refuses one that waits itself, and one
-        // the app has no reading of has no conversation to send it into.
+        // A parked parent is not woken for a question, and one the app has no reading of has no conversation
+        // to send it into. The send refuses one that waits itself or whose tracker takes no send now, after
+        // it has read the parent's file. The app's reading tells that here, at every status pass, with no read.
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
               let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
               parent.answersChildQuestions, parent.parked == nil,
               parent.status != .waiting, !parent.hasPendingInput,
-              let conversation = ownedActivity(parent)?.conversationEpoch else { return }
+              let activity = ownedActivity(parent), let conversation = activity.conversationEpoch,
+              let workflow = activity.workflow, workflow.supports(.send, at: now), workflow.sendReady else { return }
         // The parent's tracker takes one prompt at a time and keeps its file until its receipt. Asking
         // the send while the file is there writes the ledger and sends nothing.
         let slot = SessionArtifacts.cliOperationHandoffURL(
@@ -85,12 +87,15 @@ extension AppModel {
             let id = TerminalController.shellSingleQuote(form.requestId)
             // The steer holds no text of the question. The parent reads it with the command, so it reaches
             // the parent's Copilot as a command's output and not as a message of the user's.
-            let prompt = "Your child session \(sessionId) asks a question and waits for the answer. "
+            let commands = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so read this one with:\n"
                 + "copilot-projects questions --session \(sessionId)\n\nTo answer, run:\n"
                 + "copilot-projects answer-question --session \(sessionId) --request-id \(id) --values-file PATH\n"
-                + "PATH is a file that holds a JSON object with a value for each property of \"schema\". "
-                + "To decline to answer, pass --decline in place of --values-file PATH."
+            let prompt = commands
+                + "PATH is a file that holds a JSON object with a value for each required property of \"schema\", "
+                + "and for any other property you answer. To decline to answer, pass --decline in place of "
+                + "--values-file PATH.\nOnly the request named in that command is yours to answer: anything else "
+                + "the questions command lists stays with the user."
             // The request id names the parent, its conversation and the question, and the send keeps a
             // record of each id. So this is asked at every status pass and sends once: not again by an
             // app that starts again, and again to another parent or a new conversation.

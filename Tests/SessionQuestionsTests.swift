@@ -57,10 +57,10 @@ final class SessionQuestionsTests: XCTestCase {
     }
 
     /// What a session's tracker lists in the middle of a turn: a tracker that takes answers and, unless
-    /// `sends` is false, prompts.
+    /// `sends` is false, prompts. `ready` is false for one that holds a request it does not list.
     private func snapshot(
         _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-        permissions: [String] = [], sends: Bool = true
+        permissions: [String] = [], sends: Bool = true, ready: Bool = true
     ) -> AgentActivitySnapshot {
         let now = Date()
         let owner = owners[session.id] ?? UUID().uuidString.lowercased()
@@ -74,7 +74,7 @@ final class SessionQuestionsTests: XCTestCase {
         snapshot.workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64((now.timeIntervalSince1970 - 1) * 1_000),
             capabilities: sends ? [RemoteSessionActionKind.send.rawValue] : [],
-            sendReady: questions.isEmpty && forms.isEmpty && permissions.isEmpty, limitsKnown: true)
+            sendReady: ready && questions.isEmpty && forms.isEmpty && permissions.isEmpty, limitsKnown: true)
         return snapshot
     }
 
@@ -397,7 +397,9 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertFalse(prompt.contains("marked"), prompt)
         XCTAssertTrue(prompt.contains(
             "copilot-projects answer-question --session \(child.id) --request-id 'first' --values-file PATH"), prompt)
-        XCTAssertTrue(prompt.contains("pass --decline in place of --values-file PATH."), prompt)
+        XCTAssertTrue(prompt.hasSuffix("pass --decline in place of --values-file PATH.\nOnly the request named "
+            + "in that command is yours to answer: anything else the questions command lists stays with the user."),
+            prompt)
         let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(
             "copilot-projects answer-question --session \(second.id) --request-id 'pick' --values-file PATH"),
@@ -452,12 +454,19 @@ final class SessionQuestionsTests: XCTestCase {
         }
         let asking = form("asking")
 
-        // A parent with no Copilot running takes no prompt, and neither does one whose tracker has
-        // published its conversation and offers no send yet. Once it does, it is sent the question.
+        // A parent with no Copilot running takes no prompt. Neither does one whose reading takes no send
+        // now, because its tracker offers none yet or holds a request it does not list. The app asks nothing
+        // for such a parent, so it reads nothing for it: not the file that takes a send by now. Once the app
+        // has scanned that file, the parent is sent the question.
         try publish(child, forms: [asking])
-        try publish(parent, sends: false)
         XCTAssertFalse(hasPrompt(parent))
-        try publish(parent)
+        for reading in [snapshot(parent, sends: false), snapshot(parent, ready: false)] {
+            try model.publishTracker(reading, sessionId: parent.id)
+            try JSONEncoder().encode(snapshot(parent)).write(to: file(parent, "agent-activity"), options: .atomic)
+            model.reconcileStatus(now: Date())
+            XCTAssertFalse(hasPrompt(parent))
+        }
+        model.refreshAgentActivitySnapshots()
         XCTAssertTrue(hasPrompt(parent))
 
         try takePrompt(parent)
@@ -469,17 +478,20 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(parent)
         XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-busy'"))
 
-        // The parent starts a new conversation, and a status pass runs before the app has scanned it. The
-        // prompt was made for the old conversation, so it is not sent into the new one: the new one is asked once.
-        try publish(parent, sends: false)
-        try publish(child, forms: [asking, form("at-the-change")])
+        // The parent's tracker holds one prompt when the child asks again. The tracker takes that prompt and
+        // the parent starts a new conversation, and a status pass runs before the app has scanned either. The
+        // next prompt was made for the old conversation, so it is not sent into the new one: the new one is
+        // asked once.
+        try publish(child, forms: [asking, form("held"), form("at-the-change")])
+        try FileManager.default.removeItem(at: file(parent, "session-send"))
         conversations[parent.id] = "next-conversation"
         try JSONEncoder().encode(snapshot(parent)).write(to: file(parent, "agent-activity"), options: .atomic)
         model.reconcileStatus(now: Date())
         XCTAssertFalse(hasPrompt(parent))
         model.refreshAgentActivitySnapshots()
-        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'asking'"))
-        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'at-the-change'"))
+        for id in ["asking", "held", "at-the-change"] {
+            XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id '\(id)'"))
+        }
         XCTAssertFalse(hasPrompt(parent))
 
         // A parked parent is not woken, and is sent nothing while it is parked.
