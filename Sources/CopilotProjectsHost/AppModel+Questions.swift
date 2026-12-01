@@ -10,9 +10,9 @@ extension AppModel {
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
-    /// `answer-question` answers a form through the app's checks for an answer, and answers
-    /// with the tracker's receipt. `answer-child-questions` sets whether a session answers
-    /// the questions of its child sessions.
+    /// `answer-question` answers a form through the app's checks for an answer. It answers with
+    /// the tracker's receipt, or, for a form Copilot handles in its terminal, once Return is sent.
+    /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
     func questionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
     ) async -> ControlResponse {
@@ -59,8 +59,8 @@ extension AppModel {
                 + "copilot-projects questions --session \(sessionId)", code: result.state.rawValue)
     }
 
-    /// Steers a parent that answers its children's questions with each form in `snapshot`: the
-    /// form, and the command that answers it. The session goes on waiting for the user.
+    /// Steers a parent that answers its children's questions for each form in `snapshot`, with the
+    /// commands that read it and answer it. The session goes on waiting for the user.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) {
@@ -83,15 +83,14 @@ extension AppModel {
         where form.elicitationSource == nil && form.remoteRequest().form != nil {
             guard !FileManager.default.fileExists(atPath: slot) else { return }
             let id = TerminalController.shellSingleQuote(form.requestId)
-            let start = "Your child session \(sessionId) asks a question and waits for the answer. "
-                + "You answer the questions of your child sessions, so "
-            let answer = "To answer, run:\ncopilot-projects answer-question --session \(sessionId) "
-                + "--request-id \(id) --values-file PATH\nPATH is a file that holds a JSON object with a value for "
-                + "each property of \"schema\". To decline to answer, pass --decline in place of --values-file PATH."
-            // A question too long for a prompt, or with a character a prompt cannot hold, is read with the command.
-            let prompt = Self.questionJSON(form).map { "\(start)answer this one:\n\n\($0)\n\n\(answer)" }
-                .flatMap { SessionInputValidation.isValidPrompt($0) ? $0 : nil }
-                ?? "\(start)read this one with:\ncopilot-projects questions --session \(sessionId)\n\n\(answer)"
+            // The steer holds no text of the question. The parent reads it with the command, so it reaches
+            // the parent's Copilot as a command's output and not as a message of the user's.
+            let prompt = "Your child session \(sessionId) asks a question and waits for the answer. "
+                + "You answer the questions of your child sessions, so read this one with:\n"
+                + "copilot-projects questions --session \(sessionId)\n\nTo answer, run:\n"
+                + "copilot-projects answer-question --session \(sessionId) --request-id \(id) --values-file PATH\n"
+                + "PATH is a file that holds a JSON object with a value for each property of \"schema\". "
+                + "To decline to answer, pass --decline in place of --values-file PATH."
             // The request id names the parent, its conversation and the question, and the send keeps a
             // record of each id. So this is asked at every status pass and sends once: not again by an
             // app that starts again, and again to another parent or a new conversation.

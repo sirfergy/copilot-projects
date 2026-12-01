@@ -99,9 +99,9 @@ final class SessionQuestionsTests: XCTestCase {
             requestedAt: Date().ISO8601Format())
     }
 
-    private func form(_ id: String, _ message: String = "Which one?") -> TrackedElicitation {
+    private func form(_ id: String) -> TrackedElicitation {
         TrackedElicitation(
-            requestId: id, message: message, mode: nil, url: nil,
+            requestId: id, message: "Which one?", mode: nil, url: nil,
             schema: .object([
                 "type": .string("object"), "required": .array([.string("pick")]),
                 "properties": .object(["pick": .object([
@@ -345,8 +345,15 @@ final class SessionQuestionsTests: XCTestCase {
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let second = Session(title: "Second worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child, second])
-        // A tracker lists a question as it first read it, so each is one value here.
-        let first = form("first"), pick = form("pick"), other = form("other")
+        // A tracker lists a question as it first read it, so each is one value here. Every text of the
+        // first is marked, to show that the parent is steered with none of it.
+        var first = form("first")
+        first.message = "marked message"
+        first.schema = .object(["type": .string("object"), "properties": .object(["marked-key": .object([
+            "type": .string("string"), "title": .string("marked title"), "description": .string("marked text"),
+            "enum": .array([.string("marked choice"), .string("marked other")]),
+        ])])])
+        let pick = form("pick"), other = form("other")
         try publish(parent)
 
         // A parent that does not answer for its children is sent nothing.
@@ -373,9 +380,10 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child)
         alerts.events.removeAll()
 
-        // The question is steered into the parent with the command that answers it. The parent's tracker
-        // holds one prompt at a time, so the second child's question is sent at a later pass. Until the
-        // tracker has taken that prompt the app asks it for nothing, so the ledger is not written again.
+        // The parent is steered to the question: the steer holds the commands that read it and answer it,
+        // and no text of the question. The parent's tracker holds one prompt at a time, so the second
+        // child's question is sent at a later pass. Until the tracker has taken that prompt the app asks
+        // it for nothing, so the ledger is not written again.
         try publish(child, forms: [first])
         let ledger = try ledgerFile()
         try publish(second, forms: [pick])
@@ -384,7 +392,9 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asked.action.mode, .immediate)
         let prompt = try XCTUnwrap(asked.action.prompt)
         XCTAssertTrue(prompt.hasPrefix("Your child session \(child.id) asks a question"), prompt)
-        XCTAssertTrue(prompt.contains(#""message":"Which one?""#), prompt)
+        XCTAssertTrue(
+            prompt.contains("so read this one with:\ncopilot-projects questions --session \(child.id)\n\n"), prompt)
+        XCTAssertFalse(prompt.contains("marked"), prompt)
         XCTAssertTrue(prompt.contains(
             "copilot-projects answer-question --session \(child.id) --request-id 'first' --values-file PATH"), prompt)
         XCTAssertTrue(prompt.contains("pass --decline in place of --values-file PATH."), prompt)
@@ -430,14 +440,6 @@ final class SessionQuestionsTests: XCTestCase {
         conversations[parent.id] = "next-conversation"
         try publish(parent)
         XCTAssertEqual(try takePrompt(parent).action.prompt, prompt)
-        try publish(child)
-
-        // A question too long for a prompt is read with the command.
-        try publish(second, forms: [form("long", String(repeating: "x", count: 9_000))])
-        let longPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
-        XCTAssertTrue(longPrompt.contains("copilot-projects questions --session \(second.id)"), longPrompt)
-        XCTAssertTrue(longPrompt.contains("--request-id 'long' --values-file PATH"), longPrompt)
-        XCTAssertFalse(longPrompt.contains("xxxx"))
     }
 
     func testAParentIsSentAQuestionWhenItCanTakeIt() async throws {

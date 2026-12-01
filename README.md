@@ -721,8 +721,8 @@ question has `requestId`, `question`, `choices` and `allowFreeform`: Copilot ask
 choices or for a typed answer, as it does for a consent of its own. It is answered in the
 session, and the command refuses its id. A question that opens a link can only be declined
 this way, and a permission request is not answered this way. A form whose `mode` is
-`terminal` or `terminal-default` is a question Copilot handles in its terminal, and it is
-not sent to a parent session. The command takes one answer for it: `--values-file` with the
+`terminal` or `terminal-default` is a question Copilot handles in its terminal, and a parent
+session is not told of it. The command takes one answer for it: `--values-file` with the
 default that the schema of a `terminal-default` form names. The app then presses Return in
 that terminal while it shows the question, and exit 0 means that the key was sent, not that
 Copilot's receipt was seen. Other values, and `--decline`, exit 1.
@@ -738,27 +738,30 @@ when Copilot refused it, and when the outcome is unknown. Both commands exit 8 w
 session's tracker is not ready: try again. Their other exit codes are those of
 `close-session`.
 
-A session can be sent the questions its child sessions ask, to answer them:
+A session can be told of the questions its child sessions ask, to answer them:
 
 ```bash
 copilot-projects answer-child-questions --session <parent-id>          # --off turns it off
 ```
 
-While it is on, each question a child's Copilot asks is also sent into the parent, as a
-steer that holds the question and the `answer-question` command for it. The child goes on
-waiting for you until someone answers: it shows as waiting and notifies as it does without
-the setting, and the first answer wins, yours or the parent's. Only what `answer-question`
-can answer in full is sent: not a question that opens a link, not a permission request, and
-nothing that is listed under `questions`. A form that a tool such as an MCP server asks for
-(it has an `elicitationSource`) is not sent either: it is that tool's request to you, and
+While it is on, the parent is told of each question a child's Copilot asks: it is sent a
+steer that says which child asks and waits, and holds the `questions` command to read the
+question with and the `answer-question` command for it. The steer holds no text of the
+question, so that text reaches the parent's Copilot as a command's output and not as a
+message of yours. The child goes on waiting for you until someone answers: it shows as
+waiting and notifies as it does without the setting, and the first answer wins, yours or the
+parent's. A parent is told only of a form that the session's question card shows as a form:
+not of a form the card cannot show, a question that opens a link, a permission request, or
+an entry of the `questions` array. Nor is it told of a form that a tool such as an MCP
+server asks for (it has an `elicitationSource`): that is the tool's request to you, and
 `answer-question` still answers it.
 
-A conversation of the parent is sent a question once, for as long as the app remembers the
-prompt (about a week): a parent that starts a new conversation, or whose Copilot is started
-again, is sent the questions that are still open again. A parent that the app sees cannot
-take a prompt at that moment is tried again while the question is open. A parent whose
-tracker never offers a send, such as one whose Copilot is on a remote runtime, is never sent
-a question: its children's questions stay with you. A prompt the app has handed to the
+A conversation of the parent is told of a question once, for as long as the app remembers
+the prompt (about a week): a parent that starts a new conversation, or whose Copilot is
+started again, is told again of the questions that are still open. A parent that the app
+sees cannot take a prompt at that moment is tried again while the question is open. A parent
+whose tracker never offers a send, such as one whose Copilot is on a remote runtime, is
+never told: its children's questions stay with you. A prompt the app has handed to the
 parent's tracker is not sent again in that conversation, also when the tracker then refuses
 it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
 saved with the parent session.

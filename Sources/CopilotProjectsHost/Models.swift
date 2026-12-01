@@ -18,7 +18,7 @@ struct Session: Identifiable, Codable, Equatable {
     var verifiedPullRequestKeys: [String]?
     var pendingLedgerPullRequestKeys: [String]?
     var parentSessionId: String?
-    /// This session is sent what its child sessions ask as a form, to answer it.
+    /// This session is told of what its child sessions ask as a form, to answer it.
     /// Persisted only while set.
     var answersChildQuestions = false
     var startingPrompt: String? = nil
