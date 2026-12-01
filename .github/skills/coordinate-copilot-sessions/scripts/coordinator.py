@@ -77,7 +77,7 @@ def control_socket_path(env: dict[str, str] | None = None) -> str:
         return str(default_socket)
     forwarded_sockets = [
         path
-        for path in (default_socket.parent / "by-session").glob("*/*.sock")
+        for path in (default_socket.parent / "by-session").glob("*/*")
         if path.is_socket()
     ]
     if forwarded_sockets:
