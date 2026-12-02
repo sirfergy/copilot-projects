@@ -829,7 +829,7 @@ extension AppModel {
         case .conflict:
             return .failure("the session belongs to a different project", code: "conflict")
         case .busy:
-            return .failure("the session is the selected tab or has active or pending work; "
+            return .failure("the session is the selected tab, has active or pending work, or is being parked; "
                 + "retry later", code: "busy")
         case .unavailable:
             return .failure("the workspace state is unavailable; retry later", code: "unavailable")

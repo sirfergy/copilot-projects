@@ -13,7 +13,7 @@ enum SessionParking {
     static let manual = "manual"
     static let after4Hours = "4h"
     static let after24Hours = "24h"
-    /// How long a session stays idle under each timed choice before it is parked unasked.
+    /// How long a session stays idle under each timed choice before it is parked without you choosing it.
     static let idleWindows: [String: TimeInterval] = [after4Hours: 4 * 3_600, after24Hours: 24 * 3_600]
     /// The least time from launch to the first round of timed parking, and between rounds.
     static let timedRoundInterval: TimeInterval = 600
@@ -503,12 +503,12 @@ extension AppModel {
 
     // MARK: - timed parking
 
-    /// The idle time the setting names, or nil when sessions are parked only when chosen.
+    /// The idle time the setting names, or nil when it names none (Off or Only When I Choose).
     private var idleWindow: TimeInterval? {
         SessionParking.idleWindows[defaults.string(forKey: SessionParking.settingKey) ?? SessionParking.off]
     }
 
-    /// Whether the session has done nothing for `window`: its transcript was not written
+    /// Whether the session is known to have done nothing for `window`: its transcript was not written
     /// and its Copilot did not start. The start counts as use, because a session that was
     /// just resumed may show no write. The process is read only for a transcript that old.
     private func hasBeenIdle(_ sessionId: String, for window: TimeInterval) -> Bool {
@@ -525,9 +525,9 @@ extension AppModel {
         return Date(timeIntervalSince1970: TimeInterval(started)) <= cutoff
     }
 
-    /// Parks the sessions that have been idle for the time the setting names, one at a
-    /// time as Park All does. Runs with every tracker scan, and starts a round at most
-    /// every `timedRoundInterval`.
+    /// Parks the sessions Park All would try that have been idle for the time the setting
+    /// names, one at a time as Park All does. Runs with every tracker scan, and starts a
+    /// round at most every `timedRoundInterval`.
     func parkSessionsIdleTooLong(now: Date) {
         guard idleWindow != nil, now >= nextTimedParkRound else { return }
         nextTimedParkRound = .distantFuture

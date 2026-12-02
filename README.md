@@ -424,16 +424,17 @@ Session** for that session. A script can do both with `park-session` and
 `unpark-session`, described under [Command-line access](#command-line-access).
 
 **After 4 Hours** and **After 24 Hours** add a timer to all of that: a session that has
-been idle that long is parked without being asked. A session counts as idle from the last
+been idle that long is parked without you choosing it. A session counts as idle from the last
 time anything was written to its conversation, or from when its Copilot process started,
 whichever is later. So a session that is resumed by the app or restarted gets the full
 time again, and looking at a session without sending anything changes nothing. Time the
 Mac was asleep counts. The app looks about every ten minutes, starting ten minutes after it
 launches, and parks one session at a time. Parking is explained only the first time it is
 turned on: where it is already on, choosing a timed option says nothing, and sessions
-already idle that long start being parked within about ten minutes. The timer follows the
-rules below and also leaves alone the session on screen, a session open in another
-client, and one whose Copilot is running another session too.
+already idle that long start being parked within about ten minutes. The timer parks only
+what **Park All Idle Sessions…** would: it follows the rules below and leaves alone the
+session on screen, a session open in another client, and one whose Copilot is running
+another session too.
 
 A session is parked only after Copilot confirms it is idle. Sessions that are working,
 waiting for you, scheduled, or running background work are
