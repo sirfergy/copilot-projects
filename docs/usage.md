@@ -457,6 +457,7 @@ copilot-projects list-status
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
 copilot-projects set-default-host woodhaven --project <id>
 copilot-projects new-session --project <id> --cwd /tmp --host woodhaven
+copilot-projects resume-copilot-session --project <id> --request-id <uuid> --copilot-session <id>   # an ended Copilot session, in a new tab
 copilot-projects focus --session <id>             # bring app forward + select
 copilot-projects send-session-prompt --session <id> --prompt "…"   # queue; add --steer to reach a running task
 copilot-projects queued-prompts --session <id>    # pending prompts as JSON; --send-now or --remove <messageId>

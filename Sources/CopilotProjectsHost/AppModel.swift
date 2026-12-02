@@ -248,7 +248,9 @@ final class AppModel: ObservableObject {
                                 code: "bad-request")
             }
             return self.resumePullRequestsSession(
-                requestId: requestId, projectId: projectId, copilotSessionId: copilotSessionId
+                requestId: requestId, projectId: projectId, copilotSessionId: copilotSessionId,
+                selectOnMac: request.keepSelection != true
+                    || self.project(projectId)?.sessions.isEmpty != false
             )
         },
         reviewPullRequest: { [unowned self] request in
