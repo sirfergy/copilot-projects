@@ -34,9 +34,8 @@ final class SessionParkingTests: XCTestCase {
         var snapshot: AgentActivitySnapshot
 
         var id: String { session.id }
-        var marker: URL { marker(for: id) }
+        var marker: URL { sessions.appendingPathComponent("\(id).copilot-session") }
         var question: URL { question(for: id) }
-        func marker(for sessionId: String) -> URL { sessions.appendingPathComponent("\(sessionId).copilot-session") }
         func question(for sessionId: String) -> URL {
             sessions.appendingPathComponent("\(sessionId).session-park-check.json")
         }
@@ -506,6 +505,17 @@ final class SessionParkingTests: XCTestCase {
         try await f.timedRoundEnds()
         XCTAssertNil(f.model.parkedState(f.id))
         XCTAssertEqual(f.processes.stops, [])
+
+        // Idle again, then its Copilot moves to a conversation written just now, which no status pass has read yet.
+        try f.transcriptWritten(5 * 3_600)
+        let newer = UUID().uuidString.lowercased()
+        let folder = f.copilotHome.appendingPathComponent("session-state/\(newer)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("events.jsonl"))
+        try Data(newer.utf8).write(to: f.marker)
+        try f.publish { $0.copilotSessionId = newer }
+        let left = await f.model.parkSession(f.id, unattended: true, window: 4 * 3_600)
+        XCTAssertEqual(left, "It has not been idle for the chosen time.")
     }
 
     func testATimedRoundStartsOnlyOnceTheModelsDateHasPassed() async throws {
@@ -537,13 +547,11 @@ final class SessionParkingTests: XCTestCase {
         let second = Session(title: "Second", cwd: "/tmp")
         let f = try Fixture(others: [second, Session(title: "Visible", cwd: "/tmp")])
         try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
-        // A second tab on the same Copilot session, as idle and as parkable as the first.
-        try Data(f.copilotId.utf8).write(to: f.marker(for: second.id))
-        try f.publish(for: second.id)
         f.model.setLiveAgentSessionsForTesting([f.id, second.id])
         let secondQuestion = f.question(for: second.id)
         f.model.nextTimedParkRound = .distantPast
-        f.model.refreshAgentActivitySnapshots()
+        // A second tab on the same Copilot session, as idle and as parkable as the first.
+        try f.model.publishTracker(f.snapshot, sessionId: second.id)
         try await f.answerParkCheck(.rejected, beforeAnswering: {
             XCTAssertFalse(FileManager.default.fileExists(atPath: secondQuestion.path), "the first is still asked")
         })
@@ -975,6 +983,14 @@ final class SessionParkingTests: XCTestCase {
         try await f.answerParkCheck(.applied, change: { $0.foregroundTurnActive = false })
         response = await late
         XCTAssertEqual(response.code, "busy")
+
+        // A park is asking Copilot about the session: a close then leaves it, and does not end it unasked.
+        async let parking = f.model.parkSession(f.id, unattended: true)
+        try await f.wait { FileManager.default.fileExists(atPath: f.question.path) }
+        response = await f.model.closeSessionCommand(close, before: .distantFuture)
+        XCTAssertEqual(response.code, "busy")
+        try await f.answerParkCheck(.rejected)
+        _ = await parking
         XCTAssertEqual(f.model.projects[0].sessions.map(\.id), [f.id, other.id])
         XCTAssertTrue(f.processes.ends.isEmpty)
 

@@ -517,7 +517,7 @@ extension AppModel {
         let cutoff = Date().addingTimeInterval(-window)
         guard session.hostId == nil, session.status == .idle,
               liveCopilotSessions.contains(sessionId),
-              let copilotId = session.agentActivity?.copilotSessionId,
+              session.agentActivity != nil, let copilotId = validatedCopilotSessionMarker(for: sessionId),
               let transcript = parkingRuntime.sessionStore().transcriptPath(for: copilotId),
               let written = (try? FileManager.default.attributesOfItem(atPath: transcript))?[.modificationDate]
                 as? Date, written <= cutoff,

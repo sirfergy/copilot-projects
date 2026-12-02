@@ -426,9 +426,9 @@ Session** for that session. A script can do both with `park-session` and
 **After 4 Hours** and **After 24 Hours** add a timer to all of that: a session that has
 been idle that long is parked without being asked. A session counts as idle from the last
 time anything was written to its conversation, or from when its Copilot process started,
-whichever is later. So a session that is resumed or restarted gets the full time again,
-and looking at a session without sending anything changes nothing. Time the Mac was
-asleep counts. The app looks about every ten minutes, starting ten minutes after it
+whichever is later. So a session that is resumed by the app or restarted gets the full
+time again, and looking at a session without sending anything changes nothing. Time the
+Mac was asleep counts. The app looks about every ten minutes, starting ten minutes after it
 launches, and parks one session at a time. Parking is explained only the first time it is
 turned on: where it is already on, choosing a timed option says nothing, and sessions
 already idle that long start being parked within about ten minutes. The timer follows the
@@ -616,7 +616,8 @@ not. The command waits for the answer, usually under a second and 20 at most, an
 no answer counts as busy. Only a Copilot the app has seen running on this Mac,
 whose tracker is taking the question, is asked: a session on a remote host, a
 parked one, one without a Copilot, and one whose tracker is not offering the
-question are judged by the rules alone. `--project` refuses (exit 3) a session that has since
+question are judged by the rules alone. The command also exits 8 while the session is
+being parked. `--project` refuses (exit 3) a session that has since
 been moved to another project. Exit 4 means the session no longer exists, 5 means
 the workspace state is unavailable (retry), 2 invalid arguments, and 1 anything
 else.

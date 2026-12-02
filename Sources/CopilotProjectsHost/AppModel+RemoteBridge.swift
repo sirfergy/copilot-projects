@@ -711,6 +711,7 @@ extension AppModel {
         let project = projects[location.p]
         if let projectId, project.id != projectId { return .conflict }
         if project.sessions[location.s].requiresEndConfirmation
+            || parkedState(sessionId) == .parking
             || (selectedProjectId == project.id && project.selectedSessionId == sessionId) {
             return .busy
         }
