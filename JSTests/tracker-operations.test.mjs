@@ -880,6 +880,13 @@ test("the park check answers idle or busy and never sends anything to the runtim
   });
   assert.equal(await ask(), "rejected");
   assert.deepEqual(logged("queueItems", "steeringMessages"), [1, 0]);
+  // Steering messages that wait, and one a running turn has taken.
+  runtime.session.pendingItemsHandler = async () => ({ items: [], steeringMessages: ["", ""], inFlightSteeringCount: 0 });
+  assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [0, 2, 0]);
+  runtime.session.pendingItemsHandler = async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 1 });
+  assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [0, 0, 1]);
   runtime.session.pendingItemsHandler = async () => { throw new Error("unavailable"); };
   assert.equal(await ask(), "rejected");
   assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [null, null, null]);
@@ -1415,11 +1422,16 @@ test("the park check waits for live schedules instead of trusting the empty star
 test("a waiting schedule does not block a restart or an MCP reload", {
   concurrency: false,
 }, async (t) => {
+  const refusalsOf = captureRefusals(t);
   for (const [kind, command] of [["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]) {
     const runtime = await createRuntime(t, (session) => {
       session.scheduleListHandler = async () => ({ entries: [{ id: "scheduled-work" }] });
     });
     await waitFor(() => (readSnapshot(runtime).workflow?.schedules ?? []).length === 1, "schedule not published");
+    // It does block a park check, and the log says the tracker has it listed.
+    const park = workflowHandoff(runtime, "session-park-check", {});
+    await waitFor(() => refusalsOf(park)[0], "scheduled park check not refused");
+    assert.deepEqual([refusalsOf(park)[0].schedules, refusalsOf(park)[0].pendingMessages], [1, 0]);
     const request = workflowHandoff(runtime, kind, {});
     await waitFor(() => receipt(runtime, request.operationId)?.state === "applied", `scheduled ${kind} not queued`);
     assert.deepEqual(runtime.session.workflowCalls, [{
@@ -1927,6 +1939,11 @@ test("queue actions find a queued prompt by its messageId and report one that ha
     await waitFor(() => listed().join() === items.map((item) => item.messageId).join(), "queue was not published");
   };
   await published();
+  // A park check is refused while prompts are queued, and the log says how many.
+  const refusalsOf = captureRefusals(t);
+  const park = workflowHandoff(runtime, "session-park-check", {});
+  await waitFor(() => refusalsOf(park)[0], "park check not refused over queued prompts");
+  assert.deepEqual([refusalsOf(park)[0].schedules, refusalsOf(park)[0].pendingMessages], [0, 3]);
   const act = async (kind, messageId) => {
     const request = workflowHandoff(runtime, kind, { messageId });
     const answered = () => ["applied", "rejected"].includes(receipt(runtime, request.operationId)?.state);

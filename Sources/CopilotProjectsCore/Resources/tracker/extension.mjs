@@ -2830,7 +2830,7 @@ if (validSessionId && socketPath) {
                     || (parkCheck && (pendingMessages.length !== 0
                         || runtimeActivityRevision !== activityRevision))) {
                 // Copilot's answers to the two reads above, null when one gave no boolean.
-                // The line's plain `processing` is the tracker's reading from before them.
+                // The line's plain `processing` is the tracker's own reading when the line is written.
                 // A park check adds what its own reads gave: counts, null for one that gave no list.
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
