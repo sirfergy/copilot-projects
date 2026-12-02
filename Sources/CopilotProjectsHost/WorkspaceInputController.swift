@@ -271,13 +271,18 @@ final class WorkspaceInputController: ObservableObject {
             return nil
         }
         if let controller = model.activeController {
+            let restoredAgentLive = controller.reattachedToExistingShell
+                && model.liveAgentSessions.contains(controller.sessionId)
             if event.window?.firstResponder === controller.terminalView {
                 controller.terminalView.onUserInteraction?()
+                controller.terminalView.restoreFocusReportingIfNeeded(
+                    restoredAgentLive: restoredAgentLive,
+                    copilotFooterVisible: controller.showsCopilotFooter
+                )
             }
             if controller.terminalView.sendRestoredModifiedReturnIfNeeded(
                 for: event,
-                restoredAgentLive: controller.reattachedToExistingShell
-                    && model.liveAgentSessions.contains(controller.sessionId),
+                restoredAgentLive: restoredAgentLive,
                 copilotFooterVisible: controller.showsCopilotFooter
             ) {
                 return nil

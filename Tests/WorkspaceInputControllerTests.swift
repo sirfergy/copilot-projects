@@ -663,6 +663,29 @@ final class WorkspaceInputControllerTests: XCTestCase {
         }
     }
 
+    func testTypingInARestoredLiveCopilotTabTurnsFocusReportingBackOn() throws {
+        try withWorkspace { model, input, sessions in
+            let terminal = try XCTUnwrap(model.controller(for: sessions[0].id))
+            let view = terminal.terminalView
+            let window = NSWindow(
+                contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false
+            )
+            window.contentView = view
+            defer { window.contentView = nil }
+            XCTAssertTrue(window.makeFirstResponder(view))
+            let rows = try XCTUnwrap(view.terminalInputStateSnapshot()).dimensions.rows
+            view.feed(text: String(repeating: "\r\n", count: rows) + "/ commands · ? help · tab next tab")
+            model.setLiveAgentSessionsForTesting([sessions[0].id])
+            let typed = try key("a", code: 0, in: window)
+
+            XCTAssertNotNil(input.handleKeyDown(typed))
+            XCTAssertEqual(view.terminalInputStateSnapshot()?.focusReportingEnabled, false)
+            terminal.markReattachedForTesting()
+            XCTAssertNotNil(input.handleKeyDown(typed))
+            XCTAssertEqual(view.terminalInputStateSnapshot()?.focusReportingEnabled, true)
+        }
+    }
+
     func testShiftReturnAddsALineInATextFieldThatWraps() throws {
         try withWorkspace { _, input, sessions in
             let workflow = RemoteSessionWorkflow(

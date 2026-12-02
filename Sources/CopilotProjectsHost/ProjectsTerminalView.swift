@@ -755,6 +755,19 @@ final class ProjectsTerminalView: ProcessTerminalView {
         return Array("\u{1b}[13;\(modifiers.rawValue + 1)u".utf8)
     }
 
+    /// dtach cannot replay Copilot's request for focus reports into a recreated view,
+    /// and a Copilot last told that its terminal lost focus does not move its cursor
+    /// with the text. Turning reporting back on makes SwiftTerm report this view's focus.
+    func restoreFocusReportingIfNeeded(
+        restoredAgentLive: Bool,
+        copilotFooterVisible: @autoclosure () -> Bool
+    ) {
+        guard restoredAgentLive,
+              terminalInputStateSnapshot()?.focusReportingEnabled == false,
+              copilotFooterVisible() else { return }
+        feed(text: "\u{1b}[?1004h")
+    }
+
     /// SwiftTerm draws through a Metal-backed subview that covers the terminal and
     /// refuses first responder. A click landed on it, so AppKit left keyboard focus
     /// where it was: with the side transcript drawer holding focus, clicking the

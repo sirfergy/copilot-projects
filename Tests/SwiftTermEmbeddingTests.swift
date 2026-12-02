@@ -348,6 +348,37 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         try await expect("\u{1b}[Ii\r\u{1b}[O")
     }
 
+    /// A view recreated for a Copilot that outlived the app never saw its request for
+    /// focus reports, so it writes none until reporting is turned back on.
+    @MainActor
+    func testRestoredCopilotViewReportsFocusOnceReportingIsTurnedBackOn() async throws {
+        _ = NSApplication.shared
+        let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        let delegate = MouseDelegate()
+        view.terminalDelegate = delegate
+        let window = StubKeyWindow(
+            contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.contentView = view
+        defer { window.contentView = nil }
+        XCTAssertTrue(window.makeFirstResponder(view))
+        window.stubIsKey = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+
+        view.restoreFocusReportingIfNeeded(restoredAgentLive: false, copilotFooterVisible: true)
+        view.restoreFocusReportingIfNeeded(restoredAgentLive: true, copilotFooterVisible: false)
+        XCTAssertEqual(view.terminalInputStateSnapshot()?.focusReportingEnabled, false)
+
+        view.restoreFocusReportingIfNeeded(restoredAgentLive: true, copilotFooterVisible: true)
+        window.stubIsKey = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        try await waitUntil { delegate.writes.count >= 2 }
+        XCTAssertEqual(
+            delegate.writes.map { String(decoding: $0, as: UTF8.self) },
+            ["\u{1b}[I", "\u{1b}[O"]
+        )
+    }
+
     /// Remote Kitty capture only understands direct (`t=d`) frames. That is
     /// complete only while the terminal refuses local media, so clients that
     /// probe for file or shared-memory transfer fall back to direct frames.
