@@ -38,6 +38,9 @@ public struct ControlRequest: Codable, Sendable {
     /// whether it starts Copilot in autopilot.
     public var promptTemplate: String?
     public var autopilot: Bool?
+    /// Whether `resume-copilot-session` leaves a project's selected tab selected.
+    /// Absent means the resumed tab takes the selection.
+    public var keepSelection: Bool?
 
     public init(command: String) {
         self.command = command

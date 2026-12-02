@@ -17,6 +17,7 @@ public enum CLIMain {
         "new-project",
         "new-session",
         "new-copilot-session",
+        "resume-copilot-session",
         "send-session-prompt",
         "queued-prompts",
         "set-parent-session",
@@ -124,6 +125,8 @@ public enum CLIMain {
             return resolveSession(rest)
         case "new-copilot-session":
             return newCopilotSession(rest, environment: environment)
+        case "resume-copilot-session":
+            return resumeCopilotSession(rest, environment: environment)
         case "send-session-prompt":
             return sendSessionPrompt(rest, environment: environment)
         case "queued-prompts":
@@ -248,6 +251,7 @@ public enum CLIMain {
         case "invalid": return 7
         case "busy": return 8
         case "parked": return 9
+        case "in-use": return 10
         default: return 1
         }
     }
@@ -301,6 +305,35 @@ public enum CLIMain {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             req.parentSessionId = (rawParent?.isEmpty == false) ? rawParent : nil
         }
+        return sendAutomationRequest(req, environment: environment)
+    }
+
+    // MARK: - resume-copilot-session (automation)
+
+    private static func resumeCopilotSession(_ args: [String], environment: [String: String]) -> Int32 {
+        let usage = "usage: copilot-projects resume-copilot-session --project ID --request-id UUID "
+            + "--copilot-session ID"
+        let parsed = parseFlags(args)
+        let allowed: Set<String> = ["project", "request-id", "copilot-session"]
+        let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
+        guard unknown.isEmpty, parsed.positionals.isEmpty else {
+            let extras = unknown.map { "--\($0)" } + parsed.positionals
+            fail("resume-copilot-session: unexpected \(extras.joined(separator: " "))\n\(usage)")
+            return 2
+        }
+        guard let projectId = parsed.flags["project"], !projectId.isEmpty,
+              let rawRequestId = parsed.flags["request-id"],
+              let requestId = UUID(uuidString: rawRequestId),
+              let copilotSessionId = parsed.flags["copilot-session"],
+              CopilotSessionStore.isValidSessionId(copilotSessionId) else {
+            fail(usage)
+            return 2
+        }
+        var req = ControlRequest(command: "resume-copilot-session")
+        req.projectId = projectId
+        req.requestId = requestId.uuidString
+        req.copilotSessionId = copilotSessionId
+        req.keepSelection = true
         return sendAutomationRequest(req, environment: environment)
     }
 
@@ -757,6 +790,8 @@ public enum CLIMain {
               --project ID --request-id UUID --prompt-file PATH [--title T] [--host HOST] [--parent-session ID | --no-parent]
               [--model ID [--reasoning-effort LEVEL] [--context-tier default|long_context]]
               [--prompt-template NAME] [--autopilot] [--cwd DIR]
+          copilot-projects resume-copilot-session  Resume an ended Copilot session in a new tab, idempotent by request id
+              --project ID --request-id UUID --copilot-session ID
           copilot-projects send-session-prompt     Queue a prompt into an existing session, or steer its current task
               --session ID [--project ID] [--request-id UUID] [--steer] (--prompt TEXT | --prompt-file PATH)
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back

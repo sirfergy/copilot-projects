@@ -8096,6 +8096,73 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(received.count, sent)
     }
 
+    func testCLIResumeCopilotSessionSendsItsRequestAndMapsResponseCodes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let socketPath = root.appendingPathComponent("control.sock").path
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var received: [ControlRequest] = []
+        var nextResponse = ControlResponse.success("tab-1", code: "created")
+        let server = ControlServer(socketPath: socketPath) { request in
+            received.append(request)
+            return nextResponse
+        }
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["COPILOT_PROJECTS_SOCKET"] = socketPath
+        environment["COPILOT_PROJECTS_SESSION"] = "calling-session"
+        environment["COPILOT_PROJECTS_PROJECT"] = "calling-project"
+        let requestId = UUID().uuidString
+        let copilotId = UUID().uuidString.lowercased()
+        let valid = [
+            "resume-copilot-session", "--project", "p1", "--request-id", requestId,
+            "--copilot-session", copilotId,
+        ]
+
+        XCTAssertTrue(CLIMain.isCommand("resume-copilot-session"))
+        XCTAssertEqual(CLIMain.run(valid, environment: environment), 0)
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.last?.command, "resume-copilot-session")
+        XCTAssertEqual(received.last?.projectId, "p1")
+        XCTAssertEqual(received.last?.requestId, requestId)
+        XCTAssertEqual(received.last?.copilotSessionId, copilotId)
+        XCTAssertEqual(received.last?.keepSelection, true)
+        XCTAssertNil(received.last?.sessionId, "the calling session is not its target")
+
+        let expectedExits: [(String?, Int32)] = [
+            ("bad-request", 2), ("conflict", 3), ("gone", 4), ("unavailable", 5),
+            ("persistence-unavailable", 5), ("unknown-project", 6), ("invalid", 7), ("busy", 8),
+            ("in-use", 10), (nil, 1),
+        ]
+        for (code, status) in expectedExits {
+            nextResponse = .failure("failed", code: code)
+            XCTAssertEqual(CLIMain.run(valid, environment: environment), status, code ?? "no code")
+        }
+        nextResponse = .success("tab-1", code: "existing")
+        XCTAssertEqual(CLIMain.run(valid, environment: environment), 0)
+        let sent = received.count
+
+        let rejected: [[String]] = [
+            ["resume-copilot-session", "--request-id", requestId, "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project=", "--request-id", requestId, "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", "nope", "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", requestId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", requestId,
+             "--copilot-session", "not-a-uuid"],
+            valid + ["positional"],
+            valid + ["--session", "s1"],
+        ]
+        for args in rejected {
+            XCTAssertEqual(CLIMain.run(args, environment: environment), 2, args.joined(separator: " "))
+        }
+        XCTAssertEqual(received.count, sent, "a call that is missing a value, or adds one, is never sent")
+    }
+
     func testCLICloseSessionRequiresExplicitTargetAndMapsResponseCodes() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

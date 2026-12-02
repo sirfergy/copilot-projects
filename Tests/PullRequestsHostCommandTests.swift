@@ -502,6 +502,30 @@ final class PullRequestsHostCommandTests: XCTestCase {
         }
     }
 
+    func testAResumeAskedToKeepTheSelectionTakesItOnlyInAProjectThatHasNone() throws {
+        try withHost(projects: { root in
+            let shown = Session(id: "a1", title: "shell", cwd: root.path)
+            return [
+                Project(id: "A", name: "A", cwd: root.path, sessions: [shown], selectedSessionId: "a1"),
+                Project(id: "C", name: "Empty", cwd: root.path),
+            ]
+        }) { host in
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            var resume = request("resume-copilot-session", project: "A", requestId: UUID().uuidString)
+            resume.copilotSessionId = try home.addSession(cwd: host.root.path, transcript: "")
+            resume.keepSelection = true
+            XCTAssertEqual(host.model.handle(resume).code, "created")
+            XCTAssertEqual(host.model.project("A")?.selectedSessionId, "a1", "the tab on screen stays")
+
+            resume.projectId = "C"
+            resume.requestId = UUID().uuidString
+            resume.copilotSessionId = try home.addSession(cwd: host.root.path, transcript: "")
+            let adopted = host.model.handle(resume)
+            XCTAssertEqual(adopted.code, "created")
+            XCTAssertEqual(host.model.project("C")?.selectedSessionId, adopted.text)
+        }
+    }
+
     func testResumeCopilotSessionRefusesSessionsItCannotOpenHere() throws {
         try withHost(projects: twoProjects) { host in
             let model = host.model
