@@ -370,7 +370,8 @@ no Release run is running or waiting: a dispatch replaces the waiting run, and i
 rejected if the running release publishes that version first. Publishing with
 `scripts/release.sh --publish` likewise refuses a version dated after today. The
 workflow runs validation and tests before entering the protected `release`
-environment for signing and publishing.
+environment for signing and publishing. Signing and publishing run on a runner of
+their own, labelled `release`, so they do not wait behind pull request CI.
 
 #### Local builds and fallback publishing
 
