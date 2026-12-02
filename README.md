@@ -621,8 +621,10 @@ session again takes a new request id. Exit 4 also means the Copilot CLI on this 
 record of the session, 7 that the folder it worked in is missing, and 10 that a running
 Copilot has it open and no tab has it. Exit 5 means the app is quitting, could not start
 Copilot, or could not save the session, and 8 that the app is busy; retry with the same
-id. Other exits: 2 invalid arguments, 6 unknown project, 1 anything else. Unknown flags are
-rejected before anything is sent.
+id. An exit 1 that reports a failed read or an empty response leaves the outcome unknown:
+the tab may have opened. Run the command again with the same id, which prints that tab or
+opens it. Other exits: 2 invalid arguments, 6 unknown project, 1 anything else. Unknown
+flags are rejected before anything is sent.
 
 To end a session from a script, use `close-session`:
 
