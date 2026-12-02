@@ -698,7 +698,8 @@ extension AppModel {
 
     /// Why a scripted ending (`close-session`) leaves a session alone, or nil for one
     /// it may end. Unlike the remote path, no person confirmed the close, so it refuses
-    /// a session that has reported work or is the selected tab of the selected project
+    /// a session that has reported work, one a park is still asking Copilot about (a
+    /// parking record with no process yet), or the selected tab of the selected project
     /// (what the window shows, even while another app is in front). `projectId` refuses
     /// a session the user has since moved elsewhere.
     func automationCloseRefusal(sessionId: String, projectId: String?) -> AutomationSessionCloseResult? {

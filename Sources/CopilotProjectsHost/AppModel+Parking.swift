@@ -536,7 +536,8 @@ extension AppModel {
             for sessionId in sessionIds {
                 // Judged before each park: a round of many can take minutes, and the setting can change.
                 guard let self, let window = self.idleWindow else { break }
-                guard self.hasBeenIdle(sessionId, for: window) else { continue }
+                guard self.hasBeenIdle(sessionId, for: window),
+                      self.parkBlocker(for: sessionId, unattended: true) == nil else { continue }
                 await self.parkSession(sessionId, unattended: true, window: window)
             }
             self?.nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
