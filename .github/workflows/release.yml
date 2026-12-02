@@ -172,7 +172,10 @@ jobs:
   release:
     needs: validate
     if: needs.validate.outputs.should_release == 'true'
-    runs-on: [self-hosted, macOS, ARM64]
+    # Its own runner, so the build does not wait behind CI. That runner is registered without
+    # the macOS and ARM64 labels to keep test jobs off it: two test runs on one Mac share the
+    # test host's UserDefaults and fail.
+    runs-on: [self-hosted, release]
     # Build (~10m) plus up to NOTARY_WAIT_MINUTES (40m) for each of two notary submissions.
     timeout-minutes: 100
     environment: release
