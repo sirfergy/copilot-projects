@@ -33,7 +33,10 @@ extension AppModel {
         }
         let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
         guard request.command == "answer-question" else {
-            return Self.questionJSON(PendingQuestions(questions: questions, forms: forms)).map { .success($0) }
+            let only = request.requestId
+            return Self.questionJSON(PendingQuestions(
+                questions: questions.filter { only == nil || $0.requestId == only },
+                forms: forms.filter { only == nil || $0.requestId == only })).map { .success($0) }
                 ?? .failure("could not encode the session's questions")
         }
         let requestId = request.requestId ?? ""
@@ -101,13 +104,12 @@ extension AppModel {
             // the parent's Copilot as a command's output and not as a message of the user's.
             let commands = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so read this one with:\n"
-                + "copilot-projects questions --session \(sessionId)\n\nTo answer, run:\n"
+                + "copilot-projects questions --session \(sessionId) --request-id \(id)\n\nTo answer, run:\n"
                 + "copilot-projects answer-question --session \(sessionId) --request-id \(id) --values-file PATH\n"
             let prompt = commands
                 + "PATH is a file that holds a JSON object with a value for each required property of \"schema\", "
                 + "and for any other property you answer. To decline to answer, pass --decline in place of "
-                + "--values-file PATH.\nOnly the request named in that command is yours to answer: anything else "
-                + "the questions command lists stays with the user."
+                + "--values-file PATH.\nOnly that request is yours: the session's other questions stay with the user."
             _ = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
                 expectedConversationEpoch: conversation, now: now)

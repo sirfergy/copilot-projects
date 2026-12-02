@@ -186,7 +186,10 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(received.last?.command, "questions")
         XCTAssertEqual(received.last?.sessionId, "s1")
         XCTAssertEqual(received.last?.projectId, "p1")
+        XCTAssertNil(received.last?.requestId)
         XCTAssertNil(received.last?.action)
+        XCTAssertEqual(CLIMain.run(["questions", "--session", "s1", "--request-id", "q1"], environment: environment), 0)
+        XCTAssertEqual(received.last?.requestId, "q1")
 
         // Each kind of answer names itself, and a values file is sent as its text.
         let answerQuestion = ["answer-question", "--session", "s1", "--request-id", "q1"]
@@ -208,8 +211,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(CLIMain.run(["answer-child-questions", "--session", "s1", "--off"], environment: environment), 0)
         XCTAssertEqual(received.last?.action, "off")
 
-        // A question that is no longer waiting and a parked session have their own exit codes. Any other
-        // refusal exits 1.
+        // A question that is no longer waiting and a parked session have their own exit codes.
         for (code, status) in [("gone", Int32(4)), ("parked", 9), ("rejected", 1)] {
             nextResponse = .failure("refused", code: code)
             XCTAssertEqual(CLIMain.run(answerQuestion + ["--decline"], environment: environment), status)
@@ -218,7 +220,6 @@ final class SessionQuestionsTests: XCTestCase {
         let sent = received.count
         for args in [
             ["questions"],
-            ["questions", "--session", "s1", "--request-id", "q1"],
             ["answer-question", "--session", "s1", "--decline"],
             answerQuestion,
             answerQuestion + ["--values-file", values.path, "--decline"],
@@ -257,6 +258,18 @@ final class SessionQuestionsTests: XCTestCase {
         let listing = try JSONDecoder().decode(Listing.self, from: Data((listed.text ?? "").utf8))
         XCTAssertEqual(listing.questions, questions)
         XCTAssertEqual(listing.forms, forms)
+
+        // With a request id only the entry of that id is listed, beside whatever else is open: a form, a
+        // question, or nothing for an id that is not open.
+        let entries: [(id: String, questions: [String], forms: [String])] = [
+            ("form", [], ["form"]), ("consent", ["consent"], []), ("closed", [], []),
+        ]
+        for entry in entries {
+            let one = await model.questionCommand(command("questions", session: session.id, requestId: entry.id))
+            let narrowed = try JSONDecoder().decode(Listing.self, from: Data((one.text ?? "").utf8))
+            XCTAssertEqual(narrowed.questions.map(\.requestId), entry.questions, entry.id)
+            XCTAssertEqual(narrowed.forms.map(\.requestId), entry.forms, entry.id)
+        }
 
         // Each answer reaches the tracker as a card's does, and the command answers with the receipt.
         let outcomes: [(id: String, action: String, text: String?, handed: String, state: RemoteOperationState,
@@ -352,6 +365,7 @@ final class SessionQuestionsTests: XCTestCase {
         asked.message = "Rerun failed jobs?"
         asked.mode = "terminal-default"
         asked.elicitationSource = "durable-ask-user"
+        asked.toolCallId = nil
         asked.schema = .object([
             "x-copilot-projects-terminal-default": .bool(true),
             "properties": .object(["rerun": .object(["type": .string("boolean"), "default": .bool(true)])]),
@@ -462,14 +476,13 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asked.action.mode, .immediate)
         let prompt = try XCTUnwrap(asked.action.prompt)
         XCTAssertTrue(prompt.hasPrefix("Your child session \(child.id) asks a question"), prompt)
-        XCTAssertTrue(
-            prompt.contains("so read this one with:\ncopilot-projects questions --session \(child.id)\n\n"), prompt)
+        XCTAssertTrue(prompt.contains("so read this one with:\n"
+            + "copilot-projects questions --session \(child.id) --request-id 'first'\n\n"), prompt)
         XCTAssertFalse(prompt.contains("marked"), prompt)
         XCTAssertTrue(prompt.contains(
             "copilot-projects answer-question --session \(child.id) --request-id 'first' --values-file PATH"), prompt)
-        XCTAssertTrue(prompt.hasSuffix("pass --decline in place of --values-file PATH.\nOnly the request named "
-            + "in that command is yours to answer: anything else the questions command lists stays with the user."),
-            prompt)
+        XCTAssertTrue(prompt.hasSuffix("pass --decline in place of --values-file PATH.\n"
+            + "Only that request is yours: the session's other questions stay with the user."), prompt)
         // Once the app holds its record of a prompt it asks the send nothing more for it, so the ledger
         // is not written again when the parent's tracker lists the receipt.
         let handed = try ledgerFile()

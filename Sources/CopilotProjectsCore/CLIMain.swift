@@ -405,7 +405,7 @@ public enum CLIMain {
         let own: (usage: String, flags: [String]) = switch command {
         case "answer-question": (" --request-id ID (--values-file PATH | --decline)", ["request-id"] + answers)
         case "answer-child-questions": (" [--off]", ["off"])
-        default: ("", [])
+        default: (" [--request-id ID]", ["request-id"])
         }
         let usage = "usage: copilot-projects \(command) --session ID [--project ID]\(own.usage)"
         let parsed = parseFlags(args)
@@ -814,7 +814,7 @@ public enum CLIMain {
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back
               --session ID [--project ID] [--send-now MESSAGE_ID | --remove MESSAGE_ID]
           copilot-projects questions               List the questions a session's Copilot waits on, as JSON
-              --session ID [--project ID]
+              --session ID [--project ID] [--request-id ID]
           copilot-projects answer-question         Answer a form among them, and wait for the result
               --session ID [--project ID] --request-id ID (--values-file PATH | --decline)
           copilot-projects answer-child-questions  Have a session answer the questions of its child sessions

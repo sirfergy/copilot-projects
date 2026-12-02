@@ -709,12 +709,14 @@ To see the questions a session's Copilot waits on, and to answer a form among th
 `questions` and `answer-question`:
 
 ```bash
-copilot-projects questions --session <id>
+copilot-projects questions --session <id>                     # --request-id <requestId> lists that one
 copilot-projects answer-question --session <id> --request-id <requestId> --values-file values.json
 copilot-projects answer-question --session <id> --request-id <requestId> --decline
 ```
 
-`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them. A
+`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
+With `--request-id` it prints only the entry of that id, and two empty lists for an id that
+is not open. A
 form has `requestId` and `message`, and a `schema` when it takes values: answer it with
 `--values-file` and a file that holds a JSON object with a value for each required property
 of the schema, and for any other property you answer, or `--decline` it. A question has
@@ -746,11 +748,11 @@ copilot-projects answer-child-questions --session <parent-id>          # --off t
 ```
 
 While it is on, the parent is told of each question a child's Copilot asks: it is sent a
-steer that says which child asks and waits, and holds the `questions` command to read the
-question with and the `answer-question` command for it. The steer holds no text of the
-question, so that text reaches the parent's Copilot as a command's output and not as a
-message of yours. It says that only the request named in its `answer-question` command is
-the parent's to answer, and that anything else `questions` lists stays with you. The child
+steer that says which child asks and waits, and holds the `questions` command that reads
+that question alone, by its request id, and the `answer-question` command for it. The steer
+holds no text of the question, so that text reaches the parent's Copilot as a command's
+output and not as a message of yours. It says that only that request is the parent's to
+answer, and that the session's other questions stay with you. The child
 goes on waiting for you until someone answers: it shows as waiting and notifies as it does
 without the setting, and the first answer wins, yours or the parent's. A parent is told only
 of a form that the session's question card shows as a form: not of a form the card cannot
