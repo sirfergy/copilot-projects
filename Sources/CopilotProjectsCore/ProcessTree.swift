@@ -201,8 +201,13 @@ public enum ProcessTree {
     /// process. A real dtach ancestor is authoritative over inherited environment
     /// because nested or long-lived shells can carry another tab's stale session id.
     public static func agentSessions(agentNames: Set<String>, in snap: Snapshot) -> Set<String> {
+        Set(agentProcesses(agentNames: agentNames, in: snap).keys)
+    }
+
+    /// The live agent processes of each of those sessions.
+    public static func agentProcesses(agentNames: Set<String>, in snap: Snapshot) -> [String: [pid_t]] {
         let dtach = dtachProcesses(in: snap)
-        return agentSessions(
+        return agentProcesses(
             agentNames: agentNames,
             in: snap,
             environmentOf: { inspect($0).env },
@@ -211,14 +216,14 @@ public enum ProcessTree {
         )
     }
 
-    static func agentSessions(
+    static func agentProcesses(
         agentNames: Set<String>,
         in snap: Snapshot,
         environmentOf: (pid_t) -> [String: String],
         dtachProcesses: [DtachProcess],
         sessionsDirectory: URL
-    ) -> Set<String> {
-        var sessions = Set<String>()
+    ) -> [String: [pid_t]] {
+        var processes: [String: [pid_t]] = [:]
         for (pid, name) in snap.nameOf where agentNames.contains(name) {
             let environment = environmentOf(pid)
             if let sid = managedSessionId(
@@ -228,10 +233,10 @@ public enum ProcessTree {
                 in: snap,
                 dtachProcesses: dtachProcesses
             ) {
-                sessions.insert(sid)
+                processes[sid, default: []].append(pid)
             }
         }
-        return sessions
+        return processes
     }
 
     /// Tabs still bringing back Copilot session `copilotSessionId`: the command

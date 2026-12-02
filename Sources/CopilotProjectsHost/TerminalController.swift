@@ -34,6 +34,12 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     /// view attached to a shell that outlived the previous app process. Its
     /// programs negotiated terminal modes with a view that no longer exists.
     private(set) var reattachedToExistingShell = false
+    /// Continues a session's Copilot processes, found in a fresh read of the process table.
+    var continueCopilot: (_ sessionId: String) -> Void = { sessionId in
+        let snapshot = ProcessTree.snapshot(maxAge: .zero)
+        ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot)[sessionId]?
+            .forEach { kill($0, SIGCONT) }
+    }
     /// Probes for a surviving master, then starts the process with the
     /// arguments this controller was created with.
     private var launch: (() -> Void)?
@@ -211,6 +217,14 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         // ever reach `consumeProcessOutput` before restoration begins buffering it
         // (see `ProjectsTerminalView.configureImagePersistence`).
         terminalView.configureImagePersistence(sessionId: sessionId, diskStore: kittyImageDiskStore)
+        // dtach replays nothing into a view made for a shell that outlived the app. By
+        // convention a full-screen program sets up its terminal again when it is continued,
+        // and Copilot does, so it is continued once the first output shows that this view
+        // is attached.
+        terminalView.onFirstProcessOutput = { [weak self] in
+            guard let self, self.reattachedToExistingShell else { return }
+            self.continueCopilot(self.sessionId)
+        }
         launch = { [weak self] in
             guard let self else { return }
             // Before `start`: `dtach -A` makes a fresh master when none accepts.

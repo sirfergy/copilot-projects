@@ -663,26 +663,33 @@ final class WorkspaceInputControllerTests: XCTestCase {
         }
     }
 
-    func testTypingInARestoredLiveCopilotTabTurnsFocusReportingBackOn() throws {
-        try withWorkspace { model, input, sessions in
-            let terminal = try XCTUnwrap(model.controller(for: sessions[0].id))
-            let view = terminal.terminalView
-            let window = NSWindow(
-                contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false
-            )
-            window.contentView = view
-            defer { window.contentView = nil }
-            XCTAssertTrue(window.makeFirstResponder(view))
-            let rows = try XCTUnwrap(view.terminalInputStateSnapshot()).dimensions.rows
-            view.feed(text: String(repeating: "\r\n", count: rows) + "/ commands · ? help · tab next tab")
-            model.setLiveAgentSessionsForTesting([sessions[0].id])
-            let typed = try key("a", code: 0, in: window)
+    func testAReattachedTerminalContinuesItsCopilotOnceOnItsFirstOutput() throws {
+        try withWorkspace { model, _, sessions in
+            var continued: [String] = []
+            // Types a key that the terminal echoes, and waits for that output.
+            func echo(_ terminal: TerminalController) {
+                let view = terminal.terminalView
+                let generation = view.remoteContentGeneration
+                view.sendRemoteInput("a")
+                let deadline = Date().addingTimeInterval(5)
+                while view.remoteContentGeneration == generation, Date() < deadline {
+                    CFRunLoopRunInMode(.defaultMode, 0.01, false)
+                }
+                XCTAssertGreaterThan(view.remoteContentGeneration, generation)
+            }
 
-            XCTAssertNotNil(input.handleKeyDown(typed))
-            XCTAssertEqual(view.terminalInputStateSnapshot()?.focusReportingEnabled, false)
-            terminal.markReattachedForTesting()
-            XCTAssertNotNil(input.handleKeyDown(typed))
-            XCTAssertEqual(view.terminalInputStateSnapshot()?.focusReportingEnabled, true)
+            let reattached = try XCTUnwrap(model.controller(for: sessions[0].id))
+            reattached.continueCopilot = { continued.append($0) }
+            reattached.markReattachedForTesting()
+            echo(reattached)
+            XCTAssertEqual(continued, [sessions[0].id])
+            echo(reattached)
+            XCTAssertEqual(continued, [sessions[0].id])
+
+            let started = try XCTUnwrap(model.controller(for: sessions[1].id))
+            started.continueCopilot = { continued.append($0) }
+            echo(started)
+            XCTAssertEqual(continued, [sessions[0].id])
         }
     }
 

@@ -648,7 +648,10 @@ terminal emulator — so keyboard, title (OSC 0/2) and cwd (OSC 7) all stay nati
 the only emulator.
 
 - **Quit / relaunch / crash:** the dtach master daemonizes away from the app, so shells +
-  agents keep running. Relaunch reattaches (`dtach -A`).
+  agents keep running. Relaunch reattaches (`dtach -A`). When a reattached terminal first
+  receives output, the app sends `SIGCONT` once to the session's processes named `copilot`,
+  so that Copilot sets up its terminal again in the new view. A Copilot that was stopped is
+  resumed by it.
 - **End a session (⌘W / ✕):** stops its processes and removes its row. A single idle
   session ends immediately. Reported active or pending work requires confirmation.
 - **End Project:** ends its sessions and removes the group, not project files.

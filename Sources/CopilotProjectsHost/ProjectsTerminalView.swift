@@ -72,6 +72,8 @@ final class ProjectsTerminalView: ProcessTerminalView {
     private var restoredPlacementReplayGeneration = 0
     private var restoredPlacementBufferWasAlternate: Bool?
     var onUserInteraction: (() -> Void)?
+    /// Called once, with the first output this view receives from its process.
+    var onFirstProcessOutput: (() -> Void)?
 
     override func paste(_ sender: Any) {
         onUserInteraction?()
@@ -115,6 +117,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func consumeProcessOutput(_ slice: ArraySlice<UInt8>) {
         remoteContentGeneration &+= 1
+        if let onFirstProcessOutput {
+            self.onFirstProcessOutput = nil
+            onFirstProcessOutput()
+        }
         guard !isRestoringImages else {
             bufferDuringImageRestore(slice)
             return
@@ -753,19 +759,6 @@ final class ProjectsTerminalView: ProcessTerminalView {
         if eventModifiers.contains(.command) { modifiers.insert(.super) }
         guard !modifiers.isEmpty else { return nil }
         return Array("\u{1b}[13;\(modifiers.rawValue + 1)u".utf8)
-    }
-
-    /// dtach cannot replay Copilot's request for focus reports into a recreated view,
-    /// and a Copilot last told that its terminal lost focus does not move its cursor
-    /// with the text. Turning reporting back on makes SwiftTerm report this view's focus.
-    func restoreFocusReportingIfNeeded(
-        restoredAgentLive: Bool,
-        copilotFooterVisible: @autoclosure () -> Bool
-    ) {
-        guard restoredAgentLive,
-              terminalInputStateSnapshot()?.focusReportingEnabled == false,
-              copilotFooterVisible() else { return }
-        feed(text: "\u{1b}[?1004h")
     }
 
     /// SwiftTerm draws through a Metal-backed subview that covers the terminal and

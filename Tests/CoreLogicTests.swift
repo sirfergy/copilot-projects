@@ -5051,14 +5051,46 @@ final class CoreLogicTests: XCTestCase {
         ]
 
         XCTAssertEqual(
-            ProcessTree.agentSessions(
+            Set(ProcessTree.agentProcesses(
                 agentNames: ["copilot"],
                 in: snapshot,
                 environmentOf: { _ in ["COPILOT_PROJECTS_SESSION": stale] },
                 dtachProcesses: dtach,
                 sessionsDirectory: sessions
-            ),
+            ).keys),
             [expected]
+        )
+    }
+
+    func testAgentProcessesAreGroupedByTheSessionThatHostsThem() {
+        let first = "D7A1C176-B80F-4E6A-B0B5-378A70ACE162"
+        let second = "6780CCA3-92AF-4506-95F2-F018A195A1A1"
+        let sessions = URL(fileURLWithPath: "/tmp/state/sessions", isDirectory: true)
+        var snapshot = ProcessTree.Snapshot()
+        // One tab runs a Copilot that started a second one and a helper of the same name.
+        snapshot.parentOf = [10: 20, 11: 10, 12: 11, 20: 30, 30: 1, 40: 50, 50: 1]
+        snapshot.nameOf = [
+            10: "copilot", 11: "copilot", 12: "copilot", 20: "zsh", 30: "dtach",
+            40: "copilot", 50: "dtach",
+        ]
+        let dtach = [(pid_t(30), first), (pid_t(50), second)].map { pid, session in
+            ProcessTree.DtachProcess(
+                pid: pid,
+                parentPID: 1,
+                socketPath: sessions.appendingPathComponent("\(session).sock").path,
+                isMaster: true
+            )
+        }
+
+        XCTAssertEqual(
+            ProcessTree.agentProcesses(
+                agentNames: ["copilot"],
+                in: snapshot,
+                environmentOf: { _ in [:] },
+                dtachProcesses: dtach,
+                sessionsDirectory: sessions
+            ).mapValues { $0.sorted() },
+            [first: [10, 11, 12], second: [40]]
         )
     }
 
