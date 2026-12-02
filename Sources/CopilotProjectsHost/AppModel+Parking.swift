@@ -216,9 +216,9 @@ extension AppModel {
             : "Copilot is busy, or didn't answer." {
             return standDown(sessionId, attempt, reason)
         }
-        // A park the timer chose also needs the setting to still name a time no longer than its own.
-        if let window, (idleWindow ?? .infinity) > window {
-            return standDown(sessionId, attempt, "Park Idle Sessions was changed.")
+        // A park the timer chose must still be due: the setting names a time that short, and the session is unused.
+        if let window, (idleWindow ?? .infinity) > window || !hasBeenIdle(sessionId, for: window) {
+            return standDown(sessionId, attempt, "It is no longer due under Park Idle Sessions.")
         }
         // Saved before the stop, so a restart can tell when the old CLI is gone.
         attempt = setParked(sessionId, .parking, processes: processes)
@@ -515,7 +515,7 @@ extension AppModel {
         guard let loc = locateIndex(sessionId) else { return false }
         let session = projects[loc.p].sessions[loc.s]
         let cutoff = Date().addingTimeInterval(-window)
-        guard session.parked == nil, session.hostId == nil, session.status == .idle,
+        guard session.hostId == nil, session.status == .idle,
               liveCopilotSessions.contains(sessionId),
               let copilotId = session.agentActivity?.copilotSessionId,
               let transcript = parkingRuntime.sessionStore().transcriptPath(for: copilotId),

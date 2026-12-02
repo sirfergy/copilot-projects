@@ -479,14 +479,14 @@ final class SessionParkingTests: XCTestCase {
         }
     }
 
-    func testATimedParkLeavesASessionUsedWhileItsLocksWereScanned() async throws {
+    func testATimedParkLeavesASessionUsedAfterTheRoundJudgedIt() async throws {
         let f = try Fixture(others: [Session(title: "Visible", cwd: "/tmp")])
         try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
         let cli = TranscriptController.CloseProcessIdentity(pid: 4_242, startSeconds: 1, startMicroseconds: 2)
         // The round reads the processes to judge the session, and the park reads them again as its
         // lock scan starts. A command the session takes during that scan writes to its conversation.
         var reads = 0
-        f.model.parkingRuntime.liveProcesses = { _ in
+        f.model.parkingRuntime.liveProcesses = { [unowned f] _ in
             reads += 1
             if reads == 2 { try? f.transcriptWritten(0) }
             return [cli]
@@ -497,6 +497,15 @@ final class SessionParkingTests: XCTestCase {
         XCTAssertNil(f.model.parkedState(f.id))
         XCTAssertEqual(f.processes.stops, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path), "Copilot was not asked")
+
+        // Idle again, then written while Copilot is being asked, as a terminal attached past the app can.
+        try f.transcriptWritten(5 * 3_600)
+        f.model.nextTimedParkRound = .distantPast
+        f.model.refreshAgentActivitySnapshots()
+        try await f.answerParkCheck(.applied, beforeAnswering: { try f.transcriptWritten(0) })
+        try await f.timedRoundEnds()
+        XCTAssertNil(f.model.parkedState(f.id))
+        XCTAssertEqual(f.processes.stops, [])
     }
 
     func testATimedRoundStartsOnlyOnceTheModelsDateHasPassed() async throws {
