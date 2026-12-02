@@ -13369,6 +13369,20 @@ final class AppLogicTests: XCTestCase {
         XCTAssertTrue(waitingPeekItems[1].isChild)
         XCTAssertEqual(waitingPeekItems[0].childSummary?.label, "2 children · 1 running, 1 waiting")
 
+        // Parked children are counted last. One that is parking, resuming or couldn't resume is not.
+        var parkedChild = Session(title: "Parked", cwd: repos.path)
+        parkedChild.parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
+        var runningChild = Session(title: "Running", cwd: repos.path)
+        runningChild.status = .running
+        XCTAssertEqual(
+            SessionChildSummary(children: [parkedChild, runningChild]).label,
+            "2 children · 1 running, 1 parked"
+        )
+        for state in [ParkedSession.State.parking, .resuming, .failed] {
+            parkedChild.parked?.state = state
+            XCTAssertEqual(SessionChildSummary(children: [parkedChild]).label, "1 child")
+        }
+
         // Auto-peek when a child is selected even if not waiting.
         model.setStatus(.idle, sessionId: child2Id.uuidString)
         model.selectSession(projectId: "p1", sessionId: child1Id.uuidString)

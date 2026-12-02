@@ -422,12 +422,14 @@ struct SessionChildSummary: Equatable, Sendable {
     var runningCount: Int = 0
     var waitingCount: Int = 0
     var failedCount: Int = 0
+    var parkedCount: Int = 0
 
     init(children: [Session]) {
         self.totalCount = children.count
         self.runningCount = children.filter { $0.status == .running }.count
         self.waitingCount = children.filter { $0.status == .waiting }.count
         self.failedCount = children.filter { $0.failedRequest != nil }.count
+        self.parkedCount = children.filter { $0.parked?.state == .parked }.count
     }
 
     var label: String {
@@ -436,6 +438,7 @@ struct SessionChildSummary: Equatable, Sendable {
         if runningCount > 0 { details.append("\(runningCount) running") }
         if waitingCount > 0 { details.append("\(waitingCount) waiting") }
         if failedCount > 0 { details.append("\(failedCount) failed") }
+        if parkedCount > 0 { details.append("\(parkedCount) parked") }
         return details.isEmpty ? base : "\(base) · \(details.joined(separator: ", "))"
     }
 }
