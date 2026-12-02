@@ -420,6 +420,7 @@ public enum CLIMain {
         let given = answers.filter { parsed.flags[$0] != nil }
         guard let sessionId = parsed.flags["session"], !sessionId.isEmpty,
               parsed.flags["project"].map({ !$0.isEmpty }) ?? true,
+              parsed.flags["request-id"].map({ !$0.isEmpty }) ?? true,
               (parsed.flags["off"] ?? "").isEmpty,
               command != "answer-question" || (parsed.flags["request-id"]?.isEmpty == false && given.count == 1
                   && (parsed.flags[given[0]] == "") == (given[0] == "decline")) else {

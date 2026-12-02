@@ -83,11 +83,8 @@ extension AppModel {
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        // Only a form is handed over, and a form is what the session's own card shows one for. Of the forms,
-        // only one that names a tool call and no source, as a question Copilot asks with its question tool
-        // does. A tool such as an MCP server is its form's source, and a consent that Copilot asks as a form
-        // names no tool call. Neither does an extension's form, unless its request names one. Those, and
-        // what Copilot asks with choices or for a typed answer, stay with the user.
+        // Only a form is handed over, and a form is what the session's own card shows one for. The rest stay
+        // with the user.
         for form in snapshot.trackedElicitations ?? []
         where form.elicitationSource == nil && form.toolCallId != nil && form.remoteRequest().form != nil {
             // The request id names the parent, its conversation and the question, and the send keeps a record
@@ -104,8 +101,8 @@ extension AppModel {
             // the parent's Copilot as a command's output and not as a message of the user's.
             let commands = "Your child session \(sessionId) asks a question and waits for the answer. "
                 + "You answer the questions of your child sessions, so read this one with:\n"
-                + "copilot-projects questions --session \(sessionId) --request-id \(id)\n\nTo answer, run:\n"
-                + "copilot-projects answer-question --session \(sessionId) --request-id \(id) --values-file PATH\n"
+                + "copilot-projects questions --session \(sessionId) --request-id=\(id)\n\nTo answer, run:\n"
+                + "copilot-projects answer-question --session \(sessionId) --request-id=\(id) --values-file PATH\n"
             let prompt = commands
                 + "PATH is a file that holds a JSON object with a value for each required property of \"schema\", "
                 + "and for any other property you answer. To decline to answer, pass --decline in place of "

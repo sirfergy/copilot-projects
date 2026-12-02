@@ -190,6 +190,10 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertNil(received.last?.action)
         XCTAssertEqual(CLIMain.run(["questions", "--session", "s1", "--request-id", "q1"], environment: environment), 0)
         XCTAssertEqual(received.last?.requestId, "q1")
+        // After `=` an id is taken whole, whatever it begins with. A steer names its request that way.
+        XCTAssertEqual(
+            CLIMain.run(["questions", "--session", "s1", "--request-id=--request-id=q2"], environment: environment), 0)
+        XCTAssertEqual(received.last?.requestId, "--request-id=q2")
 
         // Each kind of answer names itself, and a values file is sent as its text.
         let answerQuestion = ["answer-question", "--session", "s1", "--request-id", "q1"]
@@ -220,6 +224,7 @@ final class SessionQuestionsTests: XCTestCase {
         let sent = received.count
         for args in [
             ["questions"],
+            ["questions", "--session", "s1", "--request-id"],
             ["answer-question", "--session", "s1", "--decline"],
             answerQuestion,
             answerQuestion + ["--values-file", values.path, "--decline"],
@@ -477,10 +482,10 @@ final class SessionQuestionsTests: XCTestCase {
         let prompt = try XCTUnwrap(asked.action.prompt)
         XCTAssertTrue(prompt.hasPrefix("Your child session \(child.id) asks a question"), prompt)
         XCTAssertTrue(prompt.contains("so read this one with:\n"
-            + "copilot-projects questions --session \(child.id) --request-id 'first'\n\n"), prompt)
+            + "copilot-projects questions --session \(child.id) --request-id='first'\n\n"), prompt)
         XCTAssertFalse(prompt.contains("marked"), prompt)
         XCTAssertTrue(prompt.contains(
-            "copilot-projects answer-question --session \(child.id) --request-id 'first' --values-file PATH"), prompt)
+            "copilot-projects answer-question --session \(child.id) --request-id='first' --values-file PATH"), prompt)
         XCTAssertTrue(prompt.hasSuffix("pass --decline in place of --values-file PATH.\n"
             + "Only that request is yours: the session's other questions stay with the user."), prompt)
         // Once the app holds its record of a prompt it asks the send nothing more for it, so the ledger
@@ -488,7 +493,7 @@ final class SessionQuestionsTests: XCTestCase {
         let handed = try ledgerFile()
         let formPrompt = try XCTUnwrap(takePrompt(parent).action.prompt)
         XCTAssertTrue(formPrompt.contains(
-            "copilot-projects answer-question --session \(second.id) --request-id 'pick' --values-file PATH"),
+            "copilot-projects answer-question --session \(second.id) --request-id='pick' --values-file PATH"),
             formPrompt)
         XCTAssertEqual(try ledgerFile(), handed)
 
@@ -563,7 +568,7 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child, forms: [asking, form("while-busy")])
         XCTAssertFalse(hasPrompt(parent))
         try publish(parent)
-        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-busy'"))
+        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id='while-busy'"))
 
         // The parent's tracker holds one prompt when the child asks again. The tracker takes that prompt and
         // the parent starts a new conversation, and a status pass runs before the app has scanned either. The
@@ -577,7 +582,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertFalse(hasPrompt(parent))
         model.refreshAgentActivitySnapshots()
         for id in ["asking", "held", "at-the-change"] {
-            XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id '\(id)'"))
+            XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id='\(id)'"))
         }
         XCTAssertFalse(hasPrompt(parent))
 
@@ -590,7 +595,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertFalse(hasPrompt(parent))
         model.projects[0].sessions[0].parked = nil
         try publish(child, forms: [asking, form("while-parked")])
-        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-parked'"))
+        XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id='while-parked'"))
 
         // With the setting off, nothing is sent.
         let off = await model.questionCommand(command("answer-child-questions", session: parent.id, action: "off"))
@@ -604,7 +609,7 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(stepparent)
         _ = model.setParentSession(projectId: nil, sessionId: child.id, parentSessionId: stepparent.id)
         try publish(child, forms: [asking])
-        XCTAssertTrue(try XCTUnwrap(takePrompt(stepparent).action.prompt).contains("--request-id 'asking'"))
+        XCTAssertTrue(try XCTUnwrap(takePrompt(stepparent).action.prompt).contains("--request-id='asking'"))
 
         // The setting is not saved once it is off.
         _ = await model.questionCommand(command("answer-child-questions", session: stepparent.id, action: "off"))
