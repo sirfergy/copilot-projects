@@ -600,23 +600,29 @@ copilot-projects resume-copilot-session --project <id> --request-id <uuid> \
 
 It opens a new tab in the project, on this Mac and in the folder the session worked in,
 starts `copilot --resume` for that session there, and prints the tab's session id. The id
-is printed once the tab's terminal has been asked to start Copilot, not once Copilot has
-resumed the session. The new tab is selected only if the project had no selected tab, and
-it has no parent session; `set-parent-session` groups it. When a tab already has the
-session, in this project or another, that tab's session id is printed and nothing is opened.
+is printed once the tab is saved and its terminal has been asked to start Copilot, not
+once Copilot has resumed the session. The new tab is selected only if the project had no
+tabs, and it has no parent session; `set-parent-session` groups it. When a tab already has
+the session, in this project or another, that tab's session id is printed and nothing is
+opened.
+
+An app left running from before it learned to leave the selection alone selects the new
+tab, so restart the app after updating.
 
 A Copilot session id is not a tab's session id. The tracker records it for a tab in
 `~/.local/state/copilot-projects/sessions/<session id>.copilot-session`, and the file is
-deleted when the tab is closed, so read it before closing a tab you may want back.
+deleted when you exit Copilot in the tab or close the tab, so read it while Copilot is
+still running there.
 
-Replaying a request id prints the same tab while the app remembers the request (about a
-week). Replayed with another project or Copilot session it exits 3, and once that tab has
-ended it exits 4, so resuming the same session again takes a new request id. Exit 4 also
-means the Copilot CLI on this Mac has no such session, 7 that the folder it worked in no
-longer exists, and 10 that a running Copilot has it open and no tab has it. Exit 5 means
-Copilot or persistence is temporarily unavailable, and 8 that the app is busy; retry with
-the same id. Other exits: 2 invalid arguments, 6 unknown project, 1 anything else. Unknown
-flags are rejected before anything is sent.
+The request id makes retries idempotent while the app remembers the request (about a week,
+and its 512 most recent requests): replaying it prints the same tab, another project or
+Copilot session exits 3, and an id whose tab has since ended exits 4, so resuming the same
+session again takes a new request id. Exit 4 also means the Copilot CLI on this Mac has no
+record of the session, 7 that the folder it worked in is missing, and 10 that a running
+Copilot has it open and no tab has it. Exit 5 means the app is quitting, could not start
+Copilot, or could not save the session, and 8 that the app is busy; retry with the same
+id. Other exits: 2 invalid arguments, 6 unknown project, 1 anything else. Unknown flags are
+rejected before anything is sent.
 
 To end a session from a script, use `close-session`:
 

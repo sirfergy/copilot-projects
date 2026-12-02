@@ -250,7 +250,7 @@ final class AppModel: ObservableObject {
             return self.resumePullRequestsSession(
                 requestId: requestId, projectId: projectId, copilotSessionId: copilotSessionId,
                 selectOnMac: request.keepSelection != true
-                    || (self.project(projectId)?.selectedSessionId ?? "").isEmpty
+                    || self.project(projectId)?.sessions.isEmpty != false
             )
         },
         reviewPullRequest: { [unowned self] request in

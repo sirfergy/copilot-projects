@@ -8160,7 +8160,7 @@ final class AppLogicTests: XCTestCase {
         for args in rejected {
             XCTAssertEqual(CLIMain.run(args, environment: environment), 2, args.joined(separator: " "))
         }
-        XCTAssertEqual(received.count, sent, "a call that is missing a value, or adds one, is never sent")
+        XCTAssertEqual(received.count, sent, "a call with a missing, malformed or extra value is never sent")
     }
 
     func testCLICloseSessionRequiresExplicitTargetAndMapsResponseCodes() throws {
