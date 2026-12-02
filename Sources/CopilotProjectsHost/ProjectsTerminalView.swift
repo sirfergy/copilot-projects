@@ -72,8 +72,8 @@ final class ProjectsTerminalView: ProcessTerminalView {
     private var restoredPlacementReplayGeneration = 0
     private var restoredPlacementBufferWasAlternate: Bool?
     var onUserInteraction: (() -> Void)?
-    /// Called once, with the first output this view receives from its process.
-    var onFirstProcessOutput: (() -> Void)?
+    /// Offered each batch of output from this view's process until it returns true.
+    var onProcessOutput: ((ArraySlice<UInt8>) -> Bool)?
 
     override func paste(_ sender: Any) {
         onUserInteraction?()
@@ -117,10 +117,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func consumeProcessOutput(_ slice: ArraySlice<UInt8>) {
         remoteContentGeneration &+= 1
-        if let onFirstProcessOutput {
-            self.onFirstProcessOutput = nil
-            onFirstProcessOutput()
-        }
+        if onProcessOutput?(slice) == true { onProcessOutput = nil }
         guard !isRestoringImages else {
             bufferDuringImageRestore(slice)
             return

@@ -663,33 +663,35 @@ final class WorkspaceInputControllerTests: XCTestCase {
         }
     }
 
-    func testAReattachedTerminalContinuesItsCopilotOnceOnItsFirstOutput() throws {
-        try withWorkspace { model, _, sessions in
+    func testAReattachedTerminalContinuesItsCopilotOnceAtTheFirstOutputBeyondDtachsClear() throws {
+        let third = Session(title: "third", cwd: "/tmp")
+        try withWorkspace(otherSessions: [third]) { model, _, sessions in
             var continued: [String] = []
-            // Types a key that the terminal echoes, and waits for that output.
-            @MainActor func echo(_ terminal: TerminalController) {
-                let view = terminal.terminalView
-                let generation = view.remoteContentGeneration
-                view.sendRemoteInput("a")
-                let deadline = Date().addingTimeInterval(5)
-                while view.remoteContentGeneration == generation, Date() < deadline {
-                    CFRunLoopRunInMode(.defaultMode, 0.01, false)
-                }
-                XCTAssertGreaterThan(view.remoteContentGeneration, generation)
-            }
+            let clear = Array("\u{1b}[H\u{1b}[J".utf8)
+            // As long as the clear, and not the clear.
+            let more = Array("prompt".utf8)
 
             let reattached = try XCTUnwrap(model.controller(for: sessions[0].id))
             reattached.continueCopilot = { continued.append($0) }
             reattached.markReattachedForTesting()
-            echo(reattached)
+            reattached.terminalView.consumeProcessOutput(clear[...])
+            XCTAssertEqual(continued, [])
+            reattached.terminalView.consumeProcessOutput(more[...])
             XCTAssertEqual(continued, [sessions[0].id])
-            echo(reattached)
+            reattached.terminalView.consumeProcessOutput(more[...])
             XCTAssertEqual(continued, [sessions[0].id])
 
-            let started = try XCTUnwrap(model.controller(for: sessions[1].id))
+            let clearAndMore = try XCTUnwrap(model.controller(for: sessions[1].id))
+            clearAndMore.continueCopilot = { continued.append($0) }
+            clearAndMore.markReattachedForTesting()
+            clearAndMore.terminalView.consumeProcessOutput((clear + more)[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            let started = try XCTUnwrap(model.controller(for: third.id))
             started.continueCopilot = { continued.append($0) }
-            echo(started)
-            XCTAssertEqual(continued, [sessions[0].id])
+            started.terminalView.consumeProcessOutput(clear[...])
+            started.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
         }
     }
 

@@ -219,11 +219,15 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         terminalView.configureImagePersistence(sessionId: sessionId, diskStore: kittyImageDiskStore)
         // dtach replays nothing into a view made for a shell that outlived the app. By
         // convention a full-screen program sets up its terminal again when it is continued,
-        // and Copilot does, so it is continued once the first output shows that this view
-        // is attached.
-        terminalView.onFirstProcessOutput = { [weak self] in
-            guard let self, self.reattachedToExistingShell else { return }
+        // and Copilot does. Its answer reaches this view only if dtach's master has taken the
+        // client's request to attach, which the client sends after it clears the screen. What
+        // the client writes after that clear came through the master or says the client is
+        // ending, so Copilot is continued at the first output that is more than the clear.
+        terminalView.onProcessOutput = { [weak self] output in
+            guard let self, self.reattachedToExistingShell else { return true }
+            if output.elementsEqual("\u{1b}[H\u{1b}[J".utf8) { return false }
             self.continueCopilot(self.sessionId)
+            return true
         }
         launch = { [weak self] in
             guard let self else { return }
