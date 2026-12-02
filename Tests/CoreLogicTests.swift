@@ -5068,7 +5068,7 @@ final class CoreLogicTests: XCTestCase {
         let second = "6780CCA3-92AF-4506-95F2-F018A195A1A1"
         let sessions = URL(fileURLWithPath: "/tmp/state/sessions", isDirectory: true)
         var snapshot = ProcessTree.Snapshot()
-        // One tab runs a Copilot that started a second one and a helper of the same name.
+        // One tab runs a Copilot that started a second one, which started a helper of the same name.
         snapshot.parentOf = [10: 20, 11: 10, 12: 11, 20: 30, 30: 1, 40: 50, 50: 1]
         snapshot.nameOf = [
             10: "copilot", 11: "copilot", 12: "copilot", 20: "zsh", 30: "dtach",
@@ -5083,7 +5083,7 @@ final class CoreLogicTests: XCTestCase {
             )
         }
 
-        // The helper is stopped, and so is the other tab's only Copilot.
+        // The second Copilot is stopped, and so is the other tab's only one.
         snapshot.stopped = [11, 40]
         let expected: [(Bool, [String: [pid_t]])] = [
             (true, [first: [10, 11, 12], second: [40]]),
@@ -5168,6 +5168,12 @@ final class CoreLogicTests: XCTestCase {
         // descendants(of:) bypasses the cached pre-spawn baseline and refreshes the cache.
         XCTAssertTrue(ProcessTree.descendants(of: getpid()).contains { $0.pid == childPID })
         XCTAssertNotNil(ProcessTree.snapshot(maxAge: .seconds(5)).nameOf[childPID])
+
+        // A stopped process is in a fresh snapshot's `stopped`, and out of it once continued.
+        kill(childPID, SIGSTOP)
+        XCTAssertTrue(ProcessTree.snapshot(maxAge: .zero).stopped.contains(childPID))
+        kill(childPID, SIGCONT)
+        XCTAssertFalse(ProcessTree.snapshot(maxAge: .zero).stopped.contains(childPID))
 
         child.terminate()
         child.waitUntilExit()
