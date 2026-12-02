@@ -103,7 +103,8 @@ class CoordinatorTests(unittest.TestCase):
         s1_dir.mkdir(parents=True)
         s2_dir.mkdir(parents=True)
         sock1 = s1_dir / "control.sock"
-        sock2 = s2_dir / "control.sock"
+        sock2 = s2_dir / "c"  # no .sock suffix: the lookup goes by file type, not by name
+        (s2_dir / "auto-close-capable").touch()  # a session directory holds more than its socket
         srv1 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         orig_default = coordinator.DEFAULT_SOCKET_PATH
@@ -116,6 +117,8 @@ class CoordinatorTests(unittest.TestCase):
             _os.utime(sock2, (2000, 2000))
             coordinator.DEFAULT_SOCKET_PATH = str(sock_dir / "control.sock")
             self.assertEqual(coordinator.control_socket_path({}), str(sock2))
+            _os.utime(sock1, (3000, 3000))
+            self.assertEqual(coordinator.control_socket_path({}), str(sock1))
         finally:
             coordinator.DEFAULT_SOCKET_PATH = orig_default
             srv1.close()
