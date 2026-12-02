@@ -318,7 +318,7 @@ if (validSessionId && socketPath) {
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
     const queuedCommands = new Map([["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]);
-    // The kinds answered only for an idle session: those commands and the park check.
+    // The kinds that need an idle session: those commands and the park check.
     const idleKinds = new Set([...queuedCommands.keys(), "session-park-check"]);
     const workflowPaths = new Map(workflowKinds.map((kind) => [
         kind, join(sessionsDir, `${appSessionId}.${kind}.json`),
@@ -2141,7 +2141,7 @@ if (validSessionId && socketPath) {
 
     // A refused restart, MCP reload or park check answers `target-unavailable`
     // whichever check failed. On Nov 13 an idle session (F7F48511) refused a restart,
-    // and on Dec 1 the idle sessions of one host refused 416 park checks, and nothing
+    // and on Dec 1 idle sessions of one host refused 416 park checks, and nothing
     // recorded which check, so the log carries what the checks read.
     function logRefusal(context, checks) {
         if (!idleKinds.has(context.kind)) return;
@@ -2829,9 +2829,8 @@ if (validSessionId && socketPath) {
                     // A turn that came and went during the reads may have left work behind.
                     || (parkCheck && (pendingMessages.length !== 0
                         || runtimeActivityRevision !== activityRevision))) {
-                // Copilot's answers to the two reads above, null when one gave no boolean.
+                // Copilot's answers to `isProcessing` and `activity` above, null when one gave no boolean.
                 // The line's plain `processing` is the tracker's own reading when the line is written.
-                // A park check adds what its own reads gave: counts, null for one that gave no list.
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
