@@ -312,6 +312,8 @@ struct TrackedElicitation: Codable, Equatable, Identifiable {
     var elicitationSource: String?
     var requestedAt: String
     var agentId: String?
+    /// The tool call the request names, as a question Copilot asks with its question tool does.
+    var toolCallId: String?
 
     var id: String { requestId }
 

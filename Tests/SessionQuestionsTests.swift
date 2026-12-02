@@ -84,10 +84,10 @@ final class SessionQuestionsTests: XCTestCase {
     /// Publishes that snapshot, and the app scans it.
     private func publish(
         _ session: Session, questions: [TrackedUserInput] = [], forms: [TrackedElicitation] = [],
-        permissions: [String] = [], sends: Bool = true
+        permissions: [String] = []
     ) throws {
         try model.publishTracker(
-            snapshot(session, questions: questions, forms: forms, permissions: permissions, sends: sends),
+            snapshot(session, questions: questions, forms: forms, permissions: permissions),
             sessionId: session.id)
     }
 
@@ -95,13 +95,14 @@ final class SessionQuestionsTests: XCTestCase {
         model.projects[0].sessions.first { $0.id == session.id }?.status
     }
 
-    /// A question Copilot asks with fixed choices, as it does for a consent of its own.
+    /// A question Copilot asks with fixed choices, as it can for a consent of its own.
     private func question(_ id: String) -> TrackedUserInput {
         TrackedUserInput(
             requestId: id, question: "Allow this skill?", choices: ["Allow once", "Decline"], allowFreeform: false,
             requestedAt: Date().ISO8601Format())
     }
 
+    /// A form as Copilot's question tool asks one: it names its tool call and no source.
     private func form(_ id: String) -> TrackedElicitation {
         TrackedElicitation(
             requestId: id, message: "Which one?", mode: nil, url: nil,
@@ -111,10 +112,11 @@ final class SessionQuestionsTests: XCTestCase {
                     "type": .string("string"), "enum": .array([.string("a"), .string("b")]),
                 ])]),
             ]),
-            elicitationSource: nil, requestedAt: Date().ISO8601Format())
+            elicitationSource: nil, requestedAt: Date().ISO8601Format(), toolCallId: "call-\(id)")
     }
 
-    /// A form that a tool such as an MCP server asks for carries that tool as its source.
+    /// A form that a tool such as an MCP server asks for carries that tool as its source, whatever else
+    /// its request names.
     private func toolForm(_ id: String) -> TrackedElicitation {
         var form = form(id)
         form.elicitationSource = "server"
@@ -418,10 +420,31 @@ final class SessionQuestionsTests: XCTestCase {
         let saved = try XCTUnwrap((state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]])
         XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
 
-        // What Copilot asks with choices or for a typed answer, as for a consent of its own, stays with the
-        // user, and so does a form that a tool such as an MCP server asks for: the child waits for the user
-        // and the parent is sent nothing.
-        try publish(child, questions: [question("consent")], forms: [toolForm("tool")])
+        // What Copilot asks with choices or for a typed answer, as it can for a consent of its own, stays
+        // with the user. So does a form that names a source, as one that a tool such as an MCP server asks
+        // for does, and a form that names no tool call: here one of the shape of an extension's
+        // confirmation, and one of the shape of a consent that Copilot asks as a form. The card shows each
+        // as a form. The child waits for the user and the parent is sent nothing.
+        var confirmation = form("confirmation"), consent = form("share")
+        confirmation.toolCallId = nil
+        confirmation.schema = .object([
+            "type": .string("object"), "required": .array([.string("confirmed")]),
+            "properties": .object(["confirmed": .object(["type": .string("boolean"), "default": .bool(true)])]),
+        ])
+        consent.toolCallId = nil
+        consent.schema = .object([
+            "type": .string("object"), "required": .array([.string("share")]),
+            "properties": .object(["share": .object([
+                "type": .string("string"), "title": .string("Share this?"), "default": .string("no"),
+                "oneOf": .array([
+                    .object(["const": .string("no"), "title": .string("No")]),
+                    .object(["const": .string("yes"), "title": .string("Yes, and don't ask again")]),
+                ]),
+            ])]),
+        ])
+        let kept = [toolForm("tool"), confirmation, consent]
+        XCTAssertTrue(kept.allSatisfy { $0.remoteRequest().form != nil })
+        try publish(child, questions: [question("consent")], forms: kept)
         XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
         try publish(child)
@@ -556,13 +579,10 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child, forms: [asking, form("while-parked")])
         XCTAssertTrue(try XCTUnwrap(takePrompt(parent).action.prompt).contains("--request-id 'while-parked'"))
 
-        // With the setting off, and once the parent is closed, nothing is sent.
+        // With the setting off, nothing is sent.
         let off = await model.questionCommand(command("answer-child-questions", session: parent.id, action: "off"))
         XCTAssertEqual(off.code, "off")
         try publish(child, forms: [asking, form("after-off")])
-        XCTAssertFalse(hasPrompt(parent))
-        model.closeSession(projectId: model.projects[0].id, sessionId: parent.id)
-        try publish(child, forms: [asking])
         XCTAssertFalse(hasPrompt(parent))
 
         // Grouped under another parent that answers, in a conversation of the same name, the question

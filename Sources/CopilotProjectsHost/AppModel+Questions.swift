@@ -10,8 +10,8 @@ extension AppModel {
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
-    /// `answer-question` answers a form through the app's checks for an answer. It answers with
-    /// the tracker's receipt, or, for a form Copilot handles in its terminal, once Return is sent.
+    /// `answer-question` answers a form through the app's checks for an answer. It answers with the tracker's
+    /// receipt, with `indeterminate` when its wait for one ends, or, for a terminal form, once Return is sent.
     /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
     func questionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
@@ -27,10 +27,8 @@ extension AppModel {
         guard parkedState(sessionId) == nil else {
             return .failure("The session is parked, so it has no open questions.", code: "parked")
         }
-        let adapter = CLIOperationAdapter(
-            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
         // The snapshot an answer binds to: a disconnected tracker's list, or another Copilot's, is not read.
-        guard let snapshot = adapter.loadReceiptBoundSnapshot(sessionId: sessionId, now: { Date() }) else {
+        guard let snapshot = receiptBoundSnapshot(sessionId: sessionId, now: { Date() }) else {
             return .failure("the session's tracker is not ready", code: "busy")
         }
         let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
@@ -40,7 +38,7 @@ extension AppModel {
         }
         let requestId = request.requestId ?? ""
         guard forms.contains(where: { $0.requestId == requestId }) else {
-            // What Copilot asks with choices or for a typed answer, as for a consent of its own, stays with the user.
+            // What Copilot asks with choices or for a typed answer, as it can for a consent, stays with the user.
             return questions.contains { $0.requestId == requestId }
                 ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
                 : .failure("That question is no longer waiting for an answer.", code: "gone")
@@ -82,11 +80,13 @@ extension AppModel {
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        // Only a form is handed over, and a form is what the session's own card shows one for. What Copilot
-        // asks with choices or for a typed answer, as for a consent of its own, stays with the user.
-        // So does a form with a source: Copilot names one for the request of a tool such as an MCP server.
+        // Only a form is handed over, and a form is what the session's own card shows one for. Of the forms,
+        // only one that names a tool call and no source, as a question Copilot asks with its question tool
+        // does. A tool such as an MCP server is its form's source, and a consent that Copilot asks as a form
+        // names no tool call. Neither does an extension's form, unless its request names one. Those, and
+        // what Copilot asks with choices or for a typed answer, stay with the user.
         for form in snapshot.trackedElicitations ?? []
-        where form.elicitationSource == nil && form.remoteRequest().form != nil {
+        where form.elicitationSource == nil && form.toolCallId != nil && form.remoteRequest().form != nil {
             // The request id names the parent, its conversation and the question, and the send keeps a record
             // of each id. So a form is sent once, and again to another parent or a new conversation. The send is
             // asked for it until the app holds that record, and once by an app that starts again: the ledger answers.

@@ -719,7 +719,7 @@ form has `requestId` and `message`, and a `schema` when it takes values: answer 
 `--values-file` and a file that holds a JSON object with a value for each required property
 of the schema, and for any other property you answer, or `--decline` it. A question has
 `requestId`, `question`, `choices` and `allowFreeform`: Copilot asks one with choices or for
-a typed answer, as it does for a consent of its own. It is answered in the session, and the
+a typed answer, as it can for a consent of its own. It is answered in the session, and the
 command refuses its id. A question that opens a link can only be declined this way, and a
 permission request is not answered this way. A form whose `mode` is `terminal` or
 `terminal-default` is a question Copilot handles in its terminal, and a parent session is
@@ -755,9 +755,13 @@ goes on waiting for you until someone answers: it shows as waiting and notifies 
 without the setting, and the first answer wins, yours or the parent's. A parent is told only
 of a form that the session's question card shows as a form: not of a form the card cannot
 show, a question that opens a link, a permission request, or an entry of the `questions`
-array. Nor is it told of a form that a tool such as an MCP server asks for (it has an
-`elicitationSource`): that is the tool's request to you, and `answer-question` still answers
-it.
+array. Of the forms, it is told only of one that names a tool call and no source (it has a
+`toolCallId` and no `elicitationSource`), as a question that Copilot asks with its question
+tool does. A form that a tool such as an MCP server asks for names that tool as its source,
+and a form that an extension asks for, or a consent that Copilot asks as a form, names no
+tool call: those are requests to you, and `answer-question` still answers them. An
+extension's form whose request names a tool call itself is not told apart from Copilot's
+question.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is
