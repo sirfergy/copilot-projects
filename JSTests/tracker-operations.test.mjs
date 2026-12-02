@@ -844,12 +844,16 @@ test("the park check answers idle or busy and never sends anything to the runtim
   const runtime = await createRuntime(t);
   const capabilities = (await workflowReady(runtime)).capabilities;
   assert.ok(capabilities.includes("session-park-check"));
+  const refusalsOf = captureRefusals(t);
+  let asked;
   const ask = async () => {
-    const request = workflowHandoff(runtime, "session-park-check", {});
-    await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, request.operationId)?.state),
+    asked = workflowHandoff(runtime, "session-park-check", {});
+    await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, asked.operationId)?.state),
       "park check was not answered");
-    return receipt(runtime, request.operationId).state;
+    return receipt(runtime, asked.operationId).state;
   };
+  // What the log says the last refusal read.
+  const logged = (...fields) => fields.map((field) => refusalsOf(asked)[0][field]);
   assert.equal(await ask(), "applied");
 
   const idleActivity = runtime.session.activityHandler;
@@ -865,6 +869,7 @@ test("the park check answers idle or busy and never sends anything to the runtim
     return idleActivity(params);
   };
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("activityMoved"), [true]);
   runtime.session.activityHandler = idleActivity;
   await runtime.session.emit("elicitation.requested", pendingURLQuestion("open"));
   assert.equal(await ask(), "rejected");
@@ -874,8 +879,10 @@ test("the park check answers idle or busy and never sends anything to the runtim
     items: [{ kind: "command", id: "queued" }], steeringMessages: [], inFlightSteeringCount: 0,
   });
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages"), [1, 0]);
   runtime.session.pendingItemsHandler = async () => { throw new Error("unavailable"); };
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [null, null, null]);
   runtime.session.pendingItemsHandler = null;
   assert.equal(await ask(), "applied");
 
