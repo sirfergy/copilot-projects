@@ -17,7 +17,6 @@ struct CopilotProjectsApp: App {
     @State private var showsQuickRepliesSettings = false
 
     var body: some Scene {
-        let _ = MenuDiagnostics.body("CopilotProjectsApp")
         Window("Copilot Projects", id: "main") {
             MainWindowContent(appDelegate: appDelegate, showsProjects: $showsProjects)
                 .frame(minWidth: 820, minHeight: 520)
@@ -81,7 +80,6 @@ final class WorkspaceMenuState: ObservableObject {
 
     func update(_ next: Snapshot) {
         guard snapshot != next else { return }
-        MenuDiagnostics.published(from: snapshot, to: next)
         snapshot = next
     }
 }
@@ -91,11 +89,8 @@ struct SSHHostsSettingsMenu: View {
     let autoDiscover: Bool
     let manualHosts: [RemoteHostInfo]
     var isSheetPresented: Bool = false
-    /// Set for the menu bar's copy only, so that only it reports to the menu diagnostics.
-    var menuBarBody: String?
 
     var body: some View {
-        let _ = menuBarBody.map { MenuDiagnostics.body($0) }
         Menu("SSH Hosts") {
             Toggle(
                 "Auto-Discover from ~/.ssh/config",
@@ -140,7 +135,6 @@ private struct WorkspaceCommands: Commands {
     }
 
     var body: some Commands {
-        let _ = MenuDiagnostics.body("WorkspaceCommands")
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { model.addProjectInteractive() }
                 .keyboardShortcut("n", modifiers: .command)
@@ -178,8 +172,7 @@ private struct WorkspaceCommands: Commands {
                 model: model,
                 autoDiscover: menu.snapshot.autoDiscoverSSHHosts,
                 manualHosts: menu.snapshot.manualSSHHosts,
-                isSheetPresented: hasSheet,
-                menuBarBody: "SSHHostsSettingsMenu"
+                isSheetPresented: hasSheet
             )
             Button("Pull Request Review Prompt…") {
                 model.configurePullRequestReviewPromptInteractive()
@@ -210,7 +203,7 @@ private struct WorkspaceCommands: Commands {
         }
         CommandGroup(before: .windowList) {
             OpenPullRequestsButton()
-            OpenNotificationsButton(menuBarBody: "OpenNotificationsButton")
+            OpenNotificationsButton()
             Divider()
         }
         CommandMenu("Session") {
@@ -301,7 +294,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationDrainStarted = false
 
     override init() {
-        MenuDiagnostics.start()
         let native = NotificationManager()
         let model = AppModel()
         let integration = HostIntegrationRegistry.factory(RemoteModelBridge(model: model))
@@ -397,8 +389,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (name, tracking) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
-                    if tracking { MenuDiagnostics.trackingBegins() }
-                    defer { MenuDiagnostics.tracked(tracking, note.object as? NSMenu) }
                     guard let self, (note.object as? NSMenu) === NSApp.mainMenu else { return }
                     self.model.mainMenuTracking(tracking)
                 }
