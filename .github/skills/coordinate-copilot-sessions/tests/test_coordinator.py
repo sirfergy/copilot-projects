@@ -103,7 +103,7 @@ class CoordinatorTests(unittest.TestCase):
         s1_dir.mkdir(parents=True)
         s2_dir.mkdir(parents=True)
         sock1 = s1_dir / "control.sock"
-        sock2 = s2_dir / "c"  # a launcher's name where control.sock makes the path too long to forward
+        sock2 = s2_dir / "c"  # no .sock suffix: the lookup goes by file type, not by name
         (s2_dir / "auto-close-capable").touch()  # a session directory holds more than its socket
         srv1 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
