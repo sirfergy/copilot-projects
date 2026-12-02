@@ -34,10 +34,10 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     /// view attached to a shell that outlived the previous app process. Its
     /// programs negotiated terminal modes with a view that no longer exists.
     private(set) var reattachedToExistingShell = false
-    /// Continues a session's Copilot processes, found in a fresh read of the process table.
+    /// Sends `SIGCONT` to the session's Copilot processes that a fresh read finds not stopped.
     var continueCopilot: (_ sessionId: String) -> Void = { sessionId in
         let snapshot = ProcessTree.snapshot(maxAge: .zero)
-        ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot)[sessionId]?
+        ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot, includingStopped: false)[sessionId]?
             .forEach { kill($0, SIGCONT) }
     }
     /// Probes for a surviving master, then starts the process with the
@@ -217,12 +217,10 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         // ever reach `consumeProcessOutput` before restoration begins buffering it
         // (see `ProjectsTerminalView.configureImagePersistence`).
         terminalView.configureImagePersistence(sessionId: sessionId, diskStore: kittyImageDiskStore)
-        // dtach replays nothing into a view made for a shell that outlived the app. By
-        // convention a full-screen program sets up its terminal again when it is continued,
-        // and Copilot does. Its answer reaches this view only if dtach's master has taken the
-        // client's request to attach, which the client sends after it clears the screen. What
-        // the client writes after that clear came through the master or says the client is
-        // ending, so Copilot is continued at the first output that is more than the clear.
+        // dtach replays nothing into a reattached view. By convention a full-screen program sets up
+        // its terminal again when continued, and Copilot does. dtach's master copies output only to
+        // a client that asked to attach, and this one asks after its screen clear. What it writes
+        // later came through the master or says it is ending, so the first of it continues Copilot.
         terminalView.onProcessOutput = { [weak self] output in
             guard let self, self.reattachedToExistingShell else { return true }
             if output.elementsEqual("\u{1b}[H\u{1b}[J".utf8) { return false }
@@ -435,6 +433,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         launchRetired = true
         launchRetry?.cancel()
         launchRetry = nil
+        terminalView.onProcessOutput = nil // dtach's client prints a last line when it is ended.
     }
 
     private var canRetryLaunch: Bool {

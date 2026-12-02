@@ -972,9 +972,9 @@ final class ProjectsTerminalView: ProcessTerminalView {
         guard !shouldSuppressAgentClickForwarding(for: event),
               terminalInputStateSnapshot() != nil else { return }
         // A resumed session's terminal reverts to the default x10 mouse protocol (dtach
-        // replays nothing; the CLI doesn't re-emit ?1006h on reattach), so a forwarded
+        // replays nothing; the CLI may not have sent ?1006h again), so a forwarded
         // click would be x10-encoded and the CLI's SGR-based link handler ignores it —
-        // markdown links go dead until the CLI restarts. Re-assert SGR so the click
+        // markdown links go dead until it does. Re-assert SGR so the click
         // encodes the way the CLI expects. Idempotent, and only live-agent clicks reach here.
         feed(text: "\u{1b}[?1006h")
         let pos = gridPosition(for: event)

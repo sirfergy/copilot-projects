@@ -538,8 +538,8 @@ extension AppModel {
         withCoalescedProjectPublications {
             let snapshot = ProcessTree.snapshot()
             // Sessions whose shell currently hosts a live agent (copilot) process.
-            // Also used by scroll-forwarding: a resumed session's terminal is desynced
-            // (SwiftTerm restarted in the normal buffer, copilot never re-emits its
+            // Also used by scroll-forwarding: a resumed session's terminal can be desynced
+            // (SwiftTerm restarted in the normal buffer, copilot may not have re-sent its
             // mouse mode), but copilot's input parser still expects mouse events — so
             // the wheel is force-forwarded as mouse when the session has a live agent.
             let names = agentProcessNames

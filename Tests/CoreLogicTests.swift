@@ -5054,6 +5054,7 @@ final class CoreLogicTests: XCTestCase {
             Set(ProcessTree.agentProcesses(
                 agentNames: ["copilot"],
                 in: snapshot,
+                includingStopped: true,
                 environmentOf: { _ in ["COPILOT_PROJECTS_SESSION": stale] },
                 dtachProcesses: dtach,
                 sessionsDirectory: sessions
@@ -5082,16 +5083,26 @@ final class CoreLogicTests: XCTestCase {
             )
         }
 
-        XCTAssertEqual(
-            ProcessTree.agentProcesses(
-                agentNames: ["copilot"],
-                in: snapshot,
-                environmentOf: { _ in [:] },
-                dtachProcesses: dtach,
-                sessionsDirectory: sessions
-            ).mapValues { $0.sorted() },
-            [first: [10, 11, 12], second: [40]]
-        )
+        // The helper is stopped, and so is the other tab's only Copilot.
+        snapshot.stopped = [11, 40]
+        let expected: [(Bool, [String: [pid_t]])] = [
+            (true, [first: [10, 11, 12], second: [40]]),
+            (false, [first: [10, 12]]),
+        ]
+        for (includingStopped, processes) in expected {
+            XCTAssertEqual(
+                ProcessTree.agentProcesses(
+                    agentNames: ["copilot"],
+                    in: snapshot,
+                    includingStopped: includingStopped,
+                    environmentOf: { _ in [:] },
+                    dtachProcesses: dtach,
+                    sessionsDirectory: sessions
+                ).mapValues { $0.sorted() },
+                processes,
+                "includingStopped: \(includingStopped)"
+            )
+        }
     }
 
     func testProcessTreeSnapshotCacheHitsWithinMaxAgeExpiresAndBypassesOnZero() throws {

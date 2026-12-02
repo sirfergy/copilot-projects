@@ -664,8 +664,8 @@ final class WorkspaceInputControllerTests: XCTestCase {
     }
 
     func testAReattachedTerminalContinuesItsCopilotOnceAtTheFirstOutputBeyondDtachsClear() throws {
-        let third = Session(title: "third", cwd: "/tmp")
-        try withWorkspace(otherSessions: [third]) { model, _, sessions in
+        let others = [Session(title: "third", cwd: "/tmp"), Session(title: "fourth", cwd: "/tmp")]
+        try withWorkspace(otherSessions: others) { model, _, sessions in
             var continued: [String] = []
             let clear = Array("\u{1b}[H\u{1b}[J".utf8)
             // As long as the clear, and not the clear.
@@ -687,10 +687,20 @@ final class WorkspaceInputControllerTests: XCTestCase {
             clearAndMore.terminalView.consumeProcessOutput((clear + more)[...])
             XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
 
-            let started = try XCTUnwrap(model.controller(for: third.id))
+            let started = try XCTUnwrap(model.controller(for: others[0].id))
             started.continueCopilot = { continued.append($0) }
             started.terminalView.consumeProcessOutput(clear[...])
             started.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            // Quit ends dtach's client, which then prints a last line.
+            let lastLine = Array("\u{1b}[999H\r\n[got signal 15 - dying]\r\n".utf8)
+            let ended = try XCTUnwrap(model.controller(for: others[1].id))
+            ended.continueCopilot = { continued.append($0) }
+            ended.markReattachedForTesting()
+            ended.terminalView.consumeProcessOutput(clear[...])
+            ended.beginTerminationDrain()
+            ended.terminalView.consumeProcessOutput(lastLine[...])
             XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
         }
     }
