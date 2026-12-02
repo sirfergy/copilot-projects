@@ -156,14 +156,19 @@ final class SessionParkingTests: XCTestCase {
             }
         }
 
+        /// Dates the last write to the session's transcript `ago`.
+        nonisolated func transcriptWritten(_ ago: TimeInterval) throws {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-ago)],
+                ofItemAtPath: copilotHome.appendingPathComponent("session-state/\(copilotId)/events.jsonl").path
+            )
+        }
+
         /// Chooses `setting`, dates the transcript's last write `written` ago, and puts the
         /// last of the other sessions on screen, where the fixture's own would be.
         func idle(for written: TimeInterval, under setting: String) throws {
             defaults.set(setting, forKey: SessionParking.settingKey)
-            try FileManager.default.setAttributes(
-                [.modificationDate: Date().addingTimeInterval(-written)],
-                ofItemAtPath: copilotHome.appendingPathComponent("session-state/\(copilotId)/events.jsonl").path
-            )
+            try transcriptWritten(written)
             model.show(projectId: model.projects[0].id, sessionId: model.projects[0].sessions.last?.id)
         }
 
@@ -472,6 +477,26 @@ final class SessionParkingTests: XCTestCase {
             XCTAssertEqual(f.processes.stops, parks ? [[f.id]] : [], name)
             XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path), "\(name): asked")
         }
+    }
+
+    func testATimedParkLeavesASessionUsedWhileItsLocksWereScanned() async throws {
+        let f = try Fixture(others: [Session(title: "Visible", cwd: "/tmp")])
+        try f.idle(for: 5 * 3_600, under: SessionParking.after4Hours)
+        let cli = TranscriptController.CloseProcessIdentity(pid: 4_242, startSeconds: 1, startMicroseconds: 2)
+        // The round reads the processes to judge the session, and the park reads them again as its
+        // lock scan starts. A command the session takes during that scan writes to its conversation.
+        var reads = 0
+        f.model.parkingRuntime.liveProcesses = { _ in
+            reads += 1
+            if reads == 2 { try? f.transcriptWritten(0) }
+            return [cli]
+        }
+        f.model.nextTimedParkRound = .distantPast
+        f.model.refreshAgentActivitySnapshots()
+        try await f.timedRoundEnds()
+        XCTAssertNil(f.model.parkedState(f.id))
+        XCTAssertEqual(f.processes.stops, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path), "Copilot was not asked")
     }
 
     func testATimedRoundStartsOnlyOnceTheModelsDateHasPassed() async throws {

@@ -194,6 +194,7 @@ extension AppModel {
             return "Its Copilot may be running another session too."
         }
         if let blocker = parkBlocker(for: sessionId, unattended: unattended) { return blocker }
+        if let window, !hasBeenIdle(sessionId, for: window) { return "It has not been idle for the chosen time." }
         // Close the doors before asking: from here every input path answers busy.
         var attempt = setParked(sessionId, .parking)
         controllers[sessionId]?.terminalView.isHidden = true
@@ -533,7 +534,7 @@ extension AppModel {
         let sessionIds = projects.flatMap(\.sessions).map(\.id)
         Task { @MainActor [weak self] in
             for sessionId in sessionIds {
-                // Judged before each park: a round of many takes minutes, and the setting can change.
+                // Judged before each park: a round of many can take minutes, and the setting can change.
                 guard let self, let window = self.idleWindow else { break }
                 guard self.hasBeenIdle(sessionId, for: window) else { continue }
                 await self.parkSession(sessionId, unattended: true, window: window)
