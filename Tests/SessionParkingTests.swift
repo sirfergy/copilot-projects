@@ -1039,10 +1039,16 @@ final class SessionParkingTests: XCTestCase {
             parked: ParkedSession(state: .parked, sinceMilliseconds: 1),
             others: [Session(title: "Other", cwd: "/tmp")]
         )
+        // Nor one a park has told to quit and that has not gone yet: Copilot said it was idle before the stop.
+        let cli = TranscriptController.CloseProcessIdentity(pid: 4_242, startSeconds: 1, startMicroseconds: 2)
+        let stopping = try Fixture(
+            parked: ParkedSession(state: .parking, sinceMilliseconds: 1, processes: [cli]),
+            others: [Session(title: "Other", cwd: "/tmp")]
+        )
         // Nor one whose Copilot runs on another host, where a park's question is never sent.
         let remote = try Fixture(others: [Session(title: "Other", cwd: "/tmp")])
         remote.model.setLiveAgentSessionsForTesting([])
-        for f in [old, exited, parked, remote] {
+        for f in [old, exited, parked, stopping, remote] {
             let response = await closeOffScreen(f)
             XCTAssertEqual(response.code, "closed")
             XCTAssertFalse(FileManager.default.fileExists(atPath: f.question.path), "Copilot was not asked")
