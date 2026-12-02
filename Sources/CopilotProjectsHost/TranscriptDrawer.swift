@@ -346,7 +346,9 @@ private struct ImageAssociatedTranscriptDrawer: View {
     var body: some View {
         TranscriptDrawer(
             turns: snapshot.map {
-                TranscriptImageAssociation.attach(images: capture.retainedImageMetadata(), to: $0).turns
+                TranscriptImageAssociation.attach(
+                    images: capture.retainedImageMetadata(), logImages: promptAttachments, to: $0
+                ).turns
             } ?? [],
             imageCapture: capture,
             sessionId: sessionId,

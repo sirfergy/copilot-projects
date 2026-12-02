@@ -94,7 +94,8 @@ there if it does not resume. Save unsent text before restarting.
 A session whose tracker has stopped cannot be restarted this way; run `/restart`
 in its terminal.
 
-When the tracker's own checks refuse a restart or MCP reload, the receipt reports
+When the tracker's own checks refuse a restart or MCP reload, or answer no when a park
+or a scripted close asks whether Copilot is idle, the receipt reports
 `target-unavailable` whichever check failed. The tracker writes what each check read to its
 process log (`~/.copilot/logs/process-<start ms>-<tracker pid>.log`) as
 `[copilot-projects] refused <kind> <operation ID>:`.
@@ -122,8 +123,10 @@ their associated turn. It also shows the PNG and JPEG images attached to a promp
 under that prompt, and the images a tool returned, under that tool's row in the
 turn's Tools section, whose collapsed header counts them. Both are
 read from that session's own Copilot event log, so they do not depend on what the
-terminal still holds. A sub-agent's tool images are not shown. An image the terminal
-also drew, because its tool call was expanded there, appears in both places.
+terminal still holds. A sub-agent's tool images are not shown. A turn that has
+images the app could read from the event log shows only those: the terminal draws
+its own copy of them, so its images for that turn are left out. A turn with no such
+image shows the terminal's images as before.
 Select an image for a larger, zoomable native preview;
 Done, Command-W, or Escape dismiss the preview without ending the session.
 Loading and unavailable states keep their space, and decoding is bounded and

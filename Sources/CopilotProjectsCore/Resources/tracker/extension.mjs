@@ -318,6 +318,8 @@ if (validSessionId && socketPath) {
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
     const queuedCommands = new Map([["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]);
+    // The kinds that need an idle session: those commands and the park check.
+    const idleKinds = new Set([...queuedCommands.keys(), "session-park-check"]);
     const workflowPaths = new Map(workflowKinds.map((kind) => [
         kind, join(sessionsDir, `${appSessionId}.${kind}.json`),
     ]));
@@ -2137,17 +2139,19 @@ if (validSessionId && socketPath) {
         return sessionIsIdle() && (!parkCheck || schedules.length === 0);
     }
 
-    // A refused restart or MCP reload answers `target-unavailable` whichever
-    // check failed. On Nov 13 an idle session (F7F48511) refused a restart and
-    // nothing recorded which, so the log carries what the checks read.
+    // A refused restart, MCP reload or park check answers `target-unavailable`
+    // whichever check failed. On Nov 13 an idle session (F7F48511) refused a restart,
+    // and on Dec 1 idle sessions of one host refused 416 park checks, and nothing
+    // recorded which check, so the log carries what the checks read.
     function logRefusal(context, checks) {
-        if (!queuedCommands.has(context.kind)) return;
+        if (!idleKinds.has(context.kind)) return;
         console.error(`[copilot-projects] refused ${context.kind} ${context.operationId}:`, JSON.stringify({
             ...checks, authority: operationAuthorityCurrent(context), operations: activeOperationKeys.size,
             questionsCaughtUp: questionEventStream?.sessionId === copilotSessionId && questionEventStream.caughtUp === true,
             restartRequested, processing: runtimeActivity?.processing ?? null,
             foregroundTurnActive, scheduledTurnActive, subagents: activeSubagents.size,
             questionEvents: pendingQuestionRequestIds.size, pendingInput: workflowHasPendingInput(),
+            ...(context.kind === "session-park-check" && { schedules: schedules.length, pendingMessages: pendingMessages.length }),
         }));
     }
 
@@ -2778,7 +2782,7 @@ if (validSessionId && socketPath) {
         // plus no waiting schedule and an empty message queue. An MCP reload asks
         // it too: restarting the servers would cut off a running turn's MCP calls.
         const parkCheck = kind === "session-park-check";
-        const needsIdle = queuedCommands.has(kind) || parkCheck;
+        const needsIdle = idleKinds.has(kind);
         const valid = request.schemaVersion === 1 && validWorkflowAction(action, kind)
             && workflow.capabilities.includes(kind)
             && ((kind !== "session-send" && kind !== "session-queue-send-now") || workflow.sendReady)
@@ -2802,19 +2806,19 @@ if (validSessionId && socketPath) {
             const preparingKey = operationExecutionKey(context.conversationEpoch, context.operationId);
             activeOperationKeys.add(preparingKey);
             let ready = false;
-            let processing, activity;
+            let processing, activity, scheduled, queue;
+            // A read that gave no list counts as null, so it never reads as empty.
+            const count = (list) => Array.isArray(list) ? list.length : null;
             try {
-                const scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
+                scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
                 processing = await workflowRead("session.metadata.isProcessing", {}, context);
                 activity = await workflowRead("session.metadata.activity", {}, context);
                 // The published list leaves out what it can't show, so read the queue itself.
-                const queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
+                queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
                 await recoverQuestionsBounded();
                 ready = processing?.processing === false && activity?.hasActiveWork === false
-                    && (!parkCheck || (Array.isArray(scheduled?.entries) && scheduled.entries.length === 0
-                        && Array.isArray(queue?.items) && queue.items.length === 0
-                        && Array.isArray(queue.steeringMessages) && queue.steeringMessages.length === 0
-                        && queue.inFlightSteeringCount === 0));
+                    && (!parkCheck || (count(scheduled?.entries) === 0 && count(queue?.items) === 0
+                        && count(queue?.steeringMessages) === 0 && queue.inFlightSteeringCount === 0));
             } catch (error) {
                 console.error("[copilot-projects] idle preflight failed:", error);
             } finally {
@@ -2825,12 +2829,18 @@ if (validSessionId && socketPath) {
                     // A turn that came and went during the reads may have left work behind.
                     || (parkCheck && (pendingMessages.length !== 0
                         || runtimeActivityRevision !== activityRevision))) {
-                // Copilot's answers to the two reads above, null when one gave no boolean.
-                // The line's plain `processing` is the tracker's reading from before them.
+                // Copilot's answers to `isProcessing` and `activity` above, null when one gave no boolean.
+                // The line's plain `processing` is the tracker's own reading when the line is written.
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
                     sendStarted: nativeSendRevision !== sendRevision,
+                    ...(parkCheck && {
+                        scheduleEntries: count(scheduled?.entries), queueItems: count(queue?.items),
+                        steeringMessages: count(queue?.steeringMessages),
+                        inFlightSteeringCount: queue?.inFlightSteeringCount ?? null,
+                        activityMoved: runtimeActivityRevision !== activityRevision,
+                    }),
                 });
                 publishRejectedPreflight(context, "target-unavailable", path, encoded);
                 return;
@@ -6124,11 +6134,11 @@ if (validSessionId && socketPath) {
         processSetModelRequest();
         processCloseSessionRequest();
         // Replay receipts immediately, but let recovery settle before a new restart,
-        // MCP reload or tracker reload.
-        for (const kind of workflowKinds) processWorkflowAction(kind, !queuedCommands.has(kind));
+        // MCP reload, park check or tracker reload.
+        for (const kind of workflowKinds) processWorkflowAction(kind, !idleKinds.has(kind));
         questionRecovery.then(() => {
             if (shuttingDown || generation !== conversationGeneration) return;
-            for (const kind of queuedCommands.keys()) processWorkflowAction(kind);
+            for (const kind of idleKinds) processWorkflowAction(kind);
             reloadNewerTracker();
         });
         scheduleDurableReconcile(0);

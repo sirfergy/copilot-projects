@@ -520,16 +520,17 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
         }
     }
 
-    func testRemoteSnapshotReturnsAStableEmptyReadAtOnce() throws {
+    func testRemoteSnapshotReturnsAStableEmptyReadAtOnce() async throws {
         Paths.ensureStateDir()
         let sessionId = UUID().uuidString
         defer { SessionArtifacts.removeFiles(sessionId: sessionId) }
 
         // The endpoint answers a settled "no transcript" with the authoritative
         // empty snapshot.
-        let served = try decode(try XCTUnwrap(TranscriptResponse.encodedResponse(
-            sessionId: sessionId, images: [], limit: nil, after: nil
-        )))
+        let response = await TranscriptResponse.encodedResponse(
+            sessionId: sessionId, images: [], logImages: RemoteLogImages(), limit: nil, after: nil
+        )
+        let served = try decode(try XCTUnwrap(response))
         XCTAssertEqual(served.copilotSessionId, "")
         XCTAssertEqual(served.turns, [])
 
@@ -556,7 +557,7 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
     /// "no transcript": the endpoint fails (the gateway answers with an error
     /// status) so clients keep their history, while local readers still get
     /// the empty snapshot.
-    func testRemoteSnapshotThatNeverSettlesIsATransientFailure() throws {
+    func testRemoteSnapshotThatNeverSettlesIsATransientFailure() async throws {
         Paths.ensureStateDir()
         let sessionId = UUID().uuidString
         defer { SessionArtifacts.removeFiles(sessionId: sessionId) }
@@ -581,9 +582,11 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
         XCTAssertEqual(attempts, [1, 2, 3])
 
         attempts = []
-        XCTAssertNil(TranscriptResponse.encodedResponse(
-            sessionId: sessionId, images: [], limit: nil, after: nil, duringRead: racingRewrite
-        ))
+        let unsettled = await TranscriptResponse.encodedResponse(
+            sessionId: sessionId, images: [], logImages: RemoteLogImages(), limit: nil, after: nil,
+            duringRead: racingRewrite
+        )
+        XCTAssertNil(unsettled)
         XCTAssertEqual(attempts, [1, 2, 3])
 
         attempts = []
@@ -595,8 +598,8 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
         // A race that settles by the last read is served normally.
         let published = fixtureSnapshot(turnCount: 2)
         attempts = []
-        let settled = try decode(try XCTUnwrap(TranscriptResponse.encodedResponse(
-            sessionId: sessionId, images: [], limit: nil, after: nil
+        let response = await TranscriptResponse.encodedResponse(
+            sessionId: sessionId, images: [], logImages: RemoteLogImages(), limit: nil, after: nil
         ) { attempt in
             attempts.append(attempt)
             if attempt == 1 {
@@ -604,7 +607,8 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
             } else if attempt == 2 {
                 try? self.writeTranscript(try self.encoded(published), sessionId: sessionId)
             }
-        }))
+        }
+        let settled = try decode(try XCTUnwrap(response))
         XCTAssertEqual(attempts, [1, 2, 3])
         XCTAssertEqual(settled, published)
     }
