@@ -667,7 +667,7 @@ final class WorkspaceInputControllerTests: XCTestCase {
         try withWorkspace { model, _, sessions in
             var continued: [String] = []
             // Types a key that the terminal echoes, and waits for that output.
-            func echo(_ terminal: TerminalController) {
+            @MainActor func echo(_ terminal: TerminalController) {
                 let view = terminal.terminalView
                 let generation = view.remoteContentGeneration
                 view.sendRemoteInput("a")
