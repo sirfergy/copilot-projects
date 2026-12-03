@@ -771,7 +771,9 @@ copilot-projects answer-question --session <id> --request-id <requestId> --value
 copilot-projects answer-question --session <id> --request-id <requestId> --decline
 ```
 
-`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
+`questions` prints `{"questions": […], "forms": […], "answersChildQuestions": false}`: the
+first two as the session's tracker lists them, and `answersChildQuestions` is true for a
+session that answers the questions of its child sessions, as described below.
 With `--request-id` it prints only the entry of that id, and two empty lists for an id that
 the session does not list. A form has `requestId` and `message`, and a `schema` when it
 takes values: answer it with `--values-file` and a file that holds a JSON object with a
@@ -789,10 +791,9 @@ passes, and the command waits for Copilot to take it. The question card has one 
 own that the command does not apply: a values file may name a value twice in a multiple
 choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the session
 listed no open question of that id when the command looked. It exits 2 for a question that
-is answered in the session, and when the values file holds no JSON object. That holds for a
-values file the app receives: a request to the app can be up to 64 KiB, and a values file
-that makes it larger may not be delivered, whatever it holds, in which case the command
-reports an I/O error and exits 1. It also exits 1, with a message, when the answer does not
+is answered in the session, and when the values file holds no JSON object. A request to the
+app can be up to 64 KiB: for a values file that makes it larger the command sends nothing,
+names the file's size, and exits 2. It exits 1, with a message, when the answer does not
 fit the question, when another answer is on its way or got there first, when Copilot refused
 it, and when the outcome is unknown. Both commands exit 9 for a parked session. They exit 8
 when the session's tracker is not ready: try again. Their other exit codes are those of

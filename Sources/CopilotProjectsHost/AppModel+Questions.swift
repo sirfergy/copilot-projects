@@ -7,9 +7,11 @@ extension AppModel {
     private struct PendingQuestions: Encodable {
         let questions: [TrackedUserInput]
         let forms: [TrackedElicitation]
+        let answersChildQuestions: Bool
     }
 
-    /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
+    /// `questions` lists what a session's Copilot waits on as its tracker publishes it, and says whether the
+    /// session answers the questions of its child sessions.
     /// `answer-question` answers a form that a parent can be told of, through the app's checks for an answer. It
     /// answers `rejected` when the app's checks refuse the answer, and otherwise with the tracker's receipt, or with
     /// `indeterminate` when its wait for one ends.
@@ -20,8 +22,14 @@ extension AppModel {
         let sessionId = request.sessionId ?? ""
         if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
         if request.command == "answer-child-questions", let location = locateIndex(sessionId) {
+            let before = projects[location.p].sessions[location.s].answersChildQuestions
             projects[location.p].sessions[location.s].answersChildQuestions = request.action != "off"
-            save()
+            // A setting that is not saved is lost when the app starts again, so the command does not report it.
+            guard (try? persistWorkspace()) != nil else {
+                projects[location.p].sessions[location.s].answersChildQuestions = before
+                return .failure(
+                    "The workspace could not be saved, so the setting is as it was.", code: "persistence-unavailable")
+            }
             return .success(code: request.action == "off" ? "off" : "on")
         }
         // A parked session's Copilot is stopped. Its tracker would never be ready, so the answer says why.
@@ -37,7 +45,10 @@ extension AppModel {
             let only = request.requestId
             return Self.questionJSON(PendingQuestions(
                 questions: questions.filter { only == nil || $0.requestId == only },
-                forms: forms.filter { only == nil || $0.requestId == only })).map { .success($0) }
+                forms: forms.filter { only == nil || $0.requestId == only },
+                answersChildQuestions: projects.flatMap(\.sessions).contains {
+                    $0.id == sessionId && $0.answersChildQuestions
+                })).map { .success($0) }
                 ?? .failure("could not encode the session's questions")
         }
         let requestId = request.requestId ?? ""
@@ -111,9 +122,11 @@ extension AppModel {
                 + "PATH is a file that holds a JSON object with a value for each required property of \"schema\", "
                 + "and for any other property you answer. To decline to answer, pass --decline in place of "
                 + "--values-file PATH.\nOnly that request is yours: the session's other questions stay with the user."
-            _ = sendPullRequestsSessionPrompt(
+            let response = sendPullRequestsSessionPrompt(
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
                 expectedConversationEpoch: conversation, now: now)
+            // A parent that takes no prompt now refuses the next form too, and that refusal keeps no record.
+            if response.code == "busy" || response.code == "no-copilot" { return }
         }
     }
 
