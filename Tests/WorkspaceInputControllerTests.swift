@@ -663,6 +663,59 @@ final class WorkspaceInputControllerTests: XCTestCase {
         }
     }
 
+    func testAReattachedTerminalContinuesItsCopilotOnceAtTheFirstOutputBeyondDtachsClear() throws {
+        let others = ["third", "fourth", "fifth"].map { Session(title: $0, cwd: "/tmp") }
+        try withWorkspace(otherSessions: others) { model, _, sessions in
+            var continued: [String] = []
+            let clear = Array("\u{1b}[H\u{1b}[J".utf8)
+            // As long as the clear, and not the clear.
+            let more = Array("prompt".utf8)
+            // Input written before dtach's client sets raw mode is echoed ahead of its clear.
+            let echo = Array("typed\r\n".utf8)
+
+            let reattached = try XCTUnwrap(model.controller(for: sessions[0].id))
+            reattached.continueCopilot = { continued.append($0) }
+            reattached.markReattachedForTesting()
+            reattached.terminalView.consumeProcessOutput(clear[...])
+            XCTAssertEqual(continued, [])
+            reattached.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id])
+            reattached.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id])
+
+            let oneBatch = try XCTUnwrap(model.controller(for: sessions[1].id))
+            oneBatch.continueCopilot = { continued.append($0) }
+            oneBatch.markReattachedForTesting()
+            oneBatch.terminalView.consumeProcessOutput((echo + clear + more)[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            let started = try XCTUnwrap(model.controller(for: others[0].id))
+            started.continueCopilot = { continued.append($0) }
+            started.terminalView.consumeProcessOutput(clear[...])
+            started.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            // Quit ends dtach's client, which then prints a last line.
+            let lastLine = Array("\u{1b}[999H\r\n[got signal 15 - dying]\r\n".utf8)
+            let ended = try XCTUnwrap(model.controller(for: others[1].id))
+            ended.continueCopilot = { continued.append($0) }
+            ended.markReattachedForTesting()
+            ended.terminalView.consumeProcessOutput(clear[...])
+            ended.beginTerminationDrain()
+            ended.terminalView.consumeProcessOutput(lastLine[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            let echoed = try XCTUnwrap(model.controller(for: others[2].id))
+            echoed.continueCopilot = { continued.append($0) }
+            echoed.markReattachedForTesting()
+            echoed.terminalView.consumeProcessOutput(echo[...])
+            echoed.terminalView.consumeProcessOutput(clear[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+            echoed.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id, others[2].id])
+        }
+    }
+
     func testShiftReturnAddsALineInATextFieldThatWraps() throws {
         try withWorkspace { _, input, sessions in
             let workflow = RemoteSessionWorkflow(

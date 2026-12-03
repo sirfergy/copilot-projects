@@ -34,6 +34,12 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     /// view attached to a shell that outlived the previous app process. Its
     /// programs negotiated terminal modes with a view that no longer exists.
     private(set) var reattachedToExistingShell = false
+    /// Sends `SIGCONT` to the session's Copilot processes that a fresh read finds not stopped.
+    var continueCopilot: (_ sessionId: String) -> Void = { sessionId in
+        let snapshot = ProcessTree.snapshot(maxAge: .zero)
+        ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot, includingStopped: false)[sessionId]?
+            .forEach { kill($0, SIGCONT) }
+    }
     /// Probes for a surviving master, then starts the process with the
     /// arguments this controller was created with.
     private var launch: (() -> Void)?
@@ -211,6 +217,22 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         // ever reach `consumeProcessOutput` before restoration begins buffering it
         // (see `ProjectsTerminalView.configureImagePersistence`).
         terminalView.configureImagePersistence(sessionId: sessionId, diskStore: kittyImageDiskStore)
+        // dtach replays nothing into a reattached view. By convention a full-screen program sets up
+        // its terminal again when continued, and Copilot does. dtach's master copies output only to
+        // a client that asked to attach, which this one does after its clear. That clear is waited
+        // for: input written before the client sets raw mode is echoed ahead of it. What it writes
+        // later came through the master or says it is ending, so the first of it continues Copilot.
+        var cleared = false
+        terminalView.onProcessOutput = { [weak self] output in
+            guard let self, self.reattachedToExistingShell else { return true }
+            if !cleared {
+                guard let clear = output.firstRange(of: "\u{1b}[H\u{1b}[J".utf8) else { return false }
+                cleared = true
+                guard clear.upperBound < output.endIndex else { return false }
+            }
+            self.continueCopilot(self.sessionId)
+            return true
+        }
         launch = { [weak self] in
             guard let self else { return }
             // Before `start`: `dtach -A` makes a fresh master when none accepts.
@@ -417,6 +439,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         launchRetired = true
         launchRetry?.cancel()
         launchRetry = nil
+        terminalView.onProcessOutput = nil // dtach's client prints a last line when it is ended.
     }
 
     private var canRetryLaunch: Bool {
