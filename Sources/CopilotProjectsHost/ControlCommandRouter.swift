@@ -41,6 +41,9 @@ struct ControlCommandRouter {
         var sessionHost: (ControlRequest) -> ControlResponse = { _ in
             .failure("session-host is not configured", code: "unavailable")
         }
+        var setPullRequests: (ControlRequest) -> ControlResponse = { _ in
+            .failure("set-pull-requests is not configured", code: "unavailable")
+        }
         let screenshot: (String?) -> ControlResponse
         let diagnostics: () -> String
         let remote: (String) -> ControlResponse
@@ -60,6 +63,8 @@ struct ControlCommandRouter {
             return actions.setDefaultHost(request)
         case "session-host":
             return actions.sessionHost(request)
+        case "set-pull-requests":
+            return actions.setPullRequests(request)
         case "list-status":
             return .success(actions.listStatus())
         case "session-ended":

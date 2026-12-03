@@ -1542,6 +1542,105 @@ final class AppModelTests: XCTestCase {
         }
     }
 
+    func testSetPullRequestsCommandNamesASessionsPullRequestsAndWinsOverCollectedOnes() throws {
+        XCTAssertTrue(CLIMain.isCommand("set-pull-requests"))
+        try withTempStateDirectory { root in
+            let prompt = "Read https://github.com/octocat/hello-world/pull/1"
+            let project = Project(id: "p1", name: "Alpha", cwd: root.path, sessions: [
+                Session(id: "marked", title: "Copilot", cwd: root.path, startingPrompt: prompt),
+                Session(id: "unmarked", title: "Copilot", cwd: root.path, startingPrompt: prompt),
+            ])
+            let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+            try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
+            let model = AppModel(
+                stateRepository: repository,
+                isAppActive: { false },
+                agentActivityDirectory: root,
+                resumeMarkerDirectory: root,
+                kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
+            )
+            @MainActor func run(_ text: String, add: Bool = false) -> ControlResponse {
+                var request = ControlRequest(command: "set-pull-requests")
+                request.sessionId = "marked"
+                request.text = text
+                request.action = add ? "add" : nil
+                return model.handle(request)
+            }
+            @MainActor func shown(_ sessionId: String) -> [String] {
+                model.projects[0].sessions.first { $0.id == sessionId }?.effectivePullRequestKeys ?? []
+            }
+            let two = ["octocat/hello-world#2", "octocat/hello-world#3"]
+            let three = two + ["octocat/hello-world#4"]
+
+            // Exactly those named, as a URL or as owner/repo#N, in place of what was collected.
+            XCTAssertEqual(shown("marked"), ["octocat/hello-world#1"])
+            XCTAssertEqual(
+                run("https://github.com/Octocat/Hello-World/pull/2 octocat/hello-world#3").text,
+                two.joined(separator: "\n")
+            )
+            XCTAssertEqual(shown("marked"), two)
+
+            // --add keeps what the session has. Past the limit, and for what is not a pull
+            // request, the command is refused and nothing changes.
+            XCTAssertTrue(run("octocat/hello-world#4", add: true).ok)
+            XCTAssertEqual(shown("marked"), three)
+            XCTAssertEqual(run("octocat/hello-world#5", add: true).error, "a session has at most 3 pull requests")
+            XCTAssertEqual(run("octocat/hello-world#6 not-a-pull-request").code, "bad-request")
+            XCTAssertEqual(shown("marked"), three)
+
+            // What the tracker collects reaches only a session whose pull requests were not set.
+            let now = Date(timeIntervalSince1970: 1_788_000_010)
+            let activity = AgentActivitySnapshot(
+                schemaVersion: 1,
+                updatedAt: Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(now),
+                foregroundTurnActive: false,
+                scheduledTurnActive: false,
+                activeSubagents: [],
+                schedules: [],
+                idleGeneration: 0,
+                lastIdleAborted: false,
+                lastIdleTurnKind: nil,
+                error: nil,
+                pullRequestKeys: [Session.activityPullRequestPolicyToken, "octocat/hello-world#9"]
+            )
+            for sessionId in ["marked", "unmarked"] {
+                try JSONEncoder().encode(activity).write(
+                    to: root.appendingPathComponent("\(sessionId).agent-activity.json"), options: .atomic)
+            }
+            model.refreshAgentActivitySnapshots(now: now)
+            XCTAssertEqual(model.projects[0].sessions[0].pullRequestKeys, three)
+            XCTAssertEqual(shown("marked"), three)
+            XCTAssertEqual(shown("unmarked"), ["octocat/hello-world#9", "octocat/hello-world#1"])
+
+            // A session with none named has none, and the mark is saved with it.
+            XCTAssertTrue(run("").ok)
+            XCTAssertEqual(shown("marked"), [])
+            guard case .loaded(let saved) = repository.load() else { return XCTFail("Expected saved state to load") }
+            XCTAssertEqual(saved.projects[0].sessions[0].effectivePullRequestKeys, [])
+
+            // The command line sends the names, --add and the session it runs in.
+            let socketPath = root.appendingPathComponent("control.sock").path
+            var received: [ControlRequest] = []
+            let server = ControlServer(socketPath: socketPath) { request in
+                received.append(request)
+                return .success()
+            }
+            XCTAssertTrue(server.start())
+            defer { server.stop() }
+            let environment = ["COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "marked"]
+            XCTAssertEqual(CLIMain.run(
+                ["set-pull-requests", "--add", "octocat/hello-world#7", "https://github.com/octocat/hello-world/pull/8"],
+                environment: environment), 0)
+            XCTAssertEqual(received.last?.command, "set-pull-requests")
+            XCTAssertEqual(received.last?.sessionId, "marked")
+            XCTAssertEqual(received.last?.action, "add")
+            XCTAssertEqual(received.last?.text, "octocat/hello-world#7 https://github.com/octocat/hello-world/pull/8")
+            XCTAssertEqual(CLIMain.run(["set-pull-requests"], environment: environment), 0)
+            XCTAssertNil(received.last?.action)
+            XCTAssertEqual(received.last?.text, "")
+        }
+    }
+
     func testMenuBarHoldsModelPublishesWhileOpenAndSyncsOnceWhenItCloses() throws {
         try withTempStateDirectory { root in
             let selected = Session(title: "Selected", cwd: root.path)

@@ -330,6 +330,26 @@ final class AppModel: ObservableObject {
             let saved = self.effectiveHostId(forProjectId: project.id)
             return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
         },
+        setPullRequests: { [unowned self] request in
+            guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
+            let names = (request.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+            let named = names.compactMap {
+                RemotePullRequestsContract.canonicalKey($0) ?? RemotePullRequestsContract.extractKeys(from: $0).first
+            }
+            guard named.count == names.count else {
+                return .failure("set-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
+            }
+            // `--add` keeps what the session shows now, whether it was set or collected.
+            let held = request.action == "add" ? self.projects[loc.p].sessions[loc.s].effectivePullRequestKeys : []
+            let keys = Session.canonicalPullRequestKeys(held + named) ?? []
+            guard keys.count <= Session.pullRequestLimit else {
+                return .failure("a session has at most \(Session.pullRequestLimit) pull requests", code: "bad-request")
+            }
+            self.projects[loc.p].sessions[loc.s].pullRequestKeys = keys.isEmpty ? nil : keys
+            self.projects[loc.p].sessions[loc.s].pullRequestsAreSet = true
+            self.save()
+            return .success(keys.joined(separator: "\n"))
+        },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
         },

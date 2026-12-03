@@ -14,6 +14,7 @@ public enum CLIMain {
         "list-hosts", "hosts",
         "set-default-host",
         "session-host",
+        "set-pull-requests",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -173,6 +174,10 @@ public enum CLIMain {
             req.hostId = parsed.flags["host"]
         case "set-default-host":
             req.hostId = parsed.flags["host"] ?? parsed.positionals.first
+        case "set-pull-requests":
+            // `--add` takes the name after it as its value.
+            req.action = parsed.flags["add"].map { _ in "add" }
+            req.text = ([parsed.flags["add"] ?? ""] + parsed.positionals).filter { !$0.isEmpty }.joined(separator: " ")
         case "rename-project":
             req.name = parsed.flags["name"] ?? parsed.positionals.first
             if req.name == nil {
@@ -856,6 +861,8 @@ public enum CLIMain {
           copilot-projects list-hosts              List available execution hosts
           copilot-projects session-host            Print the host a session runs on and its project's default host
               [--session ID]
+          copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
+              [--add] [URL | OWNER/REPO#N ...] [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]
