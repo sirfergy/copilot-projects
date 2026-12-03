@@ -1638,6 +1638,11 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(CLIMain.run(["set-pull-requests"], environment: environment), 0)
             XCTAssertNil(received.last?.action)
             XCTAssertEqual(received.last?.text, "")
+
+            // A flag the command does not take is refused: a mistyped --add would name nothing.
+            XCTAssertEqual(
+                CLIMain.run(["set-pull-requests", "--ad", "octocat/hello-world#7"], environment: environment), 2)
+            XCTAssertEqual(received.count, 2)
         }
     }
 

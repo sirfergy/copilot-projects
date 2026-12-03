@@ -175,6 +175,13 @@ public enum CLIMain {
         case "set-default-host":
             req.hostId = parsed.flags["host"] ?? parsed.positionals.first
         case "set-pull-requests":
+            // A mistyped flag would take a name as its value and leave none named.
+            let extras = parsed.flags.keys.filter { $0 != "add" && $0 != "session" }.sorted().map { "--\($0)" }
+            guard extras.isEmpty else {
+                fail("set-pull-requests: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects set-pull-requests [--add] [URL | OWNER/REPO#N ...] [--session ID]")
+                return 2
+            }
             // `--add` takes the name after it as its value.
             req.action = parsed.flags["add"].map { _ in "add" }
             req.text = ([parsed.flags["add"] ?? ""] + parsed.positionals).filter { !$0.isEmpty }.joined(separator: " ")
