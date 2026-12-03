@@ -25,7 +25,9 @@ extension AppModel {
             let before = projects[location.p].sessions[location.s].answersChildQuestions
             projects[location.p].sessions[location.s].answersChildQuestions = request.action != "off"
             // A setting that is not saved is lost when the app starts again, so the command does not report it.
-            guard (try? persistWorkspace()) != nil else {
+            do { try persistWorkspace() }
+            catch {
+                NSLog("copilot-projects: failed to save workspace state: \(error)")
                 projects[location.p].sessions[location.s].answersChildQuestions = before
                 return .failure(
                     "The workspace could not be saved, so the setting is as it was.", code: "persistence-unavailable")

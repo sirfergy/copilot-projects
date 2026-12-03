@@ -816,10 +816,10 @@ without the setting, and the first answer wins, yours or the parent's. A parent 
 of a form that the session's question card shows as a form: not of a form the card cannot
 show, a question that opens a link, a permission request, or an entry of the `questions`
 array. Of the forms, it is told only of one that names a tool call and no source (it has a
-`toolCallId` and no `elicitationSource`), as a question that Copilot asks with its question
-tool does. A form that a tool such as an MCP server asks for names that tool as its source,
-and a form that an extension asks for, or a consent that Copilot asks as a form, names no
-tool call: those are requests to you, and `answer-question` refuses them. An extension's
+non-empty `toolCallId` and no `elicitationSource`), as a question that Copilot asks with its
+question tool does. A form that a tool such as an MCP server asks for names that tool as its
+source, and a form that an extension asks for, or a consent that Copilot asks as a form, names
+no tool call: those are requests to you, and `answer-question` refuses them. An extension's
 form whose request names a tool call itself is not told apart from Copilot's question.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
@@ -830,7 +830,8 @@ whose tracker never offers a send, such as one whose Copilot is on a remote runt
 never told: its children's questions stay with you. A prompt the app has handed to the
 parent's tracker is not sent again in that conversation, also when the tracker then refuses
 it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
-saved with the parent session.
+saved with the parent session. When the workspace cannot be saved, `answer-child-questions`
+exits 5 and leaves the setting as it was.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:

@@ -212,6 +212,18 @@ final class SessionQuestionsTests: XCTestCase {
             XCTAssertEqual(received.last?.text, answer.text)
         }
 
+        // A values file that makes the largest request the app reads is sent, and one byte more is refused.
+        let empty = command("answer-question", session: "s1", requestId: "q1", action: "values-file", text: "")
+        let room = try Wire.maximumRequestBytes - (Wire.encodeLine(empty).count - 1)
+        let padded = root.appendingPathComponent("padded.json")
+        for (bytes, status) in [(room, Int32(0)), (room + 1, 2)] {
+            let before = received.count
+            try Data(repeating: UInt8(ascii: "1"), count: bytes).write(to: padded)
+            XCTAssertEqual(
+                CLIMain.run(answerQuestion + ["--values-file", padded.path], environment: environment), status)
+            XCTAssertEqual(received.count, before + (status == 0 ? 1 : 0), "\(bytes)")
+        }
+
         XCTAssertEqual(CLIMain.run(["answer-child-questions", "--session", "s1"], environment: environment), 0)
         XCTAssertEqual(received.last?.command, "answer-child-questions")
         XCTAssertNil(received.last?.action)

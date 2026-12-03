@@ -72,6 +72,9 @@ public struct ControlResponse: Codable, Sendable {
 }
 
 public enum Wire {
+    /// The most bytes of a request, before the end of its line, that the app reads.
+    public static let maximumRequestBytes = 64 * 1024
+
     /// Encodes a value to a single line of JSON terminated by `\n`.
     public static func encodeLine<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()

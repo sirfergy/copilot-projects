@@ -220,7 +220,7 @@ final class ControlServer: @unchecked Sendable {
         var tv = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        let maxRequest = 64 * 1024
+        let maxRequest = Wire.maximumRequestBytes
 
         var data = Data()
         var buf = [UInt8](repeating: 0, count: 4096)

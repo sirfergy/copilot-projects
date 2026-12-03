@@ -475,12 +475,12 @@ public enum CLIMain {
                 return 2
             }
             req.text = text
-            // The app reads a request of up to 64 KiB. A larger one may not reach it, and the command would
-            // report an I/O error, as it does for a lost connection.
-            let size = (try? Wire.encodeLine(req).count) ?? 0
-            guard size <= 64 * 1024 else {
+            // A request larger than the app reads may not reach it, and the command would report an I/O error,
+            // as it does for a lost connection. The app counts a request without the end of its line.
+            let size = (try? Wire.encodeLine(req).count - 1) ?? 0
+            guard size <= Wire.maximumRequestBytes else {
                 fail("the values file is too large: its \(values.count) bytes make a request of \(size) bytes, "
-                    + "and the app reads at most \(64 * 1024)")
+                    + "and the app reads at most \(Wire.maximumRequestBytes) bytes")
                 return 2
             }
         }
