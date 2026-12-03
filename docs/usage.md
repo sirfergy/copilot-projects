@@ -659,7 +659,10 @@ the only emulator.
 - **Park a session (opt-in):** stops its dtach master, Copilot and tracker, and keeps the
   row, the transcript and the resume marker. Opening the session, or
   `copilot-projects unpark-session`, runs `copilot --resume` in the same row. See "Park
-  idle sessions" in the README.
+  idle sessions" in the README. With **Park Idle Sessions ▸ After 4 Hours** or **After 24
+  Hours**, the tracker scan also parks, at most every ten minutes and one at a time, each
+  session that **Park All Idle Sessions…** would park whose `events.jsonl` was last
+  written, and whose Copilot process started, at least that long ago.
 - **Reconnect from another host:**
   ```bash
   ssh you@mac

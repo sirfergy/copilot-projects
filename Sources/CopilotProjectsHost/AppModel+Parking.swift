@@ -6,11 +6,17 @@ import CopilotProjectsProtocol
 /// transcript and the resume marker stay, and Copilot starts again in the same
 /// row when the session is opened. Opt-in, and off by default.
 enum SessionParking {
-    /// `UserDefaults` key holding `off` (the default) or `manual`.
+    /// `UserDefaults` key holding `off` (the default), `manual`, or a timed choice.
     static let settingKey = "parkIdleSessions"
     static let explainedKey = "parkIdleSessionsExplained"
     static let off = "off"
     static let manual = "manual"
+    static let after4Hours = "4h"
+    static let after24Hours = "24h"
+    /// How long a session stays idle under each timed choice before it is parked without you choosing it.
+    static let idleWindows: [String: TimeInterval] = [after4Hours: 4 * 3_600, after24Hours: 24 * 3_600]
+    /// The least time from launch to the first round of timed parking, and between rounds.
+    static let timedRoundInterval: TimeInterval = 600
     static let checkKind = CLISDKOperationKind.sessionParkCheck.rawValue
     static let stopTimeout: Duration = .seconds(20)
     static let resumeTimeoutMilliseconds: Int64 = 90_000
@@ -183,11 +189,12 @@ extension AppModel {
     /// Parks one session. Returns nil once Copilot has been told to stop, or why
     /// the session was left alone. A refusal leaves the session untouched.
     @discardableResult
-    func parkSession(_ sessionId: String, unattended: Bool = false) async -> String? {
+    func parkSession(_ sessionId: String, unattended: Bool = false, window: TimeInterval? = nil) async -> String? {
         if unattended, await hostsAnotherSession(sessionId) {
             return "Its Copilot may be running another session too."
         }
         if let blocker = parkBlocker(for: sessionId, unattended: unattended) { return blocker }
+        if let window, !hasBeenIdle(sessionId, for: window) { return "It has not been idle for the chosen time." }
         // Close the doors before asking: from here every input path answers busy.
         var attempt = setParked(sessionId, .parking)
         controllers[sessionId]?.terminalView.isHidden = true
@@ -208,6 +215,10 @@ extension AppModel {
             ? parkBlocker(for: sessionId, unattended: unattended, attempt: attempt)
             : "Copilot is busy, or didn't answer." {
             return standDown(sessionId, attempt, reason)
+        }
+        // A park the timer chose must still be due: the setting names a time that short, and the session is unused.
+        if let window, (idleWindow ?? .infinity) > window || !hasBeenIdle(sessionId, for: window) {
+            return standDown(sessionId, attempt, "It is no longer due under Park Idle Sessions.")
         }
         // Saved before the stop, so a restart can tell when the old CLI is gone.
         attempt = setParked(sessionId, .parking, processes: processes)
@@ -487,6 +498,49 @@ extension AppModel {
         Task { @MainActor [weak self] in
             // One at a time: each is one question and one stop.
             for sessionId in sessionIds { await self?.parkSession(sessionId, unattended: true) }
+        }
+    }
+
+    // MARK: - timed parking
+
+    /// The idle time the setting names, or nil when it names none (Off or Only When I Choose).
+    private var idleWindow: TimeInterval? {
+        SessionParking.idleWindows[defaults.string(forKey: SessionParking.settingKey) ?? SessionParking.off]
+    }
+
+    /// Whether the session is known to have done nothing for `window`: its transcript was not written
+    /// and its Copilot did not start. The start counts as use, because a session that was
+    /// just resumed may show no write. The process is read only for a transcript that old.
+    private func hasBeenIdle(_ sessionId: String, for window: TimeInterval) -> Bool {
+        guard let loc = locateIndex(sessionId) else { return false }
+        let session = projects[loc.p].sessions[loc.s]
+        let cutoff = Date().addingTimeInterval(-window)
+        guard session.hostId == nil, session.status == .idle,
+              liveCopilotSessions.contains(sessionId),
+              session.agentActivity != nil, let copilotId = validatedCopilotSessionMarker(for: sessionId),
+              let transcript = parkingRuntime.sessionStore().transcriptPath(for: copilotId),
+              let written = (try? FileManager.default.attributesOfItem(atPath: transcript))?[.modificationDate]
+                as? Date, written <= cutoff,
+              let started = parkingRuntime.liveProcesses(sessionId).map(\.startSeconds).min() else { return false }
+        return Date(timeIntervalSince1970: TimeInterval(started)) <= cutoff
+    }
+
+    /// Parks the sessions Park All would try that have been idle for the time the setting
+    /// names, one at a time as Park All does. Runs with every tracker scan, and starts a
+    /// round at most every `timedRoundInterval`.
+    func parkSessionsIdleTooLong(now: Date) {
+        guard idleWindow != nil, now >= nextTimedParkRound else { return }
+        nextTimedParkRound = .distantFuture
+        let sessionIds = projects.flatMap(\.sessions).map(\.id)
+        Task { @MainActor [weak self] in
+            for sessionId in sessionIds {
+                // Judged before each park: a round of many can take minutes, and the setting can change.
+                guard let self, let window = self.idleWindow else { break }
+                guard self.hasBeenIdle(sessionId, for: window),
+                      self.parkBlocker(for: sessionId, unattended: true) == nil else { continue }
+                await self.parkSession(sessionId, unattended: true, window: window)
+            }
+            self?.nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
         }
     }
 

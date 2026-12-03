@@ -418,13 +418,26 @@ tool approvals follow your normal Copilot CLI permission settings.
 An idle session's Copilot keeps its memory. Parking quits Copilot in an idle session
 and keeps the session in your list with its transcript. Copilot starts again in the
 same row, with the same conversation, when you open the session. That takes a few
-seconds.
+seconds. Parking closes the session's terminal, so anything else running in it ends too.
 
-Parking is off by default. Turn it on with **Copilot Projects ▸ Park Idle Sessions ▸
-Only When I Choose**. The Session menu then has **Park Session**, **Park All Idle
+Parking is off by default. Turn it on with **Copilot Projects ▸ Park Idle Sessions**. With
+**Only When I Choose**, the Session menu has **Park Session**, **Park All Idle
 Sessions…**, and **Resume Session**, and right-clicking any session offers **Park
 Session** for that session. A script can do both with `park-session` and
 `unpark-session`, described under [Command-line access](#command-line-access).
+
+**After 4 Hours** and **After 24 Hours** add a timer to all of that: a session that has
+been idle that long is parked without you choosing it. A session counts as idle from the last
+time anything was written to its conversation, or from when its Copilot process started,
+whichever is later. So a session that is resumed by the app or restarted gets the full
+time again, and looking at a session without sending anything changes nothing. Time the
+Mac was asleep counts. The app looks about every ten minutes, starting ten minutes after it
+launches, and parks one session at a time. Parking is explained only the first time it is
+turned on: where it is already on, choosing a timed option says nothing, and sessions
+already idle that long start being parked within about ten minutes. The timer parks only
+what **Park All Idle Sessions…** would: it follows the rules below and leaves alone the
+session on screen, a session open in another client, and one whose Copilot is running
+another session too.
 
 A session is parked only after Copilot confirms it is idle. Sessions that are working,
 waiting for you, scheduled, or running background work are
@@ -644,8 +657,9 @@ not. The command waits for the answer, usually under a second and 20 at most, an
 no answer counts as busy. Only a Copilot the app has seen running on this Mac,
 whose tracker is taking the question, is asked: a session on a remote host, a
 parked one, one without a Copilot, and one whose tracker is not offering the
-question are judged by the rules alone. `--project` refuses (exit 3) a session that has since
-been moved to another project. Exit 4 means the session no longer exists, 5 means
+question are judged by the rules alone. The command also exits 8 while a park is asking
+the session's Copilot whether it is idle. `--project` refuses (exit 3) a session that has
+since been moved to another project. Exit 4 means the session no longer exists, 5 means
 the workspace state is unavailable (retry), 2 invalid arguments, and 1 anything
 else.
 

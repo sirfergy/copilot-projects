@@ -712,7 +712,8 @@ extension AppModel {
 
     /// Why a scripted ending (`close-session`) leaves a session alone, or nil for one
     /// it may end. Unlike the remote path, no person confirmed the close, so it refuses
-    /// a session that has reported work or is the selected tab of the selected project
+    /// a session that has reported work, one a park is still asking Copilot about (a
+    /// parking record with no process yet), or the selected tab of the selected project
     /// (what the window shows, even while another app is in front). `projectId` refuses
     /// a session the user has since moved elsewhere.
     func automationCloseRefusal(sessionId: String, projectId: String?) -> AutomationSessionCloseResult? {
@@ -725,6 +726,7 @@ extension AppModel {
         let project = projects[location.p]
         if let projectId, project.id != projectId { return .conflict }
         if project.sessions[location.s].requiresEndConfirmation
+            || project.sessions[location.s].parked.map({ $0.state == .parking && $0.processes.isEmpty }) == true
             || (selectedProjectId == project.id && project.selectedSessionId == sessionId) {
             return .busy
         }
@@ -841,7 +843,7 @@ extension AppModel {
         case .conflict:
             return .failure("the session belongs to a different project", code: "conflict")
         case .busy:
-            return .failure("the session is the selected tab or has active or pending work; "
+            return .failure("the session is the selected tab, has active or pending work, or is being parked; "
                 + "retry later", code: "busy")
         case .unavailable:
             return .failure("the workspace state is unavailable; retry later", code: "unavailable")

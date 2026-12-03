@@ -166,6 +166,8 @@ private struct WorkspaceCommands: Commands {
             )) {
                 Text("Off").tag(SessionParking.off)
                 Text("Only When I Choose").tag(SessionParking.manual)
+                Text("After 4 Hours").tag(SessionParking.after4Hours)
+                Text("After 24 Hours").tag(SessionParking.after24Hours)
             }
             Divider()
             SSHHostsSettingsMenu(
