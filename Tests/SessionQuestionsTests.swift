@@ -557,6 +557,32 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(try takePrompt(parent).action.prompt, prompt)
     }
 
+    func testARefusedSendIsNotFollowedByAnAskForTheNextForm() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        // The parent's Copilot takes the prompt for one form and the app starts again. It then holds that
+        // prompt only in its ledger, and asking the send for it writes the ledger.
+        let taken = form("taken")
+        try publish(child, forms: [taken])
+        try takePrompt(parent)
+        try publish(child)
+        try startApp([parent, child])
+        try publish(parent)
+        // Of the two forms ahead of it one is sent. By the next status pass the parent's tracker takes no
+        // prompt, which the app has not scanned, so the send refuses the other. The app asks for nothing more.
+        try publish(child, forms: [form("sent"), form("refused"), taken])
+        try FileManager.default.removeItem(at: file(parent, "session-send"))
+        try JSONEncoder().encode(snapshot(parent, ready: false))
+            .write(to: file(parent, "agent-activity"), options: .atomic)
+        let ledger = try ledgerFile()
+        model.reconcileStatus(now: Date())
+        XCTAssertEqual(try ledgerFile(), ledger)
+        XCTAssertFalse(hasPrompt(parent))
+    }
+
     func testASettingThatCouldNotBeSavedIsRefusedAndStaysAsItWas() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         try startApp([parent])
