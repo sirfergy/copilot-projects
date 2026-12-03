@@ -2989,7 +2989,9 @@ final class AppLogicTests: XCTestCase {
         let responseURL = directory
             .appendingPathComponent("\(session.id).elicitation-response.json")
         var snapshotWrite = 0
-        let now = Date()
+        // A whole second. ISO8601DateFormatter rounds .9995 s and more up to the next second, and a snapshot
+        // dated after `now` is not fresh. On Dec 3 five assertions failed in a CI run that got here at a second's end.
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         var hasTarget = true
         var hasLiveAgent = true
         var isAtLiveBottom = true
