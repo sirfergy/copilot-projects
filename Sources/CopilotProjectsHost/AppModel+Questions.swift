@@ -44,7 +44,7 @@ extension AppModel {
             // What Copilot asks with choices or for a typed answer, as it can for a consent, stays with the user.
             return questions.contains { $0.requestId == requestId }
                 ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
-                : .failure("That question is no longer waiting for an answer.", code: "gone")
+                : .failure("The session lists no open question of that id.", code: "gone")
         }
         var answer = RemoteElicitationAnswer(requestId: requestId, action: .decline)
         if request.action == "values-file" {
@@ -61,11 +61,13 @@ extension AppModel {
         if result.state == .applied { return .success(code: "applied") }
         return .failure(
             "\(result.message ?? "Copilot did not apply this answer.") See what the session asks with: "
-                + "copilot-projects questions --session \(sessionId)", code: result.state.rawValue)
+                + "copilot-projects questions --session \(sessionId) --request-id="
+                + TerminalController.shellSingleQuote(requestId), code: result.state.rawValue)
     }
 
-    /// Steers a parent that answers its children's questions for each form in `snapshot`, with the
-    /// commands that read it and answer it. The session goes on waiting for the user.
+    /// Steers a parent that answers its children's questions for each form in `snapshot` that names a tool call
+    /// and no source and that the session's own card shows as a form, with the commands that read it and answer
+    /// it. The session goes on waiting for the user.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, now: Date
     ) {
@@ -83,8 +85,7 @@ extension AppModel {
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        // Only a form is handed over, and a form is what the session's own card shows one for. The rest stay
-        // with the user.
+        // The rest stay with the user.
         for form in snapshot.trackedElicitations ?? []
         where form.elicitationSource == nil && form.toolCallId != nil && form.remoteRequest().form != nil {
             // The request id names the parent, its conversation and the question, and the send keeps a record

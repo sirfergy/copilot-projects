@@ -340,7 +340,7 @@ final class SessionQuestionsTests: XCTestCase {
             XCTAssertEqual(
                 refused.error,
                 "The answer could not be sent. See what the session asks with: "
-                    + "copilot-projects questions --session \(session.id)")
+                    + "copilot-projects questions --session \(session.id) --request-id='\(request.requestId ?? "")'")
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "elicitation-response").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "user-input-response").path))
@@ -350,7 +350,7 @@ final class SessionQuestionsTests: XCTestCase {
         let late = await model.questionCommand(
             command("answer-question", session: session.id, requestId: "strict", action: "decline"))
         XCTAssertEqual(late.code, "gone")
-        XCTAssertEqual(late.error, "That question is no longer waiting for an answer.")
+        XCTAssertEqual(late.error, "The session lists no open question of that id.")
 
         // A tracker that lost its connection republishes its last list. It is not read: nothing in it can be answered.
         var disconnected = AgentActivitySnapshot.tracker(

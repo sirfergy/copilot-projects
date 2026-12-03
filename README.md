@@ -716,7 +716,7 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 
 `questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
 With `--request-id` it prints only the entry of that id, and two empty lists for an id that
-is not open. A
+the session does not list. A
 form has `requestId` and `message`, and a `schema` when it takes values: answer it with
 `--values-file` and a file that holds a JSON object with a value for each required property
 of the schema, and for any other property you answer, or `--decline` it. A question has
@@ -733,13 +733,16 @@ receipt was seen. Other values, and `--decline`, exit 1.
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of its
 own that the command does not apply: a values file may name a value twice in a multiple
-choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the question was
-no longer waiting when the command looked. It exits 2 for a question that is answered in the
-session, and when the values file holds no JSON object. It exits 1, with a message, when the
-answer does not fit the question, when another answer is on its way or got there first, when
-Copilot refused it, and when the outcome is unknown. Both commands exit 9 for a parked
-session. They exit 8 when the session's tracker is not ready: try again. Their other exit
-codes are those of `close-session`.
+choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the session
+listed no open question of that id when the command looked. It exits 2 for a question that
+is answered in the session, and when the values file holds no JSON object. That holds for a
+values file the app receives: a request to the app can be up to 64 KiB, and a values file
+that makes it larger may not be delivered, whatever it holds, in which case the command
+reports an I/O error and exits 1. It also exits 1, with a message, when the answer does not
+fit the question, when another answer is on its way or got there first, when Copilot refused
+it, and when the outcome is unknown. Both commands exit 9 for a parked session. They exit 8
+when the session's tracker is not ready: try again. Their other exit codes are those of
+`close-session`.
 
 A session can be told of the questions its child sessions ask, to answer them:
 
