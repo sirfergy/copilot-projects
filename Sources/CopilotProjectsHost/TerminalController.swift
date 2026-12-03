@@ -36,9 +36,11 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     private(set) var reattachedToExistingShell = false
     /// Sends `SIGCONT` to the session's Copilot processes that a fresh read finds not stopped.
     var continueCopilot: (_ sessionId: String) -> Void = { sessionId in
-        let snapshot = ProcessTree.snapshot(maxAge: .zero)
-        ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot, includingStopped: false)[sessionId]?
-            .forEach { kill($0, SIGCONT) }
+        Task.detached(priority: .userInitiated) {
+            let snapshot = ProcessTree.snapshot(maxAge: .zero)
+            ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot, includingStopped: false)[sessionId]?
+                .forEach { kill($0, SIGCONT) }
+        }
     }
     /// Probes for a surviving master, then starts the process with the
     /// arguments this controller was created with.
