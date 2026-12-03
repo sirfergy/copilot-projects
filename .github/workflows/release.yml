@@ -68,8 +68,8 @@ jobs:
               # was skipped by a green run that nobody looked at.
               if is_merge_missing_its_pull_request "$GITHUB_SHA" "$(git log -1 --format=%s "$GITHUB_SHA")" \
                 <<< "$triggering_pull_requests"; then
-                echo "GitHub named no merged pull request for $GITHUB_SHA, whose subject ends in a pull request number, so nothing was released." >&2
-                echo "Run this job again. If it fails again once GitHub answers normally, the commit was not made by a pull request's merge." >&2
+                echo "GitHub named no merged pull request for $GITHUB_SHA, whose subject names a pull request, so nothing was released." >&2
+                echo "Run this job again when no Release run is running or waiting: a later run releases this commit too. If it fails again once GitHub answers normally, the commit was not made by a pull request's merge." >&2
                 exit 1
               fi
               echo "should_release=false" >> "$GITHUB_OUTPUT"

@@ -893,7 +893,7 @@ class ReleaseTests(unittest.TestCase):
             GITHUB_STEP_SUMMARY=str(self.root / "github-summary"), EVENT_NAME=event,
             INPUT_VERSION=version, MOCK_DATE=date, MOCK_LATEST_TAG=latest,
             # Unnamed: the pull request GitHub lists was merged as another commit.
-            MOCK_MERGED_SHA=head if named else "",
+            MOCK_MERGED_SHA=head if named else "0" * 40,
         )
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=root, env=self.env,
@@ -968,7 +968,8 @@ class ReleaseTests(unittest.TestCase):
         self.git(root, "commit", "--allow-empty", "-qm", "resume an ended session in a new tab (#424)")
         result, outputs = self.run_release_validation(root, "2026 10 08 PDT", latest="v0.9.121", named=False)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("so nothing was released.\nRun this job again.", result.stdout)
+        self.assertIn("so nothing was released.\nRun this job again when no Release run is running or waiting",
+                      result.stdout)
         self.assertEqual(outputs, {})
 
         self.git(root, "commit", "--allow-empty", "-qm", "pushed straight to main")
@@ -1174,15 +1175,18 @@ class ReleaseVersionTests(unittest.TestCase):
         sha = "10f562f4ad6788e8b8c3a5637e94310174aa9709"
         numbered = "add a command that resumes an ended copilot session in a new tab (#424)"
         merged = {"merged_at": "2026-12-02T17:46:31Z", "base": {"ref": "main"}, "merge_commit_sha": sha}
+        merge_commit = "Merge pull request #283 from sirfergy/a-branch"
         for pulls, subject, missing in (
             ([], numbered, True),
+            ([], merge_commit, True),
             # Listed before GitHub records its merge.
             ([{**merged, "merged_at": None}], numbered, True),
             # Merged into another branch and then pushed to main: GitHub names it.
             ([{**merged, "base": {"ref": "release"}}], numbered, False),
-            # A direct push, and subjects that do not end as a squash merge's does.
+            # A direct push, and subjects that are not a merge's own.
             ([], "pushed straight to main", False),
             ([], f'Revert "{numbered}"', False),
+            ([], f'Revert "{merge_commit}"', False),
             ([], "add a command(#424)", False),
         ):
             with self.subTest(pulls=pulls, subject=subject):
