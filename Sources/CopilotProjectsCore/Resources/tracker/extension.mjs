@@ -445,6 +445,11 @@ if (validSessionId && socketPath) {
     // classified `user.message` (a remote command, a notification wake).
     // Replay ends the previous request there, as the unpersisted idle did.
     const liveRequestOpeners = new Set();
+    // The event that last started a request live without a typed message: a
+    // remote command, or a turn start after an idle. The turn open before it
+    // ends only when the transcript reads that event, which from the journal
+    // is a re-read later, so until then a live reply is not shown in that turn.
+    let liveRequestStartId = null;
     let latestResumeTranscriptTurnId = null;
     let synthesizedTaskCompletionContent = null;
     let transcriptInitialized = false;
@@ -2925,6 +2930,9 @@ if (validSessionId && socketPath) {
             workflowLiveTurnId = event.id;
             liveMessageStreams.clear();
             refreshPendingMessages();
+        } else if (root && event.type === "user.message" && isRemoteCommandMessage(event)) {
+            // A typed request's turn ends at a remote command, so its reply is not that turn's.
+            workflowLiveTurnId = null;
         }
         if (root && event.type === "tool.execution_complete"
                 && askUserAnswer(event.data) !== null) {
@@ -2936,7 +2944,12 @@ if (validSessionId && socketPath) {
         if (root && ["assistant.message_delta", "assistant.message"].includes(event.type)
                 && typeof event.data.messageId === "string") {
             const id = boundedMetadataText(event.data.messageId);
-            const turnId = workflowLiveTurnId || pendingTranscriptTurn?.id;
+            // The open turn is this request's own once the transcript has read
+            // the request's start, which it has at once when it reads no journal.
+            const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative
+                || transcriptEventIds.has(liveRequestStartId);
+            if (startRead) liveRequestStartId = null;
+            const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
             if (turnId) {
                 const previous = liveMessageStreams.get(id);
                 const content = event.type === "assistant.message"
@@ -4501,6 +4514,10 @@ if (validSessionId && socketPath) {
                 while (liveRequestOpeners.size > MAX_LIVE_ERROR_SCOPES) {
                     liveRequestOpeners.delete(liveRequestOpeners.values().next().value);
                 }
+                liveRequestStartId = event.id;
+            } else if (isRemoteCommandMessage(event)
+                    && typeof event.id === "string" && event.id.length > 0) {
+                liveRequestStartId = event.id;
             }
             liveRequestOpen = true;
         } else if (event.type === "session.idle" || event.type === "session.shutdown") {
@@ -5391,6 +5408,7 @@ if (validSessionId && socketPath) {
         liveRequestOpen = null;
         liveTranscriptErrorScopes.clear();
         liveRequestOpeners.clear();
+        liveRequestStartId = null;
         closeActivityIdleBaseline = idleGeneration;
         closeActivityState = "pending";
         closeActivityPendingSince = Date.now();
