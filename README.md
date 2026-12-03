@@ -716,19 +716,17 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 
 `questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
 With `--request-id` it prints only the entry of that id, and two empty lists for an id that
-the session does not list. A
-form has `requestId` and `message`, and a `schema` when it takes values: answer it with
-`--values-file` and a file that holds a JSON object with a value for each required property
-of the schema, and for any other property you answer, or `--decline` it. A question has
-`requestId`, `question`, `choices` and `allowFreeform`: Copilot asks one with choices or for
-a typed answer, as it can for a consent of its own. It is answered in the session, and the
-command refuses its id. A question that opens a link can only be declined this way, and a
-permission request is not answered this way. A form whose `mode` is `terminal` or
-`terminal-default` is a question Copilot handles in its terminal, and a parent session is
-not told of it. The command takes one answer for it: `--values-file` with the default that
-the schema of a `terminal-default` form names. The app then presses Return in that terminal
-while it shows the question, and exit 0 means that the key was sent, not that Copilot's
-receipt was seen. Other values, and `--decline`, exit 1.
+the session does not list. A form has `requestId` and `message`, and a `schema` when it
+takes values: answer it with `--values-file` and a file that holds a JSON object with a
+value for each required property of the schema, and for any other property you answer, or
+`--decline` it. A question has `requestId`, `question`, `choices` and `allowFreeform`:
+Copilot asks one with choices or for a typed answer, as it can for a consent of its own. It
+is answered in the session, and the command refuses its id. A question that opens a link can
+only be declined this way, and a permission request is not answered this way. A form whose
+`mode` is `terminal` or `terminal-default` is a question Copilot handles in its terminal. It
+is listed, and a parent session is not told of it. The command refuses its id as it refuses
+a question's: an answer given in the terminal counts as yours, so it is answered in the
+session.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of its

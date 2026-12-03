@@ -11,7 +11,7 @@ extension AppModel {
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
     /// `answer-question` answers a form through the app's checks for an answer. It answers with the tracker's
-    /// receipt, with `indeterminate` when its wait for one ends, or, for a terminal form, once Return is sent.
+    /// receipt, or with `indeterminate` when its wait for one ends.
     /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
     func questionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
@@ -40,9 +40,11 @@ extension AppModel {
                 ?? .failure("could not encode the session's questions")
         }
         let requestId = request.requestId ?? ""
-        guard forms.contains(where: { $0.requestId == requestId }) else {
+        let listed = forms.contains { $0.requestId == requestId }
+        guard listed, !requestId.hasPrefix(NotificationReplyResolver.syntheticRequestPrefix) else {
             // What Copilot asks with choices or for a typed answer, as it can for a consent, stays with the user.
-            return questions.contains { $0.requestId == requestId }
+            // So does what it asks in its terminal: an answer given there counts as the user's own.
+            return listed || questions.contains { $0.requestId == requestId }
                 ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
                 : .failure("The session lists no open question of that id.", code: "gone")
         }

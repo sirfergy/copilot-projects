@@ -289,7 +289,7 @@ final class SessionQuestionsTests: XCTestCase {
             let request = command(
                 "answer-question", session: session.id, requestId: outcome.id, action: outcome.action,
                 text: outcome.text)
-            // A task made here starts on the main actor, so one yield lets it write its handoff.
+            // A task made here starts on the main actor; the loop yields until it has written its handoff.
             let answer = Task { await model.questionCommand(request, pollInterval: .milliseconds(5)) }
             let file = file(session, "elicitation-response")
             for _ in 0..<20 where !FileManager.default.fileExists(atPath: file.path) { await Task.yield() }
@@ -364,7 +364,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(missing.code, "gone")
     }
 
-    func testAFormCopilotHandlesInItsTerminalTakesItsDefaultAndNothingElse() async throws {
+    func testAFormCopilotHandlesInItsTerminalIsListedAndNotAnswered() async throws {
         let session = Session(title: "Worker", cwd: root.path)
         var asked = form("synthetic::durable-ask-user::call")
         asked.message = "Rerun failed jobs?"
@@ -376,6 +376,7 @@ final class SessionQuestionsTests: XCTestCase {
             "properties": .object(["rerun": .object(["type": .string("boolean"), "default": .bool(true)])]),
         ])
         var returns = 0
+        // The terminal shows the question as the app requires before it presses Return for a person.
         try startApp([session]) { _ in
             RemoteElicitationTerminalTarget(
                 isAtLiveBottom: true,
@@ -389,23 +390,18 @@ final class SessionQuestionsTests: XCTestCase {
                 })
         }
         try publish(session, forms: [asked])
+        let listed = await model.questionCommand(command("questions", session: session.id))
+        XCTAssertEqual(listed.text?.contains(asked.requestId), true)
 
-        // Another value and a decline are refused, and no key is sent.
-        for (action, text) in [("values-file", #"{"rerun":false}"#), ("decline", nil)] as [(String, String?)] {
+        // An answer given in the terminal counts as the user's own. So the command refuses the form's id as it
+        // refuses a question's, its default included, and presses no key.
+        for (action, text) in [("values-file", #"{"rerun":true}"#), ("decline", nil)] as [(String, String?)] {
             let refused = await model.questionCommand(command(
                 "answer-question", session: session.id, requestId: asked.requestId, action: action, text: text))
-            XCTAssertEqual(refused.code, "rejected", action)
+            XCTAssertEqual(refused.code, "bad-request", action)
+            XCTAssertEqual(refused.error, "That question is answered in the session, not by this command.")
         }
         XCTAssertEqual(returns, 0)
-
-        // The default presses Return in the terminal that shows the question, once, and no answer is
-        // handed to the tracker.
-        let taken = await model.questionCommand(command(
-            "answer-question", session: session.id, requestId: asked.requestId, action: "values-file",
-            text: #"{"rerun":true}"#))
-        XCTAssertEqual(taken.code, "applied")
-        XCTAssertEqual(returns, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "elicitation-response").path))
     }
 
     func testAParentThatAnswersItsChildrensQuestionsIsSentEachOnceAndTheChildGoesOnWaiting() async throws {
