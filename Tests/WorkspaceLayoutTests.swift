@@ -501,4 +501,113 @@ final class WorkspaceLayoutTests: XCTestCase {
             XCTAssertEqual(NSCursor.current, .arrow)
         }
     }
+
+    /// A right click on a link made the clicked message taller than its place in the full-width
+    /// transcript, so it lay over the turns above it until the transcript was shown again. AppKit lays
+    /// the text out itself to build the menu, from an intrinsic size that was for the transcript's
+    /// minimum width. That size follows the text to another width too: in the side drawer nothing
+    /// else tells AppKit that it changed.
+    @MainActor
+    func testRightClickingALinkLeavesATranscriptMessageInItsFrame() async throws {
+        try await withWorkspace { model, _, window in
+            let sid = try XCTUnwrap(model.globalSelectedSessionId)
+            let previousFullWidth = UserDefaults.standard.object(forKey: TranscriptDrawer.fullWidthTranscriptKey)
+            defer {
+                if let previousFullWidth {
+                    UserDefaults.standard.set(previousFullWidth, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: TranscriptDrawer.fullWidthTranscriptKey)
+                }
+            }
+            UserDefaults.standard.set(true, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+
+            let now = Date()
+            Paths.ensureStateDir()
+            let snapshot = TranscriptSnapshot(
+                schemaVersion: 3,
+                updatedAt: now,
+                copilotSessionId: "cid-1",
+                // Enough turns to scroll at both widths: the side drawer's width is then the last
+                // width the text was measured at, so only its placement says its size changed.
+                turns: (0..<6).map { (index: Int) -> TranscriptTurn in
+                    TranscriptTurn(
+                        id: "t\(index)",
+                        startedAt: now.addingTimeInterval(Double(index * 60 - 600)),
+                        endedAt: now.addingTimeInterval(Double(index * 60 - 595)),
+                        kind: "user",
+                        userContent: "What changed?",
+                        assistantMessages: [
+                            TranscriptAssistantMessage(
+                                id: "m\(index)",
+                                timestamp: now.addingTimeInterval(Double(index * 60 - 599)),
+                                content: "See [change \(index)](https://example.com/change/\(index)) for the details. "
+                                    + String(repeating: "It wraps over a few lines in the transcript. ", count: 14)
+                            )
+                        ],
+                        tools: [],
+                        isAborted: false
+                    )
+                }
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(snapshot).write(to: URL(fileURLWithPath: Paths.transcriptSnapshotPath(sessionId: sid)))
+            model.refreshSelectedTranscriptController()
+            try XCTUnwrap(model.activeTranscriptController).reload()
+            model.openTranscriptDrawer(sessionId: sid)
+            try await settle(window)
+
+            @MainActor func markdownText(in view: NSView) -> [MarkdownSelectableTextView] {
+                (view as? MarkdownSelectableTextView).map { [$0] } ?? view.subviews.flatMap(markdownText)
+            }
+            let texts = markdownText(in: try XCTUnwrap(window.contentView))
+            let message = try XCTUnwrap(texts.first { $0.string.contains("change 5") })
+            let earlier = try XCTUnwrap(texts.first { $0.string.contains("change 4") })
+            XCTAssertTrue(texts.contains { $0.string == "What changed?" })
+            @MainActor func frames() -> [NSRect] { texts.map { $0.convert($0.bounds, to: nil) } }
+            @MainActor func rightClickTheLink(in text: MarkdownSelectableTextView) throws -> NSMenu? {
+                let layoutManager = try XCTUnwrap(text.layoutManager)
+                let link = layoutManager.boundingRect(
+                    forGlyphRange: layoutManager.glyphRange(
+                        forCharacterRange: (text.string as NSString).range(of: "change"),
+                        actualCharacterRange: nil
+                    ),
+                    in: try XCTUnwrap(text.textContainer)
+                )
+                return text.menu(
+                    for: try XCTUnwrap(
+                        NSEvent.mouseEvent(
+                            with: .rightMouseDown,
+                            location: text.convert(NSPoint(x: link.midX, y: link.midY), to: nil),
+                            modifierFlags: [],
+                            timestamp: 0,
+                            windowNumber: window.windowNumber,
+                            context: nil,
+                            eventNumber: 1,
+                            clickCount: 1,
+                            pressure: 1
+                        )
+                    )
+                )
+            }
+
+            let placed = frames()
+            XCTAssertGreaterThan(message.bounds.width, 420, "The message should span the transcript")
+            let menu = try XCTUnwrap(try rightClickTheLink(in: message))
+            XCTAssertTrue(menu.items.contains { $0.title == "Copy Link" })
+            XCTAssertEqual(frames(), placed, "The message should keep its place in the full-width transcript")
+
+            UserDefaults.standard.set(false, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+            try await settle(window)
+            let narrowed = frames()
+            XCTAssertNotNil(earlier.window)
+            XCTAssertLessThan(earlier.bounds.width, 420, "The messages should be in the side drawer")
+            // Another message: AppKit did not lay the first one out again while its link was selected.
+            _ = try rightClickTheLink(in: earlier)
+            XCTAssertEqual(frames(), narrowed, "A message should keep its place in the side drawer")
+            earlier.setSelectedRange(NSRange(location: 0, length: 0))
+            _ = try rightClickTheLink(in: earlier)
+            XCTAssertEqual(frames(), narrowed, "A second layout should change nothing")
+        }
+    }
 }
