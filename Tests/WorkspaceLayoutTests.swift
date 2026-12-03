@@ -205,6 +205,12 @@ final class WorkspaceLayoutTests: XCTestCase {
             projects.setPosition(270, ofDividerAt: 0)
             sessions.setPosition(250, ofDividerAt: 0)
             try await settle(window)
+            // On Dec 1 CI read 260 below where 270 was set; a failure now says what the set and the rehost left.
+            @MainActor func widths(_ split: NSSplitView) -> String {
+                let saved = UserDefaults.standard.stringArray(forKey: "NSSplitView Subview Frames copilot-projects.projects")
+                return "frame \(split.subviews[0].frame), saved \(saved?.first ?? "nothing")"
+            }
+            let afterSet = widths(projects)
 
             for closedWhileHidden in [false, true] {
                 navigation.showsProjects = !closedWhileHidden
@@ -223,7 +229,8 @@ final class WorkspaceLayoutTests: XCTestCase {
                     named: "copilot-projects.sessions", in: try XCTUnwrap(window.contentView)))
                 XCTAssertFalse(restoredProjects.isSubviewCollapsed(restoredProjects.subviews[0]))
                 XCTAssertEqual(restoredProjects.subviews[0].frame.width, 270, accuracy: 1,
-                               "Closed while hidden: \(closedWhileHidden)")
+                               "Closed while hidden: \(closedWhileHidden). After the set: \(afterSet). "
+                                   + "After the rehost: \(widths(restoredProjects))")
                 XCTAssertEqual(restoredSessions.subviews[0].frame.width, 250, accuracy: 1,
                                "Closed while hidden: \(closedWhileHidden)")
             }
@@ -242,7 +249,8 @@ final class WorkspaceLayoutTests: XCTestCase {
             navigation.showsProjects = true
             try await settle(window)
             XCTAssertFalse(splitController.splitViewItems[0].isCollapsed)
-            XCTAssertEqual(hiddenProjects.subviews[0].frame.width, 270, accuracy: 1)
+            XCTAssertEqual(hiddenProjects.subviews[0].frame.width, 270, accuracy: 1,
+                           "After the set: \(afterSet). Now: \(widths(hiddenProjects))")
             let restoredSessions = try XCTUnwrap(split(
                 named: "copilot-projects.sessions", in: try XCTUnwrap(window.contentView)))
             XCTAssertEqual(restoredSessions.subviews[0].frame.width, 250, accuracy: 1)
@@ -448,6 +456,9 @@ final class WorkspaceLayoutTests: XCTestCase {
             let projectsSplit = try XCTUnwrap(split(named: "copilot-projects.projects", in: root))
             let dividerX = projectsSplit.subviews[0].frame.maxX + (projectsSplit.dividerThickness / 2)
             let splitDividerPoint = projectsSplit.convert(NSPoint(x: dividerX, y: 300), to: nil)
+            // On Dec 1 CI found the arrow at x 420 and nothing recorded which pane lay there.
+            let terminalX = terminalView.convert(terminalView.bounds, to: nil).minX
+            let panes = "Projects \(projectsSplit.subviews[0].frame.width) wide, terminal from x \(terminalX)"
 
             let points: [(String, NSPoint, NSCursor)] = [
                 ("terminal-uncovered", NSPoint(x: 420, y: 300), .iBeam),
@@ -475,10 +486,10 @@ final class WorkspaceLayoutTests: XCTestCase {
                 for (name, pt, expected) in points {
                     NSCursor.arrow.set()
                     movePointer(to: pt)
-                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from arrow")
+                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from arrow; \(panes)")
                     NSCursor.iBeam.set()
                     movePointer(to: pt)
-                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from iBeam")
+                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from iBeam; \(panes)")
                 }
             }
 
