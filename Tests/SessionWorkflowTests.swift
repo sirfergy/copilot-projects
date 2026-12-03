@@ -858,6 +858,7 @@ final class SessionWorkflowTests: XCTestCase {
 
     @MainActor
     func testSessionHostCommandPrintsASessionsHostAndItsProjectsDefault() throws {
+        XCTAssertTrue(CLIMain.isCommand("session-host"))
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -901,11 +902,16 @@ final class SessionWorkflowTests: XCTestCase {
         }
         XCTAssertTrue(server.start())
         defer { server.stop() }
-        XCTAssertEqual(CLIMain.run(["session-host"], environment: [
-            "COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "own",
-        ]), 0)
+        let environment = ["COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "own"]
+        XCTAssertEqual(CLIMain.run(["session-host"], environment: environment), 0)
         XCTAssertEqual(received.last?.command, "session-host")
         XCTAssertEqual(received.last?.sessionId, "own")
+
+        // Any other argument is refused, so a guessed one never answers for the calling session.
+        for stray in [["session-host", "plain"], ["session-host", "--sesion", "plain"]] {
+            XCTAssertEqual(CLIMain.run(stray, environment: environment), 2, stray.joined(separator: " "))
+        }
+        XCTAssertEqual(received.count, 1)
     }
 
     func testDesktopModelPickerCategoryGroupingAndInitialEffortPreselection() {

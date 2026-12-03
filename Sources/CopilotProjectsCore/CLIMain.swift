@@ -185,7 +185,13 @@ public enum CLIMain {
             req.path = p
         case "remote":
             req.action = parsed.positionals.first ?? "status"
-        case "focus", "list-projects", "list-hosts", "session-host", "list-status", "ping":
+        case "session-host":
+            // A guessed argument must not get the calling session's answer.
+            guard parsed.positionals.isEmpty, parsed.flags.keys.allSatisfy({ $0 == "session" }) else {
+                fail("usage: copilot-projects session-host [--session ID]")
+                return 2
+            }
+        case "focus", "list-projects", "list-hosts", "list-status", "ping":
             break
         default:
             fail("unknown command: \(command)")
