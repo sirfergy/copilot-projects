@@ -771,8 +771,11 @@ copilot-projects answer-question --session <id> --request-id <requestId> --value
 copilot-projects answer-question --session <id> --request-id <requestId> --decline
 ```
 
-`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
-With `--request-id` it prints only the entry of that id, and two empty lists for an id that
+`questions` prints `{"questions": […], "forms": […], "answersChildQuestions": false}`: the
+first two as the session's tracker lists them, and `answersChildQuestions` is true for a
+session that answers the questions of its child sessions, as described below.
+With `--request-id` it prints the two lists and nothing else:
+they hold only the entry of that id, and are empty for an id that
 the session does not list. A form has `requestId` and `message`, and a `schema` when it
 takes values: answer it with `--values-file` and a file that holds a JSON object with a
 value for each required property of the schema, and for any other property you answer, or
@@ -789,10 +792,9 @@ passes, and the command waits for Copilot to take it. The question card has one 
 own that the command does not apply: a values file may name a value twice in a multiple
 choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the session
 listed no open question of that id when the command looked. It exits 2 for a question that
-is answered in the session, and when the values file holds no JSON object. That holds for a
-values file the app receives: a request to the app can be up to 64 KiB, and a values file
-that makes it larger may not be delivered, whatever it holds, in which case the command
-reports an I/O error and exits 1. It also exits 1, with a message, when the answer does not
+is answered in the session, and when the values file holds no JSON object. A request to the
+app can be up to 64 KiB: for a values file that makes it larger the command sends nothing,
+names the file's size, and exits 2. It exits 1, with a message, when the answer does not
 fit the question, when another answer is on its way or got there first, when Copilot refused
 it, and when the outcome is unknown. Both commands exit 9 for a parked session. They exit 8
 when the session's tracker is not ready: try again. Their other exit codes are those of
@@ -815,10 +817,10 @@ without the setting, and the first answer wins, yours or the parent's. A parent 
 of a form that the session's question card shows as a form: not of a form the card cannot
 show, a question that opens a link, a permission request, or an entry of the `questions`
 array. Of the forms, it is told only of one that names a tool call and no source (it has a
-`toolCallId` and no `elicitationSource`), as a question that Copilot asks with its question
-tool does. A form that a tool such as an MCP server asks for names that tool as its source,
-and a form that an extension asks for, or a consent that Copilot asks as a form, names no
-tool call: those are requests to you, and `answer-question` refuses them. An extension's
+non-empty `toolCallId` and no `elicitationSource`), as a question that Copilot asks with its
+question tool does. A form that a tool such as an MCP server asks for names that tool as its
+source, and a form that an extension asks for, or a consent that Copilot asks as a form, names
+no tool call: those are requests to you, and `answer-question` refuses them. An extension's
 form whose request names a tool call itself is not told apart from Copilot's question.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
@@ -829,7 +831,8 @@ whose tracker never offers a send, such as one whose Copilot is on a remote runt
 never told: its children's questions stay with you. A prompt the app has handed to the
 parent's tracker is not sent again in that conversation, also when the tracker then refuses
 it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
-saved with the parent session.
+saved with the parent session. When the workspace cannot be saved, `answer-child-questions`
+exits 5 and leaves the setting as it was.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:

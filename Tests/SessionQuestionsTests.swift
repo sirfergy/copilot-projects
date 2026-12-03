@@ -181,6 +181,9 @@ final class SessionQuestionsTests: XCTestCase {
         environment["COPILOT_PROJECTS_SOCKET"] = socketPath
         let values = root.appendingPathComponent("values.json")
         try Data(#"{"pick":"a"}"#.utf8).write(to: values)
+        // A request holds each quote as two bytes, so this file makes one that is larger than the app reads.
+        let large = root.appendingPathComponent("large.json")
+        try Data(repeating: UInt8(ascii: "\""), count: 40_000).write(to: large)
 
         XCTAssertEqual(CLIMain.run(["questions", "--session", "s1", "--project", "p1"], environment: environment), 0)
         XCTAssertEqual(received.last?.command, "questions")
@@ -209,6 +212,18 @@ final class SessionQuestionsTests: XCTestCase {
             XCTAssertEqual(received.last?.text, answer.text)
         }
 
+        // A values file that makes a request of exactly the limit is sent, and one byte more is refused.
+        let empty = command("answer-question", session: "s1", requestId: "q1", action: "values-file", text: "")
+        let room = try Wire.maximumRequestBytes - (Wire.encodeLine(empty).count - 1)
+        let padded = root.appendingPathComponent("padded.json")
+        for (bytes, status) in [(room, Int32(0)), (room + 1, 2)] {
+            let before = received.count
+            try Data(repeating: UInt8(ascii: "1"), count: bytes).write(to: padded)
+            XCTAssertEqual(
+                CLIMain.run(answerQuestion + ["--values-file", padded.path], environment: environment), status)
+            XCTAssertEqual(received.count, before + (status == 0 ? 1 : 0), "\(bytes)")
+        }
+
         XCTAssertEqual(CLIMain.run(["answer-child-questions", "--session", "s1"], environment: environment), 0)
         XCTAssertEqual(received.last?.command, "answer-child-questions")
         XCTAssertNil(received.last?.action)
@@ -231,6 +246,7 @@ final class SessionQuestionsTests: XCTestCase {
             answerQuestion + ["--values-file"],
             answerQuestion + ["--decline", "now"],
             answerQuestion + ["--values-file", root.appendingPathComponent("missing.json").path],
+            answerQuestion + ["--values-file", large.path],
             // The command answers a form only, so it takes no choice and no text.
             answerQuestion + ["--choice", "Allow once"],
             answerQuestion + ["--text", "Yes"],
@@ -265,12 +281,13 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(listing.forms, forms)
 
         // With a request id only the entry of that id is listed, beside whatever else is open: a form, a
-        // question, or nothing for an id that is not open.
+        // question, or nothing for an id that is not open. Such a reply holds the lists alone, not the setting.
         let entries: [(id: String, questions: [String], forms: [String])] = [
             ("form", [], ["form"]), ("consent", ["consent"], []), ("closed", [], []),
         ]
         for entry in entries {
             let one = await model.questionCommand(command("questions", session: session.id, requestId: entry.id))
+            XCTAssertEqual(one.text?.contains("answersChildQuestions"), false, entry.id)
             let narrowed = try JSONDecoder().decode(Listing.self, from: Data((one.text ?? "").utf8))
             XCTAssertEqual(narrowed.questions.map(\.requestId), entry.questions, entry.id)
             XCTAssertEqual(narrowed.forms.map(\.requestId), entry.forms, entry.id)
@@ -421,9 +438,11 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child)
         alerts.events.removeAll()
 
-        // The parent's setting is saved with the session, and only while it is set.
+        // The parent's setting is shown with its questions. It is saved with the session, and only while it is set.
         let on = await model.questionCommand(command("answer-child-questions", session: parent.id))
         XCTAssertEqual(on.code, "on")
+        let shown = await model.questionCommand(command("questions", session: parent.id))
+        XCTAssertEqual(shown.text, #"{"answersChildQuestions":true,"forms":[],"questions":[]}"#)
         let state = try JSONSerialization.jsonObject(
             with: Data(contentsOf: root.appendingPathComponent("state.json"))) as? [String: Any]
         let saved = try XCTUnwrap((state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]])
@@ -432,9 +451,10 @@ final class SessionQuestionsTests: XCTestCase {
         // What Copilot asks with choices or for a typed answer, as it can for a consent of its own, stays
         // with the user. So does a form that names a source, as one that a tool such as an MCP server asks
         // for does, and a form that names no tool call: here one of the shape of an extension's
-        // confirmation, and one of the shape of a consent that Copilot asks as a form. The card shows each
-        // as a form. The child waits for the user and the parent is sent nothing.
-        var confirmation = form("confirmation"), consent = form("share")
+        // confirmation, one of the shape of a consent that Copilot asks as a form, and one whose tool call
+        // id is empty. The card shows each as a form. The child waits for the user and the parent is sent
+        // nothing.
+        var confirmation = form("confirmation"), consent = form("share"), empty = form("empty")
         confirmation.toolCallId = nil
         confirmation.schema = .object([
             "type": .string("object"), "required": .array([.string("confirmed")]),
@@ -451,7 +471,8 @@ final class SessionQuestionsTests: XCTestCase {
                 ]),
             ])]),
         ])
-        let kept = [toolForm("tool"), confirmation, consent]
+        empty.toolCallId = ""
+        let kept = [toolForm("tool"), confirmation, consent, empty]
         XCTAssertTrue(kept.allSatisfy { $0.remoteRequest().form != nil })
         try publish(child, questions: [question("consent")], forms: kept)
         XCTAssertEqual(status(child), .waiting)
@@ -534,6 +555,47 @@ final class SessionQuestionsTests: XCTestCase {
         conversations[parent.id] = "next-conversation"
         try publish(parent)
         XCTAssertEqual(try takePrompt(parent).action.prompt, prompt)
+    }
+
+    func testARefusedSendIsNotFollowedByAnAskForTheNextForm() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        // The parent's Copilot takes the prompt for one form and the app starts again. It then holds that
+        // prompt only in its ledger, and asking the send for it writes the ledger.
+        let taken = form("taken")
+        try publish(child, forms: [taken])
+        try takePrompt(parent)
+        try publish(child)
+        try startApp([parent, child])
+        try publish(parent)
+        // Of the two forms ahead of it one is sent. By the next status pass the parent's tracker takes no
+        // prompt, which the app has not scanned, so the send refuses the other. The app asks for nothing more.
+        try publish(child, forms: [form("sent"), form("refused"), taken])
+        try FileManager.default.removeItem(at: file(parent, "session-send"))
+        try JSONEncoder().encode(snapshot(parent, ready: false))
+            .write(to: file(parent, "agent-activity"), options: .atomic)
+        let ledger = try ledgerFile()
+        model.reconcileStatus(now: Date())
+        XCTAssertEqual(try ledgerFile(), ledger)
+        XCTAssertFalse(hasPrompt(parent))
+    }
+
+    func testASettingThatCouldNotBeSavedIsRefusedAndStaysAsItWas() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        try startApp([parent])
+        try publish(parent)
+        // A folder in the place of the state file, so the workspace cannot be saved.
+        let state = root.appendingPathComponent("state.json")
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
+        let unsaved = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        XCTAssertEqual(unsaved.code, "persistence-unavailable")
+        XCTAssertEqual(unsaved.error, "The workspace could not be saved, so the setting is as it was.")
+        let shown = await model.questionCommand(command("questions", session: parent.id))
+        XCTAssertEqual(shown.text, #"{"answersChildQuestions":false,"forms":[],"questions":[]}"#)
     }
 
     func testAParentIsSentAQuestionWhenItCanTakeIt() async throws {

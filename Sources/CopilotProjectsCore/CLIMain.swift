@@ -475,6 +475,14 @@ public enum CLIMain {
                 return 2
             }
             req.text = text
+            // A request larger than the app reads may not reach it, and the command would report an I/O error,
+            // as it does for a lost connection. The app counts a request without the end of its line.
+            let size = (try? Wire.encodeLine(req).count - 1) ?? 0
+            guard size <= Wire.maximumRequestBytes else {
+                fail("the values file is too large: its \(values.count) bytes make a request of \(size) bytes, "
+                    + "and a request can be at most \(Wire.maximumRequestBytes) bytes")
+                return 2
+            }
         }
         // An answer may wait for the tracker's receipt, so its client waits longer.
         return sendAutomationRequest(
