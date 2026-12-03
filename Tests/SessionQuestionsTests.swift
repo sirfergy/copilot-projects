@@ -432,9 +432,10 @@ final class SessionQuestionsTests: XCTestCase {
         // What Copilot asks with choices or for a typed answer, as it can for a consent of its own, stays
         // with the user. So does a form that names a source, as one that a tool such as an MCP server asks
         // for does, and a form that names no tool call: here one of the shape of an extension's
-        // confirmation, and one of the shape of a consent that Copilot asks as a form. The card shows each
-        // as a form. The child waits for the user and the parent is sent nothing.
-        var confirmation = form("confirmation"), consent = form("share")
+        // confirmation, one of the shape of a consent that Copilot asks as a form, and one whose tool call
+        // id is empty. The card shows each as a form. The child waits for the user and the parent is sent
+        // nothing.
+        var confirmation = form("confirmation"), consent = form("share"), empty = form("empty")
         confirmation.toolCallId = nil
         confirmation.schema = .object([
             "type": .string("object"), "required": .array([.string("confirmed")]),
@@ -451,7 +452,8 @@ final class SessionQuestionsTests: XCTestCase {
                 ]),
             ])]),
         ])
-        let kept = [toolForm("tool"), confirmation, consent]
+        empty.toolCallId = ""
+        let kept = [toolForm("tool"), confirmation, consent, empty]
         XCTAssertTrue(kept.allSatisfy { $0.remoteRequest().form != nil })
         try publish(child, questions: [question("consent")], forms: kept)
         XCTAssertEqual(status(child), .waiting)

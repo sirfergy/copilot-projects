@@ -2998,7 +2998,7 @@ extension AppModel {
     /// `.immediate` steers its current task as the composer's Steer does.
     /// Replaying the same `requestId` for the same session, prompt and mode resolves its
     /// prior outcome without delivering the prompt twice. A prompt made for one conversation
-    /// names it in `expectedConversationEpoch`, and is refused as busy while the session is in another.
+    /// names it in `expectedConversationEpoch`, and a new delivery is refused as busy while the session is in another.
     func sendPullRequestsSessionPrompt(
         requestId: UUID,
         projectId: String?,

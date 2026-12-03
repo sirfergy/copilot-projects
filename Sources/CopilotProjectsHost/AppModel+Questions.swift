@@ -10,8 +10,9 @@ extension AppModel {
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it.
-    /// `answer-question` answers a form that a parent is told of, through the app's checks for an answer. It
-    /// answers with the tracker's receipt, or with `indeterminate` when its wait for one ends.
+    /// `answer-question` answers a form that a parent can be told of, through the app's checks for an answer. It
+    /// answers `rejected` when the app's checks refuse the answer, and otherwise with the tracker's receipt, or with
+    /// `indeterminate` when its wait for one ends.
     /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
     func questionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
@@ -43,7 +44,7 @@ extension AppModel {
         let form = forms.first { $0.requestId == requestId }
         guard form?.parentMayAnswer == true else {
             // What Copilot asks with choices or for a typed answer, as it can for a consent, stays with the user.
-            // So does every form a parent is not told of. One of them is what Copilot asks in its terminal,
+            // So does every form a parent cannot be told of. One of them is what Copilot asks in its terminal,
             // where an answer counts as the user's own.
             return form != nil || questions.contains { $0.requestId == requestId }
                 ? .failure("That question is answered in the session, not by this command.", code: "bad-request")
@@ -124,8 +125,8 @@ extension AppModel {
 }
 
 private extension TrackedElicitation {
-    /// Whether a parent is told of the form and `answer-question` answers it: it names a tool call and no source,
+    /// Whether a parent can be told of the form and `answer-question` answers it: it names a tool call and no source,
     /// as a question Copilot asks with its question tool does, and the session's own card shows it as a form.
     /// Every other form stays with the user.
-    var parentMayAnswer: Bool { elicitationSource == nil && toolCallId != nil && remoteRequest().form != nil }
+    var parentMayAnswer: Bool { elicitationSource == nil && toolCallId?.isEmpty == false && remoteRequest().form != nil }
 }
