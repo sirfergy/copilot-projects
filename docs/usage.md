@@ -453,6 +453,7 @@ Inside a copilot-projects terminal, `COPILOT_PROJECTS_PROJECT` / `COPILOT_PROJEC
 copilot-projects notify "Build finished" "All tests green"
 copilot-projects list-projects
 copilot-projects list-hosts                       # list This Mac + ~/.ssh/config hosts
+copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects list-status
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
 copilot-projects set-default-host woodhaven --project <id>

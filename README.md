@@ -510,6 +510,7 @@ Add that directory to your `PATH` if needed.
 copilot-projects ping
 copilot-projects list-projects
 copilot-projects list-hosts
+copilot-projects session-host
 copilot-projects list-status
 copilot-projects new-project myapp --default-host woodhaven
 copilot-projects set-default-host woodhaven --project <id>
@@ -517,6 +518,18 @@ copilot-projects new-session --project <id> --cwd /path/to/repo --host woodhaven
 copilot-projects focus --session <id>
 copilot-projects doctor
 ```
+
+Inside a session, `session-host` prints the host that session runs on and its project's
+default host (add `--session <id>` to ask about another session):
+
+```text
+host: woodhaven
+project-default-host: local
+```
+
+Both are the ids `list-hosts` prints and `--host` takes; `local` is this Mac. A session
+keeps the host it was started on: changing its project's default host changes where later
+sessions start, not where this one runs.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

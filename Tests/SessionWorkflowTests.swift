@@ -856,6 +856,58 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(received.count, countBeforeRejected)
     }
 
+    @MainActor
+    func testSessionHostCommandPrintsASessionsHostAndItsProjectsDefault() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let devbox = RemoteHostInfo(id: "devbox", displayName: "devbox", sshTarget: "devbox")
+        let model = AppModel(
+            stateRepository: StateRepository(path: root.appendingPathComponent("state.json")),
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            availableHostsProvider: { [.local, devbox] },
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
+        )
+        model.projects = [
+            Project(id: "p1", name: "Remote default", cwd: root.path, defaultHostId: "devbox", sessions: [
+                Session(id: "none", title: "Copilot", cwd: root.path),
+            ]),
+            Project(id: "p2", name: "No default", cwd: root.path, sessions: [
+                Session(id: "own", title: "Copilot", cwd: root.path, hostId: "devbox"),
+                Session(id: "plain", title: "Copilot", cwd: root.path),
+            ]),
+        ]
+        func ask(_ sessionId: String) -> ControlResponse {
+            var request = ControlRequest(command: "session-host")
+            request.sessionId = sessionId
+            return model.handle(request)
+        }
+
+        // A session keeps the host it was started on, whatever its project's default is.
+        XCTAssertEqual(ask("own").text, "host: devbox\nproject-default-host: local")
+        XCTAssertEqual(ask("none").text, "host: local\nproject-default-host: devbox")
+        XCTAssertEqual(ask("plain").text, "host: local\nproject-default-host: local")
+        XCTAssertEqual(ask("gone").error, "no target session")
+
+        // The command line asks about the session it runs in.
+        let socketPath = root.appendingPathComponent("control.sock").path
+        var received: [ControlRequest] = []
+        let server = ControlServer(socketPath: socketPath) { request in
+            received.append(request)
+            return .success()
+        }
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+        XCTAssertEqual(CLIMain.run(["session-host"], environment: [
+            "COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "own",
+        ]), 0)
+        XCTAssertEqual(received.last?.command, "session-host")
+        XCTAssertEqual(received.last?.sessionId, "own")
+    }
+
     func testDesktopModelPickerCategoryGroupingAndInitialEffortPreselection() {
         XCTAssertTrue(DesktopModelPicker.sections(for: []).isEmpty)
 

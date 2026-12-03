@@ -13,6 +13,7 @@ public enum CLIMain {
         "list-projects", "projects",
         "list-hosts", "hosts",
         "set-default-host",
+        "session-host",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -184,7 +185,7 @@ public enum CLIMain {
             req.path = p
         case "remote":
             req.action = parsed.positionals.first ?? "status"
-        case "focus", "list-projects", "list-hosts", "list-status", "ping":
+        case "focus", "list-projects", "list-hosts", "session-host", "list-status", "ping":
             break
         default:
             fail("unknown command: \(command)")
@@ -837,6 +838,8 @@ public enum CLIMain {
               [--title T] [--body B] [--session ID] [--project ID]
           copilot-projects list-projects           List projects and their status
           copilot-projects list-hosts              List available execution hosts
+          copilot-projects session-host            Print the host a session runs on and its project's default host
+              [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]
