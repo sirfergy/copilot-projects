@@ -719,14 +719,13 @@ With `--request-id` it prints only the entry of that id, and two empty lists for
 the session does not list. A form has `requestId` and `message`, and a `schema` when it
 takes values: answer it with `--values-file` and a file that holds a JSON object with a
 value for each required property of the schema, and for any other property you answer, or
-`--decline` it. A question has `requestId`, `question`, `choices` and `allowFreeform`:
-Copilot asks one with choices or for a typed answer, as it can for a consent of its own. It
-is answered in the session, and the command refuses its id. A question that opens a link can
-only be declined this way, and a permission request is not answered this way. A form whose
-`mode` is `terminal` or `terminal-default` is a question Copilot handles in its terminal. It
-is listed, and a parent session is not told of it. The command refuses its id as it refuses
-a question's: an answer given in the terminal counts as yours, so it is answered in the
-session.
+`--decline` it. The command answers only a form that a parent session can be told of, as
+described below: a question that Copilot asks with its question tool and that the session's
+question card shows as a form. Every other entry is answered in the session, and the command
+refuses its id. A question has `requestId`, `question`, `choices` and `allowFreeform`:
+Copilot asks one with choices or for a typed answer, as it can for a consent of its own. A
+form whose `mode` is `terminal` or `terminal-default` is a question Copilot handles in its
+terminal, where an answer counts as yours. A permission request is not answered this way.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of its
@@ -762,9 +761,8 @@ array. Of the forms, it is told only of one that names a tool call and no source
 `toolCallId` and no `elicitationSource`), as a question that Copilot asks with its question
 tool does. A form that a tool such as an MCP server asks for names that tool as its source,
 and a form that an extension asks for, or a consent that Copilot asks as a form, names no
-tool call: those are requests to you, and `answer-question` still answers them. An
-extension's form whose request names a tool call itself is not told apart from Copilot's
-question.
+tool call: those are requests to you, and `answer-question` refuses them. An extension's
+form whose request names a tool call itself is not told apart from Copilot's question.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is

@@ -281,8 +281,6 @@ final class SessionQuestionsTests: XCTestCase {
                         code: String)] = [
             ("form", "values-file", #"{"pick":"a"}"#, "accept", .applied, "applied"),
             ("unwanted", "decline", nil, "decline", .rejected, "rejected"),
-            ("link", "decline", nil, "decline", .applied, "applied"),
-            ("tool", "values-file", #"{"pick":"a"}"#, "accept", .applied, "applied"),
         ]
         var open = forms
         for outcome in outcomes {
@@ -314,34 +312,30 @@ final class SessionQuestionsTests: XCTestCase {
         }
 
         // What Copilot asks with choices or for a typed answer, as for a consent of its own, is answered in
-        // the session: the command refuses its id whatever the answer. It refuses values that are not a JSON
-        // object too.
-        let refusals = [
-            command("answer-question", session: session.id, requestId: "consent", action: "choice", text: "Allow once"),
-            command("answer-question", session: session.id, requestId: "consent", action: "decline"),
-            command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "[1]"),
+        // the session: the command refuses its id whatever the answer. So is a form a parent is not told of:
+        // here one that names a source, as a tool's does, and a question that opens a link. The command
+        // refuses values that are not a JSON object too.
+        let refusals: [(id: String, action: String, text: String?)] = [
+            ("consent", "choice", "Allow once"), ("consent", "decline", nil),
+            ("tool", "values-file", #"{"pick":"a"}"#), ("tool", "decline", nil),
+            ("link", "decline", nil), ("other-link", "values-file", #"{"pick":"a"}"#),
+            ("strict", "values-file", "[1]"),
         ]
-        for request in refusals {
-            let refused = await model.questionCommand(request, pollInterval: .milliseconds(5))
-            XCTAssertEqual(refused.code, "bad-request", request.action ?? "")
-            XCTAssertEqual(refused.error?.contains("answered in the session"), request.requestId == "consent")
+        for (id, action, text) in refusals {
+            let refused = await model.questionCommand(
+                command("answer-question", session: session.id, requestId: id, action: action, text: text),
+                pollInterval: .milliseconds(5))
+            XCTAssertEqual(refused.code, "bad-request", "\(id) \(action)")
+            XCTAssertEqual(refused.error?.contains("answered in the session"), id != "strict", id)
         }
-        // Values the form does not take, and values for a question that opens a link, are refused by the
-        // app's checks.
-        let unfit = [
-            command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "{}"),
-            command(
-                "answer-question", session: session.id, requestId: "other-link", action: "values-file",
-                text: #"{"pick":"a"}"#),
-        ]
-        for request in unfit {
-            let refused = await model.questionCommand(request)
-            XCTAssertEqual(refused.code, "rejected", request.requestId ?? "")
-            XCTAssertEqual(
-                refused.error,
-                "The answer could not be sent. See what the session asks with: "
-                    + "copilot-projects questions --session \(session.id) --request-id='\(request.requestId ?? "")'")
-        }
+        // Values the form does not take are refused by the app's checks.
+        let unfit = await model.questionCommand(
+            command("answer-question", session: session.id, requestId: "strict", action: "values-file", text: "{}"))
+        XCTAssertEqual(unfit.code, "rejected")
+        XCTAssertEqual(
+            unfit.error,
+            "The answer could not be sent. See what the session asks with: "
+                + "copilot-projects questions --session \(session.id) --request-id='strict'")
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "elicitation-response").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(session, "user-input-response").path))
 
@@ -462,6 +456,16 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child, questions: [question("consent")], forms: kept)
         XCTAssertEqual(status(child), .waiting)
         XCTAssertFalse(hasPrompt(parent))
+        // The command answers what a parent is told of, so it refuses each of these forms as it refuses the
+        // question, and hands the child's tracker nothing.
+        for id in kept.map(\.requestId) {
+            let refused = await model.questionCommand(
+                command("answer-question", session: child.id, requestId: id, action: "decline"),
+                pollInterval: .milliseconds(5))
+            XCTAssertEqual(refused.code, "bad-request", id)
+            XCTAssertEqual(refused.error, "That question is answered in the session, not by this command.", id)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file(child, "elicitation-response").path))
         try publish(child)
         alerts.events.removeAll()
 
@@ -510,7 +514,7 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(second, forms: [pick, other])
         XCTAssertFalse(hasPrompt(parent))
 
-        // A question that opens a link cannot be answered in full by the command, so it is not sent.
+        // A question that opens a link is answered in the session, so it is not sent.
         var link = form("link")
         link.mode = "url"
         link.url = "https://example.com/sign-in"
