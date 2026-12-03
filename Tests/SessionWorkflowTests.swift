@@ -864,12 +864,13 @@ final class SessionWorkflowTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let devbox = RemoteHostInfo(id: "devbox", displayName: "devbox", sshTarget: "devbox")
+        let renamed = RemoteHostInfo(id: "box.corp", displayName: "box", sshTarget: "box.corp")
         let model = AppModel(
             stateRepository: StateRepository(path: root.appendingPathComponent("state.json")),
             isAppActive: { false },
             agentActivityDirectory: root,
             resumeMarkerDirectory: root,
-            availableHostsProvider: { [.local, devbox] },
+            availableHostsProvider: { [.local, devbox, renamed] },
             kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
         )
         model.projects = [
@@ -883,6 +884,9 @@ final class SessionWorkflowTests: XCTestCase {
             Project(id: "p3", name: "Host removed", cwd: root.path, defaultHostId: "retired", sessions: [
                 Session(id: "retired", title: "Copilot", cwd: root.path, hostId: "retired"),
             ]),
+            Project(id: "p4", name: "Host renamed", cwd: root.path, defaultHostId: "box", sessions: [
+                Session(id: "renamed", title: "Copilot", cwd: root.path, hostId: "box"),
+            ]),
         ]
         func ask(_ sessionId: String) -> ControlResponse {
             var request = ControlRequest(command: "session-host")
@@ -894,8 +898,10 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(ask("own").text, "host: devbox\nproject-default-host: local")
         XCTAssertEqual(ask("none").text, "host: local\nproject-default-host: devbox")
         XCTAssertEqual(ask("plain").text, "host: local\nproject-default-host: local")
-        // A host that is no longer in the list is printed by the id saved for it.
+        // A saved host that matches none in the list is printed by the id saved for it, and one
+        // that matches a listed host by its short name is printed by that host's id, on both lines.
         XCTAssertEqual(ask("retired").text, "host: retired\nproject-default-host: retired")
+        XCTAssertEqual(ask("renamed").text, "host: box.corp\nproject-default-host: box.corp")
         XCTAssertEqual(ask("gone").error, "no target session")
 
         // The command line asks about the session it runs in.

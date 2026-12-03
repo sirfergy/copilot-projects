@@ -528,10 +528,10 @@ host: woodhaven
 project-default-host: local
 ```
 
-Both are the ids `list-hosts` prints and `--host` takes; `local` is this Mac. A host that
-is no longer in that list is still printed by the id saved for it. A session keeps the host
-it was started on: changing its project's default host changes where later sessions start,
-not where this one runs.
+Both are the ids `list-hosts` prints and `--host` takes; `local` is this Mac. A saved host
+that matches none in that list is still printed by the id saved for it. A session keeps the
+host it was started on: changing its project's default host changes where later sessions
+start, not where this one runs.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

@@ -327,7 +327,8 @@ final class AppModel: ObservableObject {
             let project = self.projects[loc.p]
             // The host its terminal is launched on: a session keeps it when its project's default changes.
             let host = self.resolvedRemoteHost(for: project.sessions[loc.s])?.id ?? RemoteHostInfo.localId
-            return .success("host: \(host)\nproject-default-host: \(self.effectiveHostId(forProjectId: project.id))")
+            let saved = self.effectiveHostId(forProjectId: project.id)
+            return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
         },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
