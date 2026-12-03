@@ -66,6 +66,9 @@ struct Session: Identifiable, Codable, Equatable {
     /// What the session's tracker says it is doing, written only by
     /// `AppModel.reconcileStatus`. Waiting means its tracker lists pending input.
     var status: SessionStatus = .idle
+    /// The session's parent has every question the session asks, and the session lists no permission
+    /// request, so its wait has nothing to alert the user of. Written with `status`.
+    var parentHasQuestions = false
     var hasUnread: Bool = false {
         didSet { if hasUnread { unreadMarker = UUID().uuidString } }
     }

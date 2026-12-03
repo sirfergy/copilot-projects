@@ -811,9 +811,7 @@ steer that says which child asks and waits, and holds the `questions` command th
 that question alone, by its request id, and the `answer-question` command for it. The steer
 holds no text of the question, so that text reaches the parent's Copilot as a command's
 output and not as a message of yours. It says that only that request is the parent's to
-answer, and that the session's other questions stay with you. The child
-goes on waiting for you until someone answers: it shows as waiting and notifies as it does
-without the setting, and the first answer wins, yours or the parent's. A parent is told only
+answer, and that the session's other questions stay with you. A parent is told only
 of a form that the session's question card shows as a form: not of a form the card cannot
 show, a question that opens a link, a permission request, or an entry of the `questions`
 array. Of the forms, it is told only of one that names a tool call and no source (it has a
@@ -822,6 +820,24 @@ question tool does. A form that a tool such as an MCP server asks for names that
 source, and a form that an extension asks for, or a consent that Copilot asks as a form, names
 no tool call: those are requests to you, and `answer-question` refuses them. An extension's
 form whose request names a tool call itself is not told apart from Copilot's question.
+
+The child goes on waiting until someone answers, and the first answer wins, yours or the
+parent's. It shows as waiting and counts as a session that waits, and its question card stays
+yours to answer. But while the parent has all that the child waits on, the child does not
+notify you and gets no unread mark. The parent has a question once the app has handed the
+prompt for it to the parent's tracker, or while the question waits behind another prompt to
+that parent. It has it until its turn ends: the turn the prompt joined, or the turn the
+prompt started in an idle parent. The child notifies you, as it does without the setting,
+when a question is open and the parent no longer has it: the parent's turn ended, its tracker
+refused the prompt or does not know what became of it, its Copilot exited or its tracker is
+gone, it was parked or closed, it no longer answers its children's questions, or it is no
+longer the child's parent. From then on the question is yours: what the parent does later
+brings no second notification, though the parent can still answer first. A child that also
+waits on something a parent is not told of notifies you as it does without the setting, and
+a permission request that joins a question the parent has notifies as a permission request.
+While the app has no reading of the parent's tracker, nothing changes. An app that starts
+again notifies of nothing at its first reading, and then of a question whose parent no longer
+has it, also when it had notified you of that question before it quit.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is

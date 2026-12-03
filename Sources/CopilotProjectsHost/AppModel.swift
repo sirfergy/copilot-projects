@@ -477,7 +477,7 @@ final class AppModel: ObservableObject {
     var elicitationNotificationTokens: [String: UUID] = [:]
     /// Question alerts that may still be showing, per session, so they can be
     /// withdrawn once their question is answered anywhere.
-    private var questionNotifications: [String: [PostedQuestionNotification]] = [:]
+    private(set) var questionNotifications: [String: [PostedQuestionNotification]] = [:]
     var budgetNotificationKeys: [String: String] = [:]
     private let isAppActive: @MainActor () -> Bool
     let agentActivityDirectory: URL
@@ -3144,8 +3144,8 @@ final class AppModel: ObservableObject {
         guard session.status == .waiting, let snapshot = ownedActivity(session) else { return }
         guard snapshot.pendingPermissionRequestIds?.isEmpty == false else {
             // The wait goes on with a question that no scan saw it start with, so
-            // this is the question's alert.
-            if snapshot.trackedUserInputs?.isEmpty == false
+            // this is the question's alert, unless the session's parent has the question.
+            if !session.parentHasQuestions, snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sessionId)
             }
