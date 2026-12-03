@@ -7,11 +7,11 @@ extension AppModel {
     private struct PendingQuestions: Encodable {
         let questions: [TrackedUserInput]
         let forms: [TrackedElicitation]
-        let answersChildQuestions: Bool
+        let answersChildQuestions: Bool?
     }
 
     /// `questions` lists what a session's Copilot waits on as its tracker publishes it, and says whether the
-    /// session answers the questions of its child sessions.
+    /// session answers the questions of its child sessions unless the command names a request.
     /// `answer-question` answers a form that a parent can be told of, through the app's checks for an answer. It
     /// answers `rejected` when the app's checks refuse the answer, and otherwise with the tracker's receipt, or with
     /// `indeterminate` when its wait for one ends.
@@ -44,11 +44,12 @@ extension AppModel {
         }
         let questions = snapshot.trackedUserInputs ?? [], forms = snapshot.trackedElicitations ?? []
         guard request.command == "answer-question" else {
+            // A parent reads a child's question by its id. That reply holds no setting: it would be the child's.
             let only = request.requestId
             return Self.questionJSON(PendingQuestions(
                 questions: questions.filter { only == nil || $0.requestId == only },
                 forms: forms.filter { only == nil || $0.requestId == only },
-                answersChildQuestions: projects.flatMap(\.sessions).contains {
+                answersChildQuestions: only != nil ? nil : projects.flatMap(\.sessions).contains {
                     $0.id == sessionId && $0.answersChildQuestions
                 })).map { .success($0) }
                 ?? .failure("could not encode the session's questions")

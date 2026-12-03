@@ -480,7 +480,7 @@ public enum CLIMain {
             let size = (try? Wire.encodeLine(req).count - 1) ?? 0
             guard size <= Wire.maximumRequestBytes else {
                 fail("the values file is too large: its \(values.count) bytes make a request of \(size) bytes, "
-                    + "and the app reads at most \(Wire.maximumRequestBytes) bytes")
+                    + "and a request can be at most \(Wire.maximumRequestBytes) bytes")
                 return 2
             }
         }

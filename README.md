@@ -774,7 +774,8 @@ copilot-projects answer-question --session <id> --request-id <requestId> --decli
 `questions` prints `{"questions": […], "forms": […], "answersChildQuestions": false}`: the
 first two as the session's tracker lists them, and `answersChildQuestions` is true for a
 session that answers the questions of its child sessions, as described below.
-With `--request-id` it prints only the entry of that id, and two empty lists for an id that
+With `--request-id` it prints the two lists and nothing else:
+they hold only the entry of that id, and are empty for an id that
 the session does not list. A form has `requestId` and `message`, and a `schema` when it
 takes values: answer it with `--values-file` and a file that holds a JSON object with a
 value for each required property of the schema, and for any other property you answer, or

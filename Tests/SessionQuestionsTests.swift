@@ -212,7 +212,7 @@ final class SessionQuestionsTests: XCTestCase {
             XCTAssertEqual(received.last?.text, answer.text)
         }
 
-        // A values file that makes the largest request the app reads is sent, and one byte more is refused.
+        // A values file that makes a request of exactly the limit is sent, and one byte more is refused.
         let empty = command("answer-question", session: "s1", requestId: "q1", action: "values-file", text: "")
         let room = try Wire.maximumRequestBytes - (Wire.encodeLine(empty).count - 1)
         let padded = root.appendingPathComponent("padded.json")
@@ -281,12 +281,13 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(listing.forms, forms)
 
         // With a request id only the entry of that id is listed, beside whatever else is open: a form, a
-        // question, or nothing for an id that is not open.
+        // question, or nothing for an id that is not open. Such a reply holds the lists alone, not the setting.
         let entries: [(id: String, questions: [String], forms: [String])] = [
             ("form", [], ["form"]), ("consent", ["consent"], []), ("closed", [], []),
         ]
         for entry in entries {
             let one = await model.questionCommand(command("questions", session: session.id, requestId: entry.id))
+            XCTAssertEqual(one.text?.contains("answersChildQuestions"), false, entry.id)
             let narrowed = try JSONDecoder().decode(Listing.self, from: Data((one.text ?? "").utf8))
             XCTAssertEqual(narrowed.questions.map(\.requestId), entry.questions, entry.id)
             XCTAssertEqual(narrowed.forms.map(\.requestId), entry.forms, entry.id)
