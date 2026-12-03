@@ -3836,6 +3836,24 @@ test("late attach recovers a free-text form and answers its real request exactly
   assert.deepEqual(snapshot.trackedElicitations, []);
 });
 
+test("a form's entry holds the tool call that its request names", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  await runtime.session.emit("elicitation.requested", pendingURLQuestion("asked", "call-asked"));
+  await runtime.session.emit("elicitation.requested", {
+    requestId: "unnamed", message: "Confirm?",
+    requestedSchema: { type: "object", properties: { confirmed: { type: "boolean", default: true } } },
+  });
+  const entries = await waitFor(() => {
+    const listed = readSnapshot(runtime).trackedElicitations;
+    return listed.length === 2 && listed;
+  }, "the forms were not published");
+  assert.deepEqual(entries.map((entry) => [entry.requestId, entry.toolCallId]), [
+    ["asked", "call-asked"], ["unnamed", null],
+  ]);
+});
+
 test("published form schemas record the agent's property order and drop forged orders", {
   concurrency: false,
 }, async (t) => {

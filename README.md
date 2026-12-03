@@ -762,6 +762,75 @@ the action is refused. Both requests are experimental in
 Copilot's SDK and were run on Copilot CLI 1.0.113; a Copilot without them refuses the
 first attempt, and its tracker stops offering that action.
 
+To see the questions a session's Copilot waits on, and to answer a form among them, use
+`questions` and `answer-question`:
+
+```bash
+copilot-projects questions --session <id>                     # --request-id <requestId> lists that one
+copilot-projects answer-question --session <id> --request-id <requestId> --values-file values.json
+copilot-projects answer-question --session <id> --request-id <requestId> --decline
+```
+
+`questions` prints `{"questions": […], "forms": […]}` as the session's tracker lists them.
+With `--request-id` it prints only the entry of that id, and two empty lists for an id that
+the session does not list. A form has `requestId` and `message`, and a `schema` when it
+takes values: answer it with `--values-file` and a file that holds a JSON object with a
+value for each required property of the schema, and for any other property you answer, or
+`--decline` it. The command answers only a form that a parent session can be told of, as
+described below: a question that Copilot asks with its question tool and that the session's
+question card shows as a form. Every other entry is answered in the session, and the command
+refuses its id. A question has `requestId`, `question`, `choices` and `allowFreeform`:
+Copilot asks one with choices or for a typed answer, as it can for a consent of its own. A
+form whose `mode` is `terminal` or `terminal-default` is a question Copilot handles in its
+terminal, where an answer counts as yours. A permission request is not answered this way.
+
+An answer goes through the app's checks for an answer, which every answer to the session
+passes, and the command waits for Copilot to take it. The question card has one rule of its
+own that the command does not apply: a values file may name a value twice in a multiple
+choice. `answer-question` exits 0 when Copilot took the answer, and 4 when the session
+listed no open question of that id when the command looked. It exits 2 for a question that
+is answered in the session, and when the values file holds no JSON object. That holds for a
+values file the app receives: a request to the app can be up to 64 KiB, and a values file
+that makes it larger may not be delivered, whatever it holds, in which case the command
+reports an I/O error and exits 1. It also exits 1, with a message, when the answer does not
+fit the question, when another answer is on its way or got there first, when Copilot refused
+it, and when the outcome is unknown. Both commands exit 9 for a parked session. They exit 8
+when the session's tracker is not ready: try again. Their other exit codes are those of
+`close-session`.
+
+A session can be told of the questions its child sessions ask, to answer them:
+
+```bash
+copilot-projects answer-child-questions --session <parent-id>          # --off turns it off
+```
+
+While it is on, the parent is told of each question a child's Copilot asks: it is sent a
+steer that says which child asks and waits, and holds the `questions` command that reads
+that question alone, by its request id, and the `answer-question` command for it. The steer
+holds no text of the question, so that text reaches the parent's Copilot as a command's
+output and not as a message of yours. It says that only that request is the parent's to
+answer, and that the session's other questions stay with you. The child
+goes on waiting for you until someone answers: it shows as waiting and notifies as it does
+without the setting, and the first answer wins, yours or the parent's. A parent is told only
+of a form that the session's question card shows as a form: not of a form the card cannot
+show, a question that opens a link, a permission request, or an entry of the `questions`
+array. Of the forms, it is told only of one that names a tool call and no source (it has a
+`toolCallId` and no `elicitationSource`), as a question that Copilot asks with its question
+tool does. A form that a tool such as an MCP server asks for names that tool as its source,
+and a form that an extension asks for, or a consent that Copilot asks as a form, names no
+tool call: those are requests to you, and `answer-question` refuses them. An extension's
+form whose request names a tool call itself is not told apart from Copilot's question.
+
+A conversation of the parent is told of a question once, for as long as the app remembers
+the prompt (about a week): a parent that starts a new conversation, or whose Copilot is
+started again, is told again of the questions that are still open. A parent that the app
+sees cannot take a prompt at that moment is tried again while the question is open. A parent
+whose tracker never offers a send, such as one whose Copilot is on a remote runtime, is
+never told: its children's questions stay with you. A prompt the app has handed to the
+parent's tracker is not sent again in that conversation, also when the tracker then refuses
+it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
+saved with the parent session.
+
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:
 

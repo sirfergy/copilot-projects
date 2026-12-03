@@ -103,6 +103,7 @@ extension AppModel {
         let waiting = tracker.state != .gone
             && snapshot?.isFresh(at: now) == true && snapshot?.hasPendingInput == true
         session.status = waiting ? .waiting : tracker.status
+        if waiting, let snapshot { askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, now: now) }
 
         // The elapsed timer's start marks a foreground turn in progress: the
         // tracker's own, not a working reading alone. On Nov 13 a schedule's turn
@@ -656,7 +657,7 @@ extension AppModel {
         return NotificationReplyResolver.completionReply(snapshot: snapshot, now: clock())
     }
 
-    private func receiptBoundSnapshot(sessionId: String, now: () -> Date) -> AgentActivitySnapshot? {
+    func receiptBoundSnapshot(sessionId: String, now: () -> Date) -> AgentActivitySnapshot? {
         CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
             resumeMarkerDirectory: resumeMarkerDirectory

@@ -18,6 +18,9 @@ struct Session: Identifiable, Codable, Equatable {
     var verifiedPullRequestKeys: [String]?
     var pendingLedgerPullRequestKeys: [String]?
     var parentSessionId: String?
+    /// This session is told of what its child sessions ask as a form, to answer it.
+    /// Persisted only while set.
+    var answersChildQuestions = false
     var startingPrompt: String? = nil
     /// Set while Copilot is stopped to free memory, or is being stopped or started
     /// again. Persisted only while set, so other sessions keep their saved shape.
@@ -308,6 +311,7 @@ struct Session: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
         case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked
+        case answersChildQuestions
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
     }
@@ -353,6 +357,7 @@ struct Session: Identifiable, Codable, Equatable {
             try container.decodeIfPresent([String].self, forKey: .pendingLedgerPullRequestKeys)
         )
         self.parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
+        self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? false
         if let rawPrompt = try container.decodeIfPresent(String.self, forKey: .startingPrompt) {
             if rawPrompt.hasPrefix(Self.encodedStartingPromptPrefix),
                let data = Data(base64Encoded: String(rawPrompt.dropFirst(Self.encodedStartingPromptPrefix.count))),
@@ -382,6 +387,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(verifiedPullRequestKeys, forKey: .verifiedPullRequestKeys)
         try container.encodeIfPresent(pendingLedgerPullRequestKeys, forKey: .pendingLedgerPullRequestKeys)
         try container.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
+        if answersChildQuestions { try container.encode(true, forKey: .answersChildQuestions) }
         if let startingPrompt, !startingPrompt.isEmpty {
             let encoded = Self.encodedStartingPromptPrefix + Data(startingPrompt.utf8).base64EncodedString()
             try container.encode(encoded, forKey: .startingPrompt)

@@ -2997,13 +2997,15 @@ extension AppModel {
     /// Queues a prompt into an existing live session for Copilot Pull Requests, or with
     /// `.immediate` steers its current task as the composer's Steer does.
     /// Replaying the same `requestId` for the same session, prompt and mode resolves its
-    /// prior outcome without delivering the prompt twice.
+    /// prior outcome without delivering the prompt twice. A prompt made for one conversation
+    /// names it in `expectedConversationEpoch`, and is refused as busy while the session is in another.
     func sendPullRequestsSessionPrompt(
         requestId: UUID,
         projectId: String?,
         sessionId: String,
         prompt: String,
         mode: RemotePromptMode = .enqueue,
+        expectedConversationEpoch: String? = nil,
         now: Date = Date()
     ) -> ControlResponse {
         let clock = advancingClock(from: now)
@@ -3106,6 +3108,9 @@ extension AppModel {
         let freshSnapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: clock)
         if let snapshot = freshSnapshot,
            let epoch = snapshot.remoteOperationProjection(at: clock()).conversationEpoch {
+            if let expectedConversationEpoch, epoch != expectedConversationEpoch {
+                return .failure("The session is in another conversation than the prompt was made for.", code: "busy")
+            }
             let operation = CLIOperationRequest(operationId: requestId.uuidString, conversationEpoch: epoch)
             let existingOutcome = adapter.submittedOperationOutcome(
                 sessionId: sessionId,

@@ -3248,6 +3248,9 @@ if (validSessionId && socketPath) {
             elicitationSource: typeof data.elicitationSource === "string"
                 ? boundedMetadataText(data.elicitationSource)
                 : null,
+            toolCallId: typeof data.toolCallId === "string"
+                ? boundedMetadataText(data.toolCallId)
+                : null,
             requestedAt: normalizedTimestamp(event.timestamp),
             agentId,
         };

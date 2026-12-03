@@ -719,6 +719,9 @@ final class AppModel: ObservableObject {
             if req.command == "queued-prompts" {
                 return { [weak self] in await self?.queuedPromptsCommand(req) ?? .failure("app shutting down") }
             }
+            if ["questions", "answer-question", "answer-child-questions"].contains(req.command) {
+                return { [weak self] in await self?.questionCommand(req) ?? .failure("app shutting down") }
+            }
             if req.command == "close-session" {
                 // Taken here, so a wait for the main actor counts against it too.
                 let deadline = Date().addingTimeInterval(ControlClient.closeSessionTimeout - 5)
