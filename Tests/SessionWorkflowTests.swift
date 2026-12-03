@@ -880,6 +880,9 @@ final class SessionWorkflowTests: XCTestCase {
                 Session(id: "own", title: "Copilot", cwd: root.path, hostId: "devbox"),
                 Session(id: "plain", title: "Copilot", cwd: root.path),
             ]),
+            Project(id: "p3", name: "Host removed", cwd: root.path, defaultHostId: "retired", sessions: [
+                Session(id: "retired", title: "Copilot", cwd: root.path, hostId: "retired"),
+            ]),
         ]
         func ask(_ sessionId: String) -> ControlResponse {
             var request = ControlRequest(command: "session-host")
@@ -891,6 +894,8 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(ask("own").text, "host: devbox\nproject-default-host: local")
         XCTAssertEqual(ask("none").text, "host: local\nproject-default-host: devbox")
         XCTAssertEqual(ask("plain").text, "host: local\nproject-default-host: local")
+        // A host that is no longer in the list is printed by the id saved for it.
+        XCTAssertEqual(ask("retired").text, "host: retired\nproject-default-host: retired")
         XCTAssertEqual(ask("gone").error, "no target session")
 
         // The command line asks about the session it runs in.
@@ -906,12 +911,14 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(CLIMain.run(["session-host"], environment: environment), 0)
         XCTAssertEqual(received.last?.command, "session-host")
         XCTAssertEqual(received.last?.sessionId, "own")
+        XCTAssertEqual(CLIMain.run(["session-host", "--session", "plain"], environment: environment), 0)
+        XCTAssertEqual(received.last?.sessionId, "plain")
 
         // Any other argument is refused, so a guessed one never answers for the calling session.
         for stray in [["session-host", "plain"], ["session-host", "--sesion", "plain"]] {
             XCTAssertEqual(CLIMain.run(stray, environment: environment), 2, stray.joined(separator: " "))
         }
-        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.count, 2)
     }
 
     func testDesktopModelPickerCategoryGroupingAndInitialEffortPreselection() {

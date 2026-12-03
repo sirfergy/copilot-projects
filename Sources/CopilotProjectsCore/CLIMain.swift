@@ -187,8 +187,10 @@ public enum CLIMain {
             req.action = parsed.positionals.first ?? "status"
         case "session-host":
             // A guessed argument must not get the calling session's answer.
-            guard parsed.positionals.isEmpty, parsed.flags.keys.allSatisfy({ $0 == "session" }) else {
-                fail("usage: copilot-projects session-host [--session ID]")
+            let extras = parsed.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" } + parsed.positionals
+            guard extras.isEmpty else {
+                fail("session-host: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects session-host [--session ID]")
                 return 2
             }
         case "focus", "list-projects", "list-hosts", "list-status", "ping":
