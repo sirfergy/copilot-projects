@@ -114,3 +114,12 @@ is_pull_request_merge_to_main() {
     'any(.[]; .merged_at != null and .merge_commit_sha == $sha
       and (.base.ref == "main" or .stack.base.ref == "main"))' >/dev/null
 }
+
+# Succeed when subject is a pull request merge's, ending in the number as a squash merge's does
+# or beginning as a merge commit's does, while GitHub's pull requests for commit sha, read as
+# JSON from stdin, include no merged one that created sha.
+is_merge_missing_its_pull_request() {
+  local sha="$1" subject="$2" pattern=' \(#[0-9]+\)$|^Merge pull request #[0-9]+ from '
+  [[ "$subject" =~ $pattern ]] || return 1
+  ! jq -e --arg sha "$sha" 'any(.[]; .merged_at != null and .merge_commit_sha == $sha)' >/dev/null
+}
