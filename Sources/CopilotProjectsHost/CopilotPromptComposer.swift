@@ -476,10 +476,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var rename: @MainActor (String) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
-    /// Set by the model: why `/autopilot` can't run, and the call that asks the session's
-    /// tracker to switch autopilot on or off, or, when nil, to toggle it.
+    /// Set by the model: why `/autopilot` can't run, whether the session shows autopilot, and
+    /// the call that asks the session's tracker to switch autopilot on or off.
     var autopilotBlockedReason: @MainActor () -> String? = { ComposerSlashCommand.autopilotUnavailable }
-    var switchAutopilot: @MainActor (Bool?) async -> RemoteWorkflowActionResult = { _ in
+    var showsAutopilot: @MainActor () -> Bool = { false }
+    var switchAutopilot: @MainActor (Bool) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
 
@@ -920,19 +921,26 @@ final class DesktopSessionPromptComposer: ObservableObject {
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
             let draft = prompt
+            // On its own, /autopilot asks for off when the session shows autopilot and for on
+            // otherwise, so a repeat before the shown mode changes asks for the same mode.
+            let setting = command == .autopilot && argument.isEmpty ? (showsAutopilot() ? "off" : "on") : argument
             isSending = true
             statusMessage = "Waiting for Copilot to confirm..."
             let result = await (
-                command == .autopilot ? switchAutopilot(argument.isEmpty ? nil : argument == "on")
+                command == .autopilot ? switchAutopilot(setting == "on")
                     : command == .rename ? rename(argument) : restart())
             isSending = false
             let refused = command == .autopilot ? "Copilot did not take /autopilot."
                 : command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
             // The transcript lists queued prompts, not queued commands, so the composer says what was queued.
-            let queued = command == .autopilot
-                ? "Copilot queued \(command.command)\(argument.isEmpty ? "" : " \(argument)")." : nil
+            let queued = command == .autopilot ? "Copilot queued \(command.command) \(setting)." : nil
             statusMessage = result.state == .applied ? queued : result.message ?? refused
             if result.state == .applied, prompt == draft { prompt = "" }
+            // An unknown outcome leaves the draft to be run again, and by then the session may show
+            // the mode this run asked for. The draft becomes the command that says which way.
+            if result.state == .indeterminate, command == .autopilot, prompt == draft {
+                prompt = "\(command.command) \(setting)"
+            }
             return
         }
         syncConversationEpoch(operation.conversationEpoch)

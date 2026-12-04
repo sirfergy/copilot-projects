@@ -246,11 +246,16 @@ rename; in the last case run `/rename` in the session's terminal. **Rename…** 
 disabled under the same conditions, and says why if one arises while its dialog is
 open.
 
-`/autopilot` in the composer switches Copilot's autopilot mode: on its own it toggles
-the mode, as Copilot's own command does, and `/autopilot on` or `/autopilot off` says
-which way. The app asks the session's tracker to queue Copilot's own `/autopilot`,
-working or not; Copilot runs a queued command after the running turn and anything queued
-before it. Nothing is typed into the terminal. Anything else after `/autopilot` goes to
+`/autopilot` in the composer switches Copilot's autopilot mode: `/autopilot on` or
+`/autopilot off` says which way, and on its own it turns autopilot off when the session's
+row shows the autopilot mark and on otherwise, so running it again before the mark changes
+asks for the same mode. The app asks the session's tracker to queue Copilot's own
+`/autopilot on` or `/autopilot off`, working or not, and the composer then names the one it
+queued; Copilot runs a queued command after the running turn and anything queued
+before it. When the outcome is unknown, the composer leaves `/autopilot on` or
+`/autopilot off` in the field, whichever it asked for, so running it again asks for that
+mode even if the mark has changed by then. Nothing is typed into the terminal. Anything
+else after `/autopilot` goes to
 Copilot as a message, as any other slash command does; give autopilot an objective in the
 session's terminal. The composer refuses, and says why, while the session is parked or
 its tracker is not offering the switch; in the last case run `/autopilot` in the
