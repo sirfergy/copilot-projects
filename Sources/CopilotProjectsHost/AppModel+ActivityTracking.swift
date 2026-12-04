@@ -120,8 +120,10 @@ extension AppModel {
             session.parentHeldForms = (judged ?? []).union(judged == nil || alertStands ? open : [])
             // A form that the parent had and has no longer, and that is still open.
             givenUp = !open.isSubset(of: session.parentHeldForms)
-            // What a parent is not told of is the user's, and so is a wait with an alert of a question up.
-            parentHasAll = !alertStands && snapshot.asksOnly(session.parentHeldForms)
+            // What a parent is not told of is the user's, and so is a wait with an alert of a question up. A
+            // wait that lists no form the parent has is not the parent's either, such as one on a budget decision.
+            parentHasAll = !alertStands && !session.parentHeldForms.isEmpty
+                && snapshot.asksOnly(session.parentHeldForms)
             // A permission request is the user's.
             session.parentHasQuestions = parentHasAll && snapshot.pendingPermissionRequestIds?.isEmpty != false
         }

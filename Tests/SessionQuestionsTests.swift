@@ -993,6 +993,41 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.compactMap(\.sessionId).dropFirst(posted), [other.id])
     }
 
+    func testWhatJoinsAWaitOnABudgetDecisionIsOneMorePromptOfThatWait() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let alone = Session(title: "Alone", cwd: root.path)
+        let waits = [alone, Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)]
+        let other = Session(title: "Other", cwd: root.path)
+        try startApp([parent, other] + waits)
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        /// The session waits on a budget decision, and on what joins it.
+        func decides(_ session: Session, questions: [TrackedUserInput] = [], permissions: [String] = []) throws {
+            var waiting = snapshot(session, questions: questions, permissions: permissions)
+            waiting.workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), capabilities: [], sendReady: false,
+                budgetRequest: RemoteBudgetRequest(requestId: "budget", maxAiCredits: 30, usedAiCredits: 31))
+            try model.publishTracker(waiting, sessionId: session.id)
+        }
+        // A wait on a budget decision has asked the user, with the notification of the budget. It lists no form,
+        // so no parent has anything of it, with the setting or without. A question that joins it is one more
+        // prompt of that wait, and so is a permission request.
+        for session in waits {
+            try decides(session)
+            try decides(session, questions: [question("consent")])
+            try decides(session)
+            try decides(session, permissions: ["asked"])
+        }
+        // The test waits for the alert of a request of another session. The delay of each request above began
+        // before that one's, and nothing orders the timers: a notification posted later would go unseen here.
+        let posted = expectation(description: "the other session's permission alert")
+        alerts.onPost = { if $0.kind == .permission, $0.sessionId == other.id { posted.fulfill() } }
+        try publish(other)
+        try publish(other, permissions: ["asked"])
+        await fulfillment(of: [posted], timeout: 5)
+        XCTAssertEqual(asks.compactMap(\.sessionId), waits.map(\.id) + [other.id])
+    }
+
     func testAQuestionItsParentHadWhenTheAppQuitNotifiesOnceTheParentNoLongerHasIt() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
