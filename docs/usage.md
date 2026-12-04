@@ -591,14 +591,13 @@ tracker lists it. A permission prompt's banner posts once the prompt has stayed 
 so one that is approved automatically posts nothing. Further prompts within the same wait post
 nothing, and neither does an aborted turn. Unless its request failed, a turn that ends while the
 session has a scheduled prompt armed posts no banner either, however far off the schedule's next
-run is, because the session will run again by itself. The app reads the schedule list and the
-failure when it marks the turn finished: about a second after the turn ends, or once its
-background agents are done. A failure the tracker reports only after that posts none. Such a turn
-still gets the Finished/blue-dot indicator, and nothing is posted later for it. The app uses the
-last list its tracker read, normally refreshed every five seconds, so arming the first or stopping
-the last schedule shortly before then may not change that turn's banner. A turn is complete when
-the tracker ends it, so one that starts and ends between two reads of the snapshot (under half a
-second) posts nothing. The app
+run is, because the session will run again by itself. Such a turn still gets the
+Finished/blue-dot indicator, and nothing is posted later for it. The app reads the schedule list
+and the failure when it marks the turn finished. A failure the tracker reports only after that
+posts none. The app uses the last list its tracker read, normally refreshed every five seconds, so
+arming the first or stopping the last schedule shortly before then may not change that turn's
+banner. A turn is complete when the tracker ends it, so one that starts and ends between two reads
+of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
 even when the main agent is idle. The SDK's root `session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
