@@ -3086,9 +3086,33 @@ if (validSessionId && socketPath) {
         return typeof value === "string" ? Buffer.byteLength(value) : Infinity;
     }
 
-    // Build a bounded, verbatim question record or return null to reject remote
-    // exposure entirely — never truncating a selectable choice, so the terminal
-    // fallback stays exact.
+    // A question's text over its limit is listed with the end of it, where the
+    // question is asked, under a first line that says its start is left out.
+    // An entry dropped for its text left a form that held a 17,560-byte draft
+    // above its question with no card and no notification, and its session
+    // did not show as waiting. The cut is never inside a character, and is at
+    // the start of a line where one starts near it.
+    const QUESTION_START_LEFT_OUT =
+        "(The start of this message is left out here. It is in the session's conversation.)\n\n";
+    const QUESTION_LINE_START_WITHIN_BYTES = 1_024;
+
+    function questionTextWithinLimit(text, maximumBytes) {
+        const bytes = Buffer.from(text);
+        if (bytes.length <= maximumBytes) return text;
+        let start = bytes.length - maximumBytes + Buffer.byteLength(QUESTION_START_LEFT_OUT);
+        // A byte 10xxxxxx continues a character.
+        while ((bytes[start] & 0xC0) === 0x80) start += 1;
+        // From the byte before the cut, so that a cut where a line starts stays there.
+        const lineEnd = bytes.indexOf(0x0A, start - 1);
+        if (lineEnd !== -1 && lineEnd - start < QUESTION_LINE_START_WITHIN_BYTES) {
+            start = lineEnd + 1;
+        }
+        return QUESTION_START_LEFT_OUT + bytes.toString("utf8", start);
+    }
+
+    // Build a bounded question record, or return null to reject remote exposure
+    // entirely. Only the question's text is ever shortened, never a selectable
+    // choice, so the terminal fallback and an answer stay exact.
     function userInputEntry(event) {
         const data = event?.data;
         if (!data || typeof data !== "object") return null;
@@ -3096,10 +3120,9 @@ if (validSessionId && socketPath) {
         if (typeof requestId !== "string" || !requestId
                 || requestId.length > 200) return null;
         if (requestId.startsWith(DURABLE_ASK_USER_PREFIX)) return null;
-        const question = data.question;
-        if (typeof question !== "string") return null;
+        if (typeof data.question !== "string") return null;
+        const question = questionTextWithinLimit(data.question, MAX_USER_INPUT_QUESTION_BYTES);
         let totalBytes = userInputByteLength(question);
-        if (totalBytes > MAX_USER_INPUT_QUESTION_BYTES) return null;
         const choices = [];
         if (data.choices != null) {
             if (!Array.isArray(data.choices)) return null;
@@ -3160,7 +3183,8 @@ if (validSessionId && socketPath) {
     }
 
     // Build a bounded elicitation record or return null to reject remote
-    // exposure (the terminal keeps handling it). The requestedSchema is passed
+    // exposure (the terminal keeps handling it). A message over its limit is
+    // listed with its end (questionTextWithinLimit). The requestedSchema is passed
     // through verbatim within a byte budget so the client renders exactly what
     // the agent asked, plus the reserved `x-copilot-projects-property-order`
     // key (see withElicitationPropertyOrder); oversized/complex schemas fall
@@ -3211,9 +3235,8 @@ if (validSessionId && socketPath) {
         if (typeof requestId !== "string" || !requestId
                 || requestId.length > 200) return null;
         if (requestId.startsWith(DURABLE_ASK_USER_PREFIX)) return null;
-        const message = data.message;
-        if (typeof message !== "string") return null;
-        if (userInputByteLength(message) > MAX_ELICITATION_MESSAGE_BYTES) return null;
+        if (typeof data.message !== "string") return null;
+        const message = questionTextWithinLimit(data.message, MAX_ELICITATION_MESSAGE_BYTES);
         const mode = typeof data.mode === "string" ? data.mode : null;
         if (mode === "terminal-default") return null;
         let url = null;
@@ -3561,8 +3584,6 @@ if (validSessionId && socketPath) {
         const message = durableAskUserMessage(event);
         const toolCallId = event.data?.toolCallId;
         if (message === null
-                || userInputByteLength(message)
-                    > MAX_ELICITATION_MESSAGE_BYTES
                 || typeof toolCallId !== "string" || !toolCallId
                 || toolCallId.length > 200
                 || recoveredQuestionToolCallIds.has(toolCallId)) {
@@ -3575,7 +3596,7 @@ if (validSessionId && socketPath) {
         const schema = durableAskUserBooleanSchema(event);
         return {
             requestId: DURABLE_ASK_USER_PREFIX + toolCallId,
-            message,
+            message: questionTextWithinLimit(message, MAX_ELICITATION_MESSAGE_BYTES),
             mode: schema ? "terminal-default" : "terminal",
             ...(schema ? { schema } : {}),
             elicitationSource: "durable-ask-user",

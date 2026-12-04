@@ -997,14 +997,15 @@ test("restart cannot reuse question recovery from a previous conversation", {
   assert.equal(runtime.session.workflowCalls[0].sessionId, nextID);
 });
 
-test("restart waits for oversized questions that cannot be displayed remotely", {
+test("restart waits for questions that cannot be displayed remotely", {
   concurrency: false,
 }, async (t) => {
   for (const kind of ["elicitation", "user_input"]) {
     for (const recovered of [false, true]) {
+      // A form with no schema and no link, and a question with more than fifty choices, are left to the terminal.
       const data = kind === "elicitation"
-        ? { ...pendingURLQuestion("oversized"), message: "x".repeat(16_385) }
-        : { requestId: "oversized", question: "x".repeat(16_385), choices: ["Continue"] };
+        ? { requestId: "terminal-only", message: "Confirm in the terminal" }
+        : { requestId: "terminal-only", question: "Which?", choices: Array.from({ length: 51 }, (_, index) => `${index}`) };
       const runtime = await createRuntime(t, (session) => {
         if (recovered) session.questionEvents.push(questionEvent(`${kind}.requested`, data));
       });
@@ -1019,7 +1020,7 @@ test("restart waits for oversized questions that cannot be displayed remotely", 
       assert.equal(receipt(runtime, pending.operationId).state, "rejected", `${kind} recovered=${recovered}`);
       assert.deepEqual(runtime.session.workflowCalls, []);
 
-      await runtime.session.emit(`${kind}.completed`, { requestId: "oversized" }, {}, !recovered);
+      await runtime.session.emit(`${kind}.completed`, { requestId: "terminal-only" }, {}, !recovered);
       if (recovered) runtime.intervalCallback();
       await new Promise(resolve => setImmediate(resolve));
       const ready = workflowHandoff(runtime, "session-restart", {});
@@ -4045,6 +4046,165 @@ test("a form's entry holds the tool call that its request names", {
   }, "the forms were not published");
   assert.deepEqual(entries.map((entry) => [entry.requestId, entry.toolCallId]), [
     ["asked", "call-asked"], ["unnamed", null],
+  ]);
+});
+
+const QUESTION_TEXT_LIMIT = 16_384;
+const QUESTION_START_LEFT_OUT =
+  "(The start of this message is left out here. It is in the session's conversation.)\n\n";
+// What is left of the limit for a question's own text under that line.
+const QUESTION_END_BYTES = QUESTION_TEXT_LIMIT - Buffer.byteLength(QUESTION_START_LEFT_OUT);
+
+// A draft above the question that asks about it, 17,560 bytes in all, as the form seen on Dec 4 2026
+// held. `listed` is what the snapshot holds of it: as many whole lines of its end as fit under the line
+// that says its start is left out.
+function draftThenQuestion(ask = "Post this draft review?") {
+  const lines = Array.from({ length: 247 }, (_, index) =>
+    `${String(index).padStart(3, "0")}: ${"x".repeat(65)}\n`);
+  const text = lines.join("") + ask;
+  assert.equal(Buffer.byteLength(text), 17_537 + Buffer.byteLength(ask));
+  let first = 0;
+  while (Buffer.byteLength(lines.slice(first).join("") + ask) > QUESTION_END_BYTES) first += 1;
+  return { text, listed: QUESTION_START_LEFT_OUT + lines.slice(first).join("") + ask };
+}
+
+test("a form whose message is over the limit is listed with the end of it and answered as asked", {
+  concurrency: false,
+}, async (t) => {
+  for (const recovered of [false, true]) {
+    const runtime = await createRuntime(t);
+    const draft = draftThenQuestion();
+    assert.equal(Buffer.byteLength(draft.text), 17_560);
+    const asked = {
+      requestId: "long-form", toolCallId: "call-long", message: draft.text,
+      requestedSchema: {
+        type: "object", properties: { decision: { type: "string", enum: ["Post it"] } }, required: ["decision"],
+      },
+    };
+    await runtime.session.emit("elicitation.requested", asked, {}, !recovered);
+    if (recovered) runtime.intervalCallback();
+    const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
+      `a form with a long message was not listed (recovered=${recovered})`);
+    assert.equal(entry.message, draft.listed);
+    // All but the message is as the agent asked it.
+    assert.equal(entry.requestId, asked.requestId);
+    assert.equal(entry.toolCallId, asked.toolCallId);
+    assert.deepEqual(entry.schema, {
+      ...asked.requestedSchema, "x-copilot-projects-property-order": ["decision"],
+    });
+
+    const fields = operationFields(runtime, "answer-elicitation");
+    writeHandoff(runtime, runtime.elicitationPath, {
+      schemaVersion: 1, copilotSessionId: runtime.copilotSessionId,
+      requestId: asked.requestId, action: "accept", content: { decision: "Post it" }, ...fields,
+    });
+    trigger(runtime, `${runtime.appSessionId}.elicitation-response.json`);
+    await waitFor(() => receipt(runtime, fields.operationId)?.state === "applied", "answer not applied");
+    assert.deepEqual(runtime.session.elicitationCalls, [{
+      requestId: asked.requestId, result: { action: "accept", content: { decision: "Post it" } },
+    }]);
+  }
+});
+
+test("a question whose text is over the limit is listed with the end of it and every choice whole", {
+  concurrency: false,
+}, async (t) => {
+  for (const recovered of [false, true]) {
+    const runtime = await createRuntime(t);
+    const draft = draftThenQuestion("Continue?");
+    // With the text as it was asked, the text and the choices together are over their limit of
+    // 32,768 bytes. With the text as it is listed, they are under it.
+    const choices = ["Go", "y".repeat(8_000), "n".repeat(8_000)];
+    await runtime.session.emit("user_input.requested", {
+      requestId: "long-question", question: draft.text, choices, allowFreeform: false,
+    }, {}, !recovered);
+    if (recovered) runtime.intervalCallback();
+    const entry = await waitFor(() => readSnapshot(runtime).trackedUserInputs[0],
+      `a question with a long text was not listed (recovered=${recovered})`);
+    assert.equal(entry.question, draft.listed);
+    assert.equal(entry.requestId, "long-question");
+    assert.deepEqual(entry.choices, choices);
+    assert.equal(entry.allowFreeform, false);
+
+    const fields = operationFields(runtime, "answer-user-input");
+    writeHandoff(runtime, runtime.userInputPath, {
+      schemaVersion: 1, copilotSessionId: runtime.copilotSessionId, requestId: "long-question",
+      answer: choices[1], wasFreeform: false, ...fields,
+    });
+    trigger(runtime, `${runtime.appSessionId}.user-input-response.json`);
+    await waitFor(() => receipt(runtime, fields.operationId)?.state === "applied", "answer not applied");
+    assert.deepEqual(runtime.session.userInputCalls, [{
+      requestId: "long-question", response: { answer: choices[1], wasFreeform: false },
+    }]);
+  }
+});
+
+test("a question the terminal asks whose message is over the limit is listed with the end of it", {
+  concurrency: false,
+}, async (t) => {
+  const draft = draftThenQuestion();
+  const runtime = await createRuntime(t, (session, runtime) => {
+    writeDurableQuestion(runtime, { ...pendingURLQuestion(), message: draft.text });
+    session.questionEventHandler = async () => { throw new Error("event log unavailable"); };
+  });
+  await waitFor(() => runtime.session.questionEventCalls.length > 0, "cursor read was not attempted");
+  const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
+    "the terminal's question with a long message was not listed");
+  assert.equal(entry.requestId, "synthetic::durable-ask-user::call-url");
+  assert.equal(entry.mode, "terminal");
+  assert.equal(entry.message, draft.listed);
+});
+
+async function listedQuestionTexts(t, texts) {
+  const runtime = await createRuntime(t);
+  for (const [index, text] of texts.entries()) {
+    await runtime.session.emit("elicitation.requested", { ...pendingURLQuestion(`form-${index}`), message: text });
+    await runtime.session.emit("user_input.requested", {
+      requestId: `question-${index}`, question: text, choices: [], allowFreeform: true,
+    });
+  }
+  const snapshot = readSnapshot(runtime);
+  assert.deepEqual(snapshot.trackedElicitations.map((entry) => entry.requestId), texts.map((_, index) => `form-${index}`));
+  assert.deepEqual(snapshot.trackedUserInputs.map((entry) => entry.requestId), texts.map((_, index) => `question-${index}`));
+  const questions = snapshot.trackedUserInputs.map((entry) => entry.question);
+  assert.deepEqual(snapshot.trackedElicitations.map((entry) => entry.message), questions);
+  return questions;
+}
+
+test("a question's text at the limit is listed whole, and one byte over it is listed with its end", {
+  concurrency: false,
+}, async (t) => {
+  const atLimit = "x".repeat(QUESTION_TEXT_LIMIT - 6) + "\nPost?";
+  assert.deepEqual(await listedQuestionTexts(t, [atLimit, `x${atLimit}`]), [
+    atLimit,
+    QUESTION_START_LEFT_OUT + atLimit.slice(-QUESTION_END_BYTES),
+  ]);
+});
+
+test("a long question's text is cut between characters, never inside one", {
+  concurrency: false,
+}, async (t) => {
+  // Four bytes a character and no line to start at: each text puts the cut at another byte of a
+  // character, by the length of what follows the characters.
+  const character = "😀";
+  const ends = ["", "a", "aa", "aaa"];
+  assert.deepEqual(
+    await listedQuestionTexts(t, ends.map((end) => character.repeat(5_000) + end)),
+    ends.map((end) => QUESTION_START_LEFT_OUT
+      + character.repeat(Math.floor((QUESTION_END_BYTES - end.length) / 4)) + end));
+});
+
+test("a long question's text starts at a line only where one starts near the cut", {
+  concurrency: false,
+}, async (t) => {
+  // The cut is in a line of 9,000 bytes, more than 6,000 bytes before its end: too far to start there.
+  const farFromALine = `${"x".repeat(9_000)}\n${"y".repeat(10_000)}\nPost?`;
+  // The cut is where a line starts: that line is kept.
+  const end = `first kept line\n${"z".repeat(QUESTION_END_BYTES - 22)}\nPost?`;
+  assert.equal(Buffer.byteLength(end), QUESTION_END_BYTES);
+  assert.deepEqual(await listedQuestionTexts(t, [farFromALine, `${"left out ".repeat(20)}\n${end}`]), [
+    QUESTION_START_LEFT_OUT + farFromALine.slice(-QUESTION_END_BYTES),
+    QUESTION_START_LEFT_OUT + end,
   ]);
 });
 
