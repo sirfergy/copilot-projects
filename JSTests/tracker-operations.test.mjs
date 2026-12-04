@@ -3731,6 +3731,23 @@ test("live text is still shown after the journal is replaced by one without the 
   );
 });
 
+test("live text is shown after the journal is replaced before the request's start is read", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  const journal = durableJournal(runtime);
+  await runtime.session.emit("user.message", { content: "remote", source: "command-1" });
+  // The new journal never holds the remote command.
+  realRmSync(journal);
+  writeOpenRequest(journal, "replaced");
+  await waitFor(() => turn("replaced"), "the new journal was not read", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "streamed" });
+  await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(
+    () => shows("streamed")(turn("replaced")), "live text was withheld after the journal was replaced", 4_000
+  );
+});
+
 test("live text is still shown when the journal is lost before a remote command is read from it", {
   concurrency: false,
 }, async (t) => {

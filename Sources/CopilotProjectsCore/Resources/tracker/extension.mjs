@@ -2946,13 +2946,13 @@ if (validSessionId && socketPath) {
                 && typeof event.data.messageId === "string") {
             const id = boundedMetadataText(event.data.messageId);
             // The open turn is this request's own once the transcript has read the
-            // request's start. With no journal it reads live events at once. After it
-            // loses one it never reads a start from before the loss, and the text is
+            // request's start. With no journal it reads live events at once. While a
+            // journal is lost it reads no start from before the loss, and the text is
             // shown in the open turn rather than withheld for good.
             const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
             const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
             // Text that has no turn yet is kept, unshown, so that a message still
-            // streaming when its turn is known is shown whole.
+            // streaming when its turn is known is shown whole, with its next piece.
             const previous = liveMessageStreams.get(id);
             const content = event.type === "assistant.message"
                 ? event.data.content
@@ -4963,6 +4963,9 @@ if (validSessionId && socketPath) {
     }
 
     function resetDurableCursor(identity) {
+        // A journal read anew may never hold a start that was still unread, and
+        // waiting for it would withhold live text for the rest of that request.
+        liveRequestStartId = null;
         clearTimeout(transcriptPublishTimer);
         clearTimeout(transcriptDeltaPublishTimer);
         transcriptDeltaPublishTimer = null;
