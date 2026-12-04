@@ -734,7 +734,6 @@ final class SessionFinderTests: XCTestCase {
         """)
         defer { try? FileManager.default.removeItem(at: root) }
         let runs = root.appendingPathComponent("runs").path
-        detached.timeout = 1.0
         detached.terminationGrace = 0.2
         // The timeout fires once the child has recorded its pid: by then it has left the group and lost its
         // parent. On Dec 2 the fixed second fired first on a busy CI runner, and the read below found no pid file.
