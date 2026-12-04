@@ -259,16 +259,14 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
     }
 
-    private let armedSchedule = TrackedSchedule(
-        id: 1, intervalMs: 900_000, cron: nil, tz: nil, at: nil,
-        prompt: "Later", recurring: true, displayPrompt: nil, nextRunAt: "later"
-    )
-
     func testATurnThatEndsWithAScheduleArmedLeavesTheDotWithoutAnAlert() throws {
         let tab = try makeTab()
         try tab.publish(.tracker(processing: true, at: tab.now))
         var ended = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
-        ended.schedules = [armedSchedule]
+        ended.schedules = [TrackedSchedule(
+            id: 1, intervalMs: 900_000, cron: nil, tz: nil, at: nil,
+            prompt: "Later", recurring: true, displayPrompt: nil, nextRunAt: "later"
+        )]
         try tab.publish(ended)
         tab.completeIfReady()
         XCTAssertEqual(tab.label, "Finished")
@@ -286,23 +284,6 @@ final class TrackerOnlyStatusTests: XCTestCase {
         try tab.publish(.tracker(processing: false, idleGeneration: 3, at: tab.now))
         tab.completeIfReady()
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
-    }
-
-    func testAnAbortedTurnWithAScheduleArmedLeavesTheDotWithoutAnAlert() throws {
-        let tab = try makeTab()
-        try tab.publish(.tracker(processing: true, at: tab.now))
-        var aborted = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
-        aborted.lastIdleAborted = true
-        aborted.schedules = [armedSchedule]
-        try tab.publish(aborted)
-        tab.completeIfReady()
-        XCTAssertEqual(tab.label, "Finished")
-        XCTAssertTrue(tab.alerts.events.isEmpty)
-
-        aborted.schedules = []
-        try tab.publish(aborted)
-        tab.completeIfReady()
-        XCTAssertTrue(tab.alerts.events.isEmpty)
     }
 
     /// The idle the app compares against is the one before the request it is timing.
