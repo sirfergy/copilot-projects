@@ -135,7 +135,7 @@ class FakeSession {
     this.processing = false;
     this.runtimeCalls = [];
     this.workflowCalls = [];
-    this.statusHandler = async () => ({ version: "1.0.84-8", protocolVersion: 4 });
+    this.statusHandler = async () => ({ version: "1.0.113-0", protocolVersion: 4 });
     this.sessionLimits = null;
     this.metadataHandler = async ({ sessionId }) => ({
       sessionId, isRemote: false, sessionLimits: this.sessionLimits,
@@ -2173,10 +2173,11 @@ test("native actions after rotation never use the SDK's stale join-time session"
 test("old runtime and missing budget metadata never advertise unsupported controls", {
   concurrency: false,
 }, async (t) => {
-  // A version from before the controls, and the last version on SDK protocol 3.
+  // Another protocol, another major version, and no version to read.
   for (const status of [
-    { version: "1.0.70", protocolVersion: 4 },
     { version: "1.0.112", protocolVersion: 3 },
+    { version: "2.0.0", protocolVersion: 4 },
+    { protocolVersion: 4 },
   ]) {
     const old = await createRuntime(t, (session) => {
       session.statusHandler = async () => status;

@@ -2294,8 +2294,7 @@ if (validSessionId && socketPath) {
                 const status = await workflowRead("status.get", {}, context);
                 const version = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(status?.version || "");
                 workflowRuntime = status?.protocolVersion === 4 && version !== null
-                    && Number(version[1]) === 1
-                    && (Number(version[2]) > 0 || Number(version[3]) >= 84);
+                    && Number(version[1]) === 1;
             }
             if (!workflowRuntime) throw new Error("unsupported-runtime");
             const workflowMetadataSeq = ++runtimeMetadataSeq;
