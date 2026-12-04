@@ -3088,10 +3088,10 @@ if (validSessionId && socketPath) {
 
     // A question's text over its limit is listed with the end of it, under a
     // first line that says its start is left out. The end, because the form
-    // this was seen with asked its question below a 17,560-byte draft: dropped
-    // for its text, it had no card and no notification, and its session did
-    // not show as waiting. The cut is never inside a character, and is at the
-    // start of a line where one starts near it.
+    // this was seen with asked its question below a draft, 17,560 bytes in
+    // all: dropped for its text, it had no card and no notification, and its
+    // session did not show as waiting. The cut is never inside a character,
+    // and is at the start of a line where one starts near it.
     const QUESTION_START_LEFT_OUT =
         "(The start of this message is left out here. See the session for all of it.)\n\n";
     const QUESTION_LINE_START_WITHIN_BYTES = 1_024;
