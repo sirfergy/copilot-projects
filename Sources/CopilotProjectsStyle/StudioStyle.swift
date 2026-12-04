@@ -1,5 +1,11 @@
-import AppKit
 import SwiftUI
+#if canImport(UIKit) && !os(watchOS)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+#if (canImport(UIKit) && !os(watchOS)) || canImport(AppKit)
 
 /// The Studio Console surface and ink roles shared by Copilot Projects and
 /// Copilot Pull Requests.
@@ -15,7 +21,21 @@ public enum StudioStyle {
     private static func color(
         _ light: UInt32, _ dark: UInt32, highLight: UInt32, highDark: UInt32
     ) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        func channel(_ value: UInt32, _ shift: UInt32) -> CGFloat {
+            CGFloat((value >> shift) & 0xFF) / 255
+        }
+        #if canImport(UIKit) && !os(watchOS)
+        return Color(uiColor: UIColor { traits in
+            let value: UInt32
+            if traits.accessibilityContrast == .high {
+                value = traits.userInterfaceStyle == .dark ? highDark : highLight
+            } else {
+                value = traits.userInterfaceStyle == .dark ? dark : light
+            }
+            return UIColor(red: channel(value, 16), green: channel(value, 8), blue: channel(value, 0), alpha: 1)
+        })
+        #else
+        return Color(nsColor: NSColor(name: nil) { appearance in
             let value: UInt32
             switch appearance.bestMatch(from: [
                 .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
@@ -26,12 +46,10 @@ public enum StudioStyle {
             case .darkAqua: value = dark
             default: value = light
             }
-            return NSColor(
-                srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
-                green: CGFloat((value >> 8) & 0xFF) / 255,
-                blue: CGFloat(value & 0xFF) / 255,
-                alpha: 1
-            )
+            return NSColor(srgbRed: channel(value, 16), green: channel(value, 8), blue: channel(value, 0), alpha: 1)
         })
+        #endif
     }
 }
+
+#endif

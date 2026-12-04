@@ -568,6 +568,74 @@ final class NativeTranscriptImageTests: XCTestCase {
         }
     }
 
+    /// The drawer's turns already name the event log's images whose bytes were read. The card
+    /// draws one image for each the log names, read or not, and so draws each once.
+    func testACardDrawsEachEventLogImageOnceBesideTheRefsItsTurnCarries() throws {
+        let png = try Self.makeSolidPNG(width: 480, height: 180, color: .systemBlue)
+        func item(_ imageId: UInt32, _ version: UInt64, read: Bool, tool: String? = nil)
+            -> TranscriptPromptAttachments.Item {
+            TranscriptPromptAttachments.Item(
+                identity: TranscriptImageIdentity(sessionId: "s", imageId: imageId, version: version),
+                data: read ? png : nil, toolCallId: tool
+            )
+        }
+        func turn(_ images: [TranscriptImageRef]?) -> TranscriptTurn {
+            TranscriptTurn(
+                id: "turn-1", startedAt: Date(timeIntervalSince1970: 100),
+                endedAt: Date(timeIntervalSince1970: 150), kind: "foreground", userContent: "Look",
+                assistantMessages: [], tools: [], isAborted: false, images: images
+            )
+        }
+        let underPrompt = [item(1 << 24 | 1, 11, read: true), item(1 << 24 | 2, 12, read: false)]
+        let underTool = [item(2 << 24 | 1, 21, read: true, tool: "t1"), item(2 << 24 | 2, 22, read: false, tool: "t1")]
+        // Every kind of ref a turn can carry. The drawer attaches the event log's images that
+        // were read, or the terminal's when the log has none for the turn.
+        let attached = turn([
+            TranscriptImageRef(imageId: 7, contentVersion: 3),
+            TranscriptImageRef(imageId: 1 << 24 | 1, contentVersion: 11, isPromptAttachment: true),
+            TranscriptImageRef(imageId: 2 << 24 | 1, contentVersion: 21, toolCallId: "t1"),
+        ])
+
+        let capture = RemoteKittyImageCapture(sessionId: "s", budget: RemoteKittyImageCaptureBudget())
+        func card(_ capture: RemoteKittyImageCapture?) -> TranscriptTurnCard {
+            TranscriptTurnCard(
+                turn: attached, imageCapture: capture, promptAttachments: underPrompt, toolImages: underTool,
+                onPreview: { _ in }
+            )
+        }
+        let drawn = card(capture).drawnTurn.images ?? []
+        XCTAssertEqual(drawn.filter { $0.isPromptAttachment == true }.map(\.contentVersion), [11, 12])
+        XCTAssertEqual(drawn.filter { $0.toolCallId == "t1" }.map(\.contentVersion), [21, 22])
+        XCTAssertEqual(
+            drawn.filter { $0.isPromptAttachment != true && $0.toolCallId == nil }.map(\.contentVersion), [3]
+        )
+        // Without a capture there is nothing to read the terminal's image from.
+        XCTAssertEqual(card(nil).drawnTurn.images?.map(\.contentVersion), [11, 12, 21, 22])
+
+        func height(
+            _ turn: TranscriptTurn, capture: RemoteKittyImageCapture? = nil,
+            _ items: [TranscriptPromptAttachments.Item]
+        ) -> CGFloat {
+            NSHostingView(
+                rootView: TranscriptTurnCard(
+                    turn: turn, imageCapture: capture, promptAttachments: items, onPreview: { _ in }
+                )
+                .frame(width: 384)
+            ).fittingSize.height
+        }
+        let bare = height(turn(nil), [])
+        let read = height(turn(nil), [underPrompt[0]]) - bare
+        let unread = height(turn(nil), [underPrompt[1]]) - bare
+        XCTAssertGreaterThan(read, 100)
+        XCTAssertGreaterThan(unread, 40)
+        let both = height(
+            turn([TranscriptImageRef(imageId: 1 << 24 | 1, contentVersion: 11, isPromptAttachment: true)]),
+            capture: capture,
+            underPrompt
+        ) - bare
+        XCTAssertEqual(both, read + unread, accuracy: 1)
+    }
+
     @MainActor
     func testControllerPollsWatchedAttachmentWithoutTranscriptChange() async throws {
         let tempRoot = FileManager.default.temporaryDirectory

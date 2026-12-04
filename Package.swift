@@ -34,7 +34,7 @@ let package = Package(
     targets: [
         .target(
             name: "CopilotProjectsUI",
-            dependencies: ["CopilotProjectsProtocol"],
+            dependencies: ["CopilotProjectsProtocol", "CopilotProjectsStyle"],
             path: "Sources/CopilotProjectsUI"
         ),
         .target(

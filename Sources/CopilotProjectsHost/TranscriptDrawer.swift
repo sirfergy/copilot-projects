@@ -656,7 +656,6 @@ struct TranscriptDrawer: View {
                                     isAborted: false
                                 ),
                                 imageCapture: nil,
-                                isPending: true,
                                 pendingMode: pending.mode,
                                 queueActions: Self.queueActions(
                                     for: pending, workflow: currentWorkflow, isActing: isActingOnQueue

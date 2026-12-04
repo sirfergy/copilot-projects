@@ -237,7 +237,7 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
     /// when it could read none, the currently retained Kitty captures whose
     /// display time fell within this turn. Absent in the CLI-written snapshot
     /// and populated only by the host.
-    public let images: [TranscriptImageRef]?
+    public private(set) var images: [TranscriptImageRef]?
     /// Why the request failed, when it ended in a request-level
     /// `session.error` the agent did not recover from. Absent for successful,
     /// stopped, and in-progress turns, and from older trackers.
@@ -268,6 +268,12 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         self.images = images
         self.error = error
         self.reasoningSteps = reasoningSteps
+    }
+
+    public func withImages(_ images: [TranscriptImageRef]?) -> TranscriptTurn {
+        var turn = self
+        turn.images = images
+        return turn
     }
 
     public var nonEmptyReasoningSteps: [String] {
