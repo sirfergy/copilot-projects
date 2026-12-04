@@ -812,7 +812,9 @@ question card shows as a form. Every other entry is answered in the session, and
 refuses its id. A question has `requestId`, `question`, `choices` and `allowFreeform`:
 Copilot asks one with choices or for a typed answer, as it can for a consent of its own. A
 form whose `mode` is `terminal` or `terminal-default` is a question Copilot handles in its
-terminal, where an answer counts as yours. A permission request is not answered this way.
+terminal, where an answer counts as yours. A `message` or `question` longer than 16,384
+bytes is listed with the end of it, under a first line that says its start is left out.
+A permission request is not answered this way.
 
 An answer goes through the app's checks for an answer, which every answer to the session
 passes, and the command waits for Copilot to take it. The question card has one rule of its
