@@ -2954,8 +2954,9 @@ if (validSessionId && socketPath) {
             const id = boundedMetadataText(event.data.messageId);
             // The open turn is this request's own once the transcript has read the
             // request's start. With no journal it reads live events at once. While a
-            // journal is lost it reads no start from before the loss, and the text is
-            // shown in the open turn rather than withheld for good.
+            // journal is lost it reads no start from before the loss, so text that
+            // arrives then is shown in the open turn. Text kept before the loss is
+            // shown only with its message's next piece.
             const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
             const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
             // Text that has no turn yet is kept, unshown, so that a message still

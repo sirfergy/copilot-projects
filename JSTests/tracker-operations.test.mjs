@@ -3583,7 +3583,7 @@ test("a later request without a user turn neither clears nor inherits a failure"
     "the failure was not recorded", 4_000
   );
 
-  // A remote command is not a transcript boundary, but it is a new request.
+  // A remote command ends the turn before it and is a new request.
   await emit("user.message", { content: "remote", source: "command-1" });
   await emit("assistant.turn_start", { turnId: "0" });
   await emit("assistant.message", { messageId: "remote", content: "Remote reply." });
@@ -3807,6 +3807,22 @@ test("a remote command of one conversation does not withhold live text in the ne
   const started = await runtime.session.emit("assistant.turn_start", { turnId: "0" });
   fs.appendFileSync(journal, JSON.stringify(started) + "\n");
   await waitFor(() => shows("streamed")(turn("running")), "live text was withheld in the next conversation", 4_000);
+});
+
+test("without a journal a remote command's live reply is not withheld with the typed request before it", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (type, data) => runtime.session.emit(type, data);
+  const typed = await emit("user.message", { content: "typed" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await remoteCommand(emit);
+  await emit("assistant.turn_start", { turnId: "0" });
+  // The reply's first message opens its turn; the text that streams next is shown there.
+  await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+  await emit("assistant.message_delta", { messageId: "live", deltaContent: "streamed" });
+  await waitFor(() => transcriptTurnsOf(runtime).some((turn) => turn.id !== typed.id && shows("streamed")(turn)),
+    "the remote reply's live text was not shown in a turn of its own", 4_000);
 });
 
 test("background agents keep a failure quiet until the request ends", {
