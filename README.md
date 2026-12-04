@@ -38,7 +38,7 @@ menu sets whether it opens expanded.
 
 Each turn shows the prompt and its images, Copilot's replies, and collapsed
 **Thinking** and **Tools** sections for its reasoning steps and tool calls. A prompt
-that a schedule or an automation sent is collapsed too, behind a line.
+that a schedule sent is collapsed too, behind a line.
 A turn whose request failed ends with the CLI's message in a red box; right-click the
 box to copy the message. The running turn is included, followed by a line that shows
 Copilot is working and any messages Copilot has not taken yet. In the view you can:

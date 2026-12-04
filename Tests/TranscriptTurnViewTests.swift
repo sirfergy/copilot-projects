@@ -107,12 +107,6 @@ final class TranscriptTurnViewTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
-        func pump() {
-            for _ in 0..<8 {
-                CFRunLoopRunInMode(.defaultMode, 0, false)
-                host.layoutSubtreeIfNeeded()
-            }
-        }
         func secondReplyIsOnScreen() throws -> Bool {
             let reply = try XCTUnwrap(
                 MarkdownSelectableTextView.peerSelectableTextViews(in: host)
@@ -122,10 +116,10 @@ final class TranscriptTurnViewTests: XCTestCase {
             return reply.convert(reply.bounds, to: scrollView).intersects(scrollView.bounds)
         }
 
-        pump()
+        pump(host)
         XCTAssertFalse(try secondReplyIsOnScreen())
         try XCTUnwrap(reader.proxy).scrollTo(TranscriptMessageID.assistant(turn: "turn-2", message: "m"), anchor: .top)
-        pump()
+        pump(host)
         XCTAssertTrue(try secondReplyIsOnScreen())
     }
 
@@ -159,15 +153,13 @@ final class TranscriptTurnViewTests: XCTestCase {
         ))
     }
 
-    func testAScheduledOrAutomatedPromptIsFoldedUntilItsLineIsPressed() throws {
+    func testAScheduledPromptIsFoldedUntilItsLineIsPressed() throws {
         let long = String(repeating: "Check the build and say what failed. ", count: 40)
         func height(_ kind: String, _ prompt: String) -> CGFloat {
             NSHostingView(rootView: stack([turn(kind: kind, prompt: prompt)])).fittingSize.height
         }
-        for kind in ["scheduled", "automated"] {
-            XCTAssertLessThan(height(kind, long), height("foreground", long) - 100, kind)
-            XCTAssertEqual(height(kind, long), height(kind, "Go"), accuracy: 0.5, kind)
-        }
+        XCTAssertLessThan(height("scheduled", long), height("foreground", long) - 100)
+        XCTAssertEqual(height("scheduled", long), height("scheduled", "Go"), accuracy: 0.5)
 
         // The folded prompt's line is the window's bottom edge.
         let (window, host) = window(showing: [turn(kind: "scheduled", prompt: long)])
@@ -185,7 +177,8 @@ final class TranscriptTurnViewTests: XCTestCase {
         XCTAssertTrue(promptIsShown())
     }
 
-    /// The failure's box is the window's bottom edge, and its menu copies the CLI's whole message.
+    /// The failure's box is the window's bottom edge. Its menu copies the CLI's whole message, from
+    /// the box's padding and from the message itself.
     func testAFailureCanBeCopiedFromItsMenu() throws {
         let message = "Request failed with status 500. Request ID: 00000-f8812d43"
         let failed = turn(prompt: "", error: TranscriptTurnError(
@@ -195,24 +188,25 @@ final class TranscriptTurnViewTests: XCTestCase {
         defer { window.close() }
         pump(host)
 
-        let corner = NSPoint(x: 5, y: 5)
-        let click = try mouseEvent(.rightMouseDown, at: corner, in: window)
-        var view = host.hitTest(corner)
-        var menu: NSMenu?
-        while menu == nil, let candidate = view {
-            menu = candidate.menu(for: click)
-            view = candidate.superview
-        }
-        let copy = try XCTUnwrap(menu?.items.firstIndex { $0.title == "Copy" })
-
         let pasteboard = NSPasteboard.general
         let saved = pasteboard.string(forType: .string)
         defer {
             pasteboard.clearContents()
             if let saved { pasteboard.setString(saved, forType: .string) }
         }
-        pasteboard.clearContents()
-        menu?.performActionForItem(at: copy)
-        XCTAssertEqual(pasteboard.string(forType: .string), message)
+        // The box's padding is 10 points, and the message's last line begins above it.
+        for point in [NSPoint(x: 5, y: 5), NSPoint(x: 150, y: 20)] {
+            let click = try mouseEvent(.rightMouseDown, at: point, in: window)
+            var view = host.hitTest(point)
+            var menu: NSMenu?
+            while menu == nil, let candidate = view {
+                menu = candidate.menu(for: click)
+                view = candidate.superview
+            }
+            let copy = try XCTUnwrap(menu?.items.firstIndex { $0.title == "Copy" }, "\(point)")
+            pasteboard.clearContents()
+            menu?.performActionForItem(at: copy)
+            XCTAssertEqual(pasteboard.string(forType: .string), message, "\(point)")
+        }
     }
 }

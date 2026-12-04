@@ -80,7 +80,7 @@ public struct TranscriptTurnView<ImageContent: View>: View {
         }
 
         if !turn.userContent.isEmpty {
-            if turn.kind == "scheduled" || turn.kind == "automated" {
+            if turn.kind == "scheduled" {
                 foldedPrompt
             } else {
                 transcriptText(turn.userContent)
@@ -136,14 +136,13 @@ public struct TranscriptTurnView<ImageContent: View>: View {
         }
     }
 
-    /// A prompt that a schedule or an automation sent, not the reader: folded until asked for.
+    /// A prompt that a schedule sent, not the reader: folded until asked for.
     private var foldedPrompt: some View {
-        let title = turn.kind == "scheduled" ? "Scheduled prompt" : "Automated prompt"
-        return TranscriptDisclosureSection(
+        TranscriptDisclosureSection(
             icon: "text.bubble",
-            title: title,
+            title: "Scheduled prompt",
             subtitle: nil,
-            accessibilityLabel: title,
+            accessibilityLabel: "Scheduled prompt",
             accessibilityIdentifier: "transcript-prompt-toggle"
         ) {
             EmptyView()
@@ -275,7 +274,6 @@ private struct TranscriptTurnFailure: View {
                 Text(error.message)
                     .font(.callout)
                     .foregroundStyle(StudioStyle.secondaryText)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
