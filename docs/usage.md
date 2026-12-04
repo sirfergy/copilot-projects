@@ -590,8 +590,8 @@ tracker lists it. A permission prompt's banner posts once the prompt has stayed 
 so one that is approved automatically posts nothing. Further prompts within the same wait post
 nothing, and neither does an aborted turn. A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
-also within the same wait, unless the session is then waiting on you for something else; see
-[the README](../README.md#command-line-access).
+also within the same wait, unless the session is then waiting on you for a permission prompt or
+another question; see [the README](../README.md#command-line-access).
 A turn is complete when the tracker ends it, so one
 that starts and ends between two reads of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,

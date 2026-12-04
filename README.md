@@ -831,12 +831,13 @@ prompt started in an idle parent. The child notifies you, as it does without the
 when a question is open and the parent no longer has it: the parent's turn ended, its tracker
 refused the prompt or does not know what became of it, its Copilot exited or its tracker is
 gone, it was parked or closed, it no longer answers its children's questions, or it is no
-longer the child's parent. From then on the question is yours: what the parent does later
-brings no second notification, though the parent can still answer first. A child that also
+longer the child's parent. While that notification stands the question is yours: what the
+parent does brings no second one, though the parent can still answer first. A child that also
 waits on something a parent is not told of notifies you as it does without the setting, and
 a permission request that joins a question the parent has notifies as a permission request.
-A child that is waiting on you for one of those when its parent stops having the question
-does not notify again for the question.
+A child that is waiting on you for a permission request, or for a question a parent is not
+told of, when its parent stops having the question does not notify again for the question
+then; it does when a later turn of the parent ends with the question still open.
 While the app has no reading of the parent's tracker, nothing changes. An app that starts
 again notifies of nothing at its first reading. At the next it notifies of a question whose
 parent no longer has it, which can repeat, once for each start of the app, a notification
