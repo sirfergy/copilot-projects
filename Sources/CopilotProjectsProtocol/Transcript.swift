@@ -334,22 +334,18 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         return base
     }
     /// Assistant messages and inline images interleaved in chronological
-    /// order. An image that belongs under the prompt or under a tool row is not
-    /// part of it. Images with a known `displayedAt` precede any assistant message
-    /// whose `timestamp` is strictly later (`displayedAt < message.timestamp`),
-    /// so an image the terminal drew with the prompt appears before the first
-    /// reply while one it drew during the same second as its triggering message
-    /// appears after that message and before later replies. Images without a
-    /// `displayedAt` (e.g. from an older host) stay at the end in their
-    /// original order.
-    public func timelineItems(
-        includingBlankAssistantMessages: Bool = false
-    ) -> [TranscriptTurnTimelineItem] {
-        let messages = includingBlankAssistantMessages
-            ? assistantMessages
-            : assistantMessages.filter {
-                !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
+    /// order. A blank message is not part of it, nor is an image that belongs
+    /// under the prompt or under a tool row. Images with a known `displayedAt`
+    /// precede any assistant message whose `timestamp` is strictly later
+    /// (`displayedAt < message.timestamp`), so an image the terminal drew with
+    /// the prompt appears before the first reply while one it drew during the
+    /// same second as its triggering message appears after that message and
+    /// before later replies. Images without a `displayedAt` (e.g. from an older
+    /// host) stay at the end in their original order.
+    public func timelineItems() -> [TranscriptTurnTimelineItem] {
+        let messages = assistantMessages.filter {
+            !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard let images = images?.filter({ $0.toolCallId == nil && $0.isPromptAttachment != true }),
               !images.isEmpty else {
             return messages.map(TranscriptTurnTimelineItem.assistant)
