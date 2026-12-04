@@ -132,6 +132,32 @@ class FakeSession {
         cursorStatus: "ok",
       };
     };
+    // A backward page of the log as Copilot answers one: the newest matching
+    // events, in order, and a cursor before the oldest event it looked at.
+    this.eventLog = () => this.getEvents();
+    this.eventLogTailCalls = [];
+    this.eventLogTailHandler = async ({ cursor, max, types, agentScope }) => {
+      const log = await this.eventLog();
+      const anchor = cursor === undefined ? log.length
+        : log.findIndex((event) => `b:${event.id}` === cursor);
+      const end = anchor < 0 ? log.length : anchor;
+      const events = [];
+      let oldest = end;
+      while (oldest > 0 && events.length < max) {
+        oldest -= 1;
+        const event = log[oldest];
+        if (types.includes(event.type)
+            && (agentScope !== "primary" || !event.agentId || event.type.startsWith("subagent."))) {
+          events.unshift(event);
+        }
+      }
+      return {
+        events,
+        cursor: end === 0 ? cursor ?? "0" : `b:${log[oldest].id}`,
+        hasMore: oldest > 0,
+        cursorStatus: anchor < 0 ? "expired" : "ok",
+      };
+    };
     this.processing = false;
     this.runtimeCalls = [];
     this.workflowCalls = [];
@@ -217,6 +243,10 @@ class FakeSession {
           return { sessionId: this.foregroundSessionId ?? this.sessionId };
         }
         if (method === "session.eventLog.read") {
+          if (params.direction === "backward") {
+            this.eventLogTailCalls.push(params);
+            return this.eventLogTailHandler(params);
+          }
           this.questionEventCalls.push(params);
           return this.questionEventHandler(params);
         }
