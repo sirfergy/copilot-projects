@@ -29,12 +29,22 @@ struct TranscriptPromptAttachments: Equatable, Sendable {
         var toolCallId: String? = nil
     }
 
-    struct Item: Equatable, Identifiable, Sendable {
+    struct Item: Equatable, Sendable {
         let identity: TranscriptImageIdentity
         let data: Data?
         var pixelSize: CGSize? = nil
         var toolCallId: String? = nil
-        var id: TranscriptImageIdentity { identity }
+
+        /// The ref that places the image: under the row of the tool that returned it, or under
+        /// the prompt.
+        var ref: TranscriptImageRef {
+            TranscriptImageRef(
+                imageId: identity.imageId, contentVersion: identity.version,
+                pixelWidth: pixelSize.map { Int($0.width) },
+                pixelHeight: pixelSize.map { Int($0.height) },
+                toolCallId: toolCallId, isPromptAttachment: toolCallId == nil ? true : nil
+            )
+        }
     }
 
     var sessionId: String = ""
@@ -698,14 +708,7 @@ enum TranscriptImageAssociation {
                 logImages.items(
                     forTurnId: turn.id, sessionId: logImages.sessionId,
                     copilotSessionId: snapshot.copilotSessionId, fromTools: fromTools
-                ).filter { $0.data != nil }.map {
-                    TranscriptImageRef(
-                        imageId: $0.identity.imageId, contentVersion: $0.identity.version,
-                        pixelWidth: $0.pixelSize.map { Int($0.width) },
-                        pixelHeight: $0.pixelSize.map { Int($0.height) },
-                        toolCallId: $0.toolCallId, isPromptAttachment: fromTools ? nil : true
-                    )
-                }
+                ).filter { $0.data != nil }.map(\.ref)
             }
             let refs: [TranscriptImageRef]? = !logRefs.isEmpty ? logRefs : byTurn[index].map { perImage in
                 perImage.values

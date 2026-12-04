@@ -8,7 +8,7 @@ struct TranscriptTurnCard: View {
     let imageCapture: RemoteKittyImageCapture?
     var promptAttachments: [TranscriptPromptAttachments.Item] = []
     var toolImages: [TranscriptPromptAttachments.Item] = []
-    var isPending = false
+    /// Set when the turn is a prompt Copilot has not taken yet.
     var pendingMode: RemotePromptMode? = nil
     /// What a queued prompt's row offers, and whether each can be pressed now.
     var queueActions: [(kind: RemoteSessionActionKind, title: String, enabled: Bool)] = []
@@ -24,14 +24,13 @@ struct TranscriptTurnCard: View {
                     promptAttachments: promptAttachments,
                     toolImages: toolImages
                 ),
-                // The drawer says that a prompt is pending and how apart; the view takes the mode alone.
-                pendingMode: isPending ? pendingMode ?? .immediate : nil,
+                pendingMode: pendingMode,
                 queueActions: queueActions,
                 onQueueAction: onQueueAction,
                 image: imageView
             )
         }
-        .opacity(isPending ? 0.68 : 1)
+        .opacity(pendingMode != nil ? 0.68 : 1)
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Divider() }
     }
@@ -49,13 +48,7 @@ struct TranscriptTurnCard: View {
         let amongReplies = hasImageCapture
             ? (turn.images ?? []).filter { $0.toolCallId == nil && $0.isPromptAttachment != true }
             : []
-        let fromEventLog = (promptAttachments + toolImages).map {
-            TranscriptImageRef(
-                imageId: $0.identity.imageId, contentVersion: $0.identity.version,
-                toolCallId: $0.toolCallId, isPromptAttachment: $0.toolCallId == nil ? true : nil
-            )
-        }
-        return turn.withImages(amongReplies + fromEventLog)
+        return turn.withImages(amongReplies + (promptAttachments + toolImages).map(\.ref))
     }
 
     /// An event-log image is drawn from the bytes read for it, or as unavailable; the terminal's
