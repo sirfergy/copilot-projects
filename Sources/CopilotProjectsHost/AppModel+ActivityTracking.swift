@@ -699,6 +699,9 @@ extension AppModel {
             projects[loc.p].sessions[loc.s].finishedUnseen = true
             // An aborted turn keeps the dot and posts no alert.
             guard !(snapshotActivity?.lastIdleAborted == true && idleIsCurrent) else { return }
+            // So does a turn that ends with a schedule armed: the session goes on by itself. Of 228
+            // alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them followed by a turn nobody typed.
+            guard projects[loc.p].sessions[loc.s].schedules.isEmpty else { return }
             postNotification(
                 projectId: projects[loc.p].id,
                 sessionId: sessionId,
