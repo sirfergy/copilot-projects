@@ -270,6 +270,23 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         self.reasoningSteps = reasoningSteps
     }
 
+    /// This turn with other images.
+    public func withImages(_ images: [TranscriptImageRef]?) -> TranscriptTurn {
+        TranscriptTurn(
+            id: id,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            kind: kind,
+            userContent: userContent,
+            assistantMessages: assistantMessages,
+            tools: tools,
+            isAborted: isAborted,
+            images: images,
+            error: error,
+            reasoningSteps: reasoningSteps
+        )
+    }
+
     public var nonEmptyReasoningSteps: [String] {
         (reasoningSteps ?? [])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -24,8 +24,8 @@ struct TranscriptTurnCard: View {
                     promptAttachments: promptAttachments,
                     toolImages: toolImages
                 ),
-                isPending: isPending,
-                pendingMode: pendingMode,
+                // The drawer says that a prompt is pending and how apart; the view takes the mode alone.
+                pendingMode: isPending ? pendingMode ?? .immediate : nil,
                 queueActions: queueActions,
                 onQueueAction: onQueueAction,
                 image: imageView
@@ -55,19 +55,7 @@ struct TranscriptTurnCard: View {
                 toolCallId: $0.toolCallId, isPromptAttachment: $0.toolCallId == nil ? true : nil
             )
         }
-        return TranscriptTurn(
-            id: turn.id,
-            startedAt: turn.startedAt,
-            endedAt: turn.endedAt,
-            kind: turn.kind,
-            userContent: turn.userContent,
-            assistantMessages: turn.assistantMessages,
-            tools: turn.tools,
-            isAborted: turn.isAborted,
-            images: amongReplies + fromEventLog,
-            error: turn.error,
-            reasoningSteps: turn.reasoningSteps
-        )
+        return turn.withImages(amongReplies + fromEventLog)
     }
 
     /// An event-log image is drawn from the bytes read for it, or as unavailable; the terminal's

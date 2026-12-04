@@ -729,19 +729,7 @@ enum TranscriptImageAssociation {
                         )
                     }
             }
-            let rebuilt = TranscriptTurn(
-                id: turn.id,
-                startedAt: turn.startedAt,
-                endedAt: turn.endedAt,
-                kind: turn.kind,
-                userContent: turn.userContent,
-                assistantMessages: turn.assistantMessages,
-                tools: turn.tools,
-                isAborted: turn.isAborted,
-                images: refs,
-                error: turn.error,
-                reasoningSteps: turn.reasoningSteps
-            )
+            let rebuilt = turn.withImages(refs)
             if entry.isDropped {
                 droppedTurns.append(rebuilt)
             } else {

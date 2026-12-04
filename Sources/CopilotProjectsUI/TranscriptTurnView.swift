@@ -12,26 +12,23 @@ import SwiftUI
 /// among the replies, or under the tool row that returned it.
 public struct TranscriptTurnView<ImageContent: View>: View {
     private let turn: TranscriptTurn
-    private let isPending: Bool
     private let pendingMode: RemotePromptMode?
     private let queueActions: [(kind: RemoteSessionActionKind, title: String, enabled: Bool)]
     private let onQueueAction: (RemoteSessionActionKind) -> Void
     private let image: (TranscriptImageRef) -> ImageContent
 
     /// - Parameters:
-    ///   - isPending: The turn is a prompt Copilot has not taken yet. It is labelled by
-    ///     `pendingMode` and shows no time.
+    ///   - pendingMode: Set when the turn is a prompt Copilot has not taken yet. The prompt is
+    ///     labelled by it and shows no time.
     ///   - queueActions: What a pending prompt's label offers, and whether each can be pressed now.
     public init(
         turn: TranscriptTurn,
-        isPending: Bool = false,
         pendingMode: RemotePromptMode? = nil,
         queueActions: [(kind: RemoteSessionActionKind, title: String, enabled: Bool)] = [],
         onQueueAction: @escaping (RemoteSessionActionKind) -> Void = { _ in },
         @ViewBuilder image: @escaping (TranscriptImageRef) -> ImageContent
     ) {
         self.turn = turn
-        self.isPending = isPending
         self.pendingMode = pendingMode
         self.queueActions = queueActions
         self.onQueueAction = onQueueAction
@@ -44,7 +41,7 @@ public struct TranscriptTurnView<ImageContent: View>: View {
                 turn.kind == "automated" ? "Automated" : "You")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(StudioStyle.secondaryText)
-            if isPending {
+            if let pendingMode {
                 Text(pendingMode == .enqueue ? "Queued" : "Pending")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(StudioStyle.secondaryText)
@@ -75,7 +72,7 @@ public struct TranscriptTurnView<ImageContent: View>: View {
                     .font(.caption2.weight(.semibold))
                     .disabled(!action.enabled)
             }
-            if !isPending {
+            if pendingMode == nil {
                 Text(turn.startedAt, style: .time)
                     .font(.caption2)
                     .foregroundStyle(StudioStyle.secondaryText)

@@ -588,7 +588,8 @@ final class NativeTranscriptImageTests: XCTestCase {
         }
         let underPrompt = [item(1 << 24 | 1, 11, read: true), item(1 << 24 | 2, 12, read: false)]
         let underTool = [item(2 << 24 | 1, 21, read: true, tool: "t1"), item(2 << 24 | 2, 22, read: false, tool: "t1")]
-        // As the drawer attaches them: the terminal's image, and each image that was read.
+        // Every kind of ref a turn can carry. The drawer attaches the event log's images that
+        // were read, or the terminal's when the log has none for the turn.
         let attached = turn([
             TranscriptImageRef(imageId: 7, contentVersion: 3),
             TranscriptImageRef(imageId: 1 << 24 | 1, contentVersion: 11, isPromptAttachment: true),
