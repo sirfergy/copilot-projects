@@ -177,9 +177,9 @@ public enum CLIMain {
         case "set-pull-requests":
             // `--add` is a switch here: as a flag it would take the name after it as its value.
             let named = parseFlags(rest.filter { $0 != "--add" })
-            // A mistyped flag would take a name as its value, and an empty name is none: both leave none named.
+            // A mistyped flag would take a name as its value, and a blank name is none: either names fewer than given.
             let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
-                + named.positionals.filter(\.isEmpty).map { _ in "''" }
+                + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
             guard extras.isEmpty else {
                 fail("set-pull-requests: unexpected \(extras.joined(separator: " "))\n"
                     + "usage: copilot-projects set-pull-requests [--add] [URL | OWNER/REPO#N ...] [--session ID]")

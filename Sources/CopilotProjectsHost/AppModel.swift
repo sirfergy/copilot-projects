@@ -335,7 +335,8 @@ final class AppModel: ObservableObject {
             guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
             let names = (request.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
             let named = names.compactMap { name in
-                RemotePullRequestsContract.canonicalKey(
+                // A comma joins two names: a URL is read up to its number, so the second would be dropped.
+                name.contains(",") ? nil : RemotePullRequestsContract.canonicalKey(
                     PullRequestReviewTarget.parse(name).map { "\($0.owner)/\($0.repository)#\($0.number)" } ?? name)
             }
             guard named.count == names.count else {

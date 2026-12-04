@@ -540,8 +540,8 @@ A session's `#PR` pills are collected from the prompts it is given and from a pl
 exactly those named, three at most, and none when none is named; with `--add` those named
 are added to the ones it shows now. From then on the session shows what was set, and
 nothing collected is added. A pull request opened through a script is not collected, so the
-script, or Copilot after it, runs the command. A flag the command does not take, or an
-empty name, is refused.
+script, or Copilot after it, runs the command. A name is one argument, and the command
+prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

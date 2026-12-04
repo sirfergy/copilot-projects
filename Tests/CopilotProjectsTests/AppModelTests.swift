@@ -1589,7 +1589,7 @@ final class AppModelTests: XCTestCase {
             XCTAssertTrue(run("octocat/hello-world#4", add: true).ok)
             XCTAssertEqual(shown("set"), three)
             XCTAssertEqual(run("octocat/hello-world#5", add: true).error, "a session has at most 3 pull requests")
-            for refused in ["octocat/hello-world#6 not-a-pull-request", "\(url)/6,\(url)/7"] {
+            for refused in ["octocat/hello-world#6 not-a-pull-request", "\(url)/6,\(url)/7", "\(url)/6/files,\(url)/7"] {
                 XCTAssertEqual(run(refused).code, "bad-request", refused)
             }
             XCTAssertEqual(shown("set"), three)
@@ -1639,8 +1639,8 @@ final class AppModelTests: XCTestCase {
             XCTAssertNil(received.last?.action)
             XCTAssertEqual(received.last?.text, "")
 
-            // A flag the command does not take, or an empty name, is refused: either would name nothing.
-            for refused in [["--ad", "octocat/hello-world#7"], [""]] {
+            // A flag the command does not take, or a blank name, is refused: either would name nothing.
+            for refused in [["--ad", "octocat/hello-world#7"], [""], [" "]] {
                 XCTAssertEqual(CLIMain.run(["set-pull-requests"] + refused, environment: environment), 2, "\(refused)")
             }
             XCTAssertEqual(received.count, 2)
