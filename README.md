@@ -180,9 +180,9 @@ discards it. Closing the view or switching sessions dismisses that preview.
 A local tracker supplies automatic status and session details. Other
 command-line tools work as ordinary terminal sessions.
 Status, alerts, tracker-backed session details and resuming Copilot
-conversations after a reboot require Copilot CLI experimental
-extensions; enable them with `/experimental on` and restart existing
-Copilot sessions. Terminal reattach after an app relaunch remains
+conversations after a reboot require Copilot CLI 1.0.113 or newer with
+experimental extensions; enable them with `/experimental on` and restart
+existing Copilot sessions. Terminal reattach after an app relaunch remains
 available without them.
 
 ### Compact project navigation

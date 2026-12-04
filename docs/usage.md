@@ -574,7 +574,8 @@ controls, and reboot conversation resume are unavailable. The same holds on Copi
 `/restart` after enabling experimental features. When the app upgrades the tracker, a session
 already running a tracker with hot reload asks Copilot to reload its extensions once it is idle
 on two consecutive heartbeats (about ten seconds), which restarts that session's other extensions
-too. Sessions whose tracker predates hot reload, or whose Copilot does not support it, still need
+too. A session still running Copilot CLI 1.0.112 or older loses its tracker at that reload.
+Sessions whose tracker predates hot reload, or whose Copilot does not support it, still need
 an extension reload or `/restart`. `/restart` also loads the installed tracker, so a session that
 needs both needs only `/restart`; hot reload never restarts Copilot itself. Wait for current work
 and interactive prompts to finish before restarting.
