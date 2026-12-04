@@ -2,7 +2,7 @@ import XCTest
 @testable import CopilotProjectsHost
 import CopilotProjectsCore
 import CopilotProjectsProtocol
-import CopilotProjectsUI
+@testable import CopilotProjectsUI
 import AppKit
 import SwiftUI
 import SwiftTerm
