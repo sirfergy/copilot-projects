@@ -259,14 +259,16 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
     }
 
+    private let armedSchedule = TrackedSchedule(
+        id: 1, intervalMs: 900_000, cron: nil, tz: nil, at: nil,
+        prompt: "Later", recurring: true, displayPrompt: nil, nextRunAt: "later"
+    )
+
     func testATurnThatEndsWithAScheduleArmedLeavesTheDotWithoutAnAlert() throws {
         let tab = try makeTab()
         try tab.publish(.tracker(processing: true, at: tab.now))
         var ended = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
-        ended.schedules = [TrackedSchedule(
-            id: 1, intervalMs: 900_000, cron: nil, tz: nil, at: nil,
-            prompt: "Later", recurring: true, displayPrompt: nil, nextRunAt: "later"
-        )]
+        ended.schedules = [armedSchedule]
         try tab.publish(ended)
         tab.completeIfReady()
         XCTAssertEqual(tab.label, "Finished")
@@ -276,13 +278,24 @@ final class TrackerOnlyStatusTests: XCTestCase {
         // Nothing is owed for that turn once the schedule is gone.
         ended.schedules = []
         try tab.publish(ended)
-        tab.completeIfReady()
         XCTAssertTrue(tab.alerts.events.isEmpty)
 
         // The next turn ends with no schedule armed, and alerts.
         try tab.publish(.tracker(processing: true, idleGeneration: 2, at: tab.now))
         try tab.publish(.tracker(processing: false, idleGeneration: 3, at: tab.now))
         tab.completeIfReady()
+        XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+    }
+
+    func testARequestThatFailsWithAScheduleArmedStillAlerts() throws {
+        let tab = try makeTab()
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var failed = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
+        failed.schedules = [armedSchedule]
+        failed.lastTurnError = TrackedTurnError(message: "The request failed.")
+        try tab.publish(failed)
+        tab.completeIfReady()
+        XCTAssertEqual(tab.label, "Request failed")
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
     }
 

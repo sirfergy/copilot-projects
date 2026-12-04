@@ -590,10 +590,12 @@ name, and clicking it focuses the originating session. A question's banner posts
 tracker lists it. A permission prompt's banner posts once the prompt has stayed up for a second,
 so one that is approved automatically posts nothing. Further prompts within the same wait post
 nothing, and neither does an aborted turn. A turn that ends while the session has a scheduled
-prompt armed posts no banner either, because the session will run again by itself; it still
-gets the Finished/blue-dot indicator, and nothing is posted later for that turn. A turn is
-complete when the tracker ends it, so one that starts and ends between two reads of the snapshot
-(under half a second) posts nothing. The app
+prompt armed posts no banner either, unless its request failed, because the session will run
+again by itself; it still gets the Finished/blue-dot indicator, and nothing is posted later for
+that turn. The app goes by a schedule list that can be up to 5 seconds old, so a turn that stops
+the last schedule in its last seconds posts no banner, and one that arms the first in its last
+seconds still posts one. A turn is complete when the tracker ends it, so one that starts and ends
+between two reads of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
 even when the main agent is idle. The SDK's root `session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
