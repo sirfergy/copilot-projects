@@ -266,6 +266,17 @@ however it got there: **Start in autopilot**, `--autopilot`, `/autopilot`, or `S
 the terminal. The session's tracker reads the mode from Copilot on its five-second
 heartbeat and when Copilot announces a change, so the mark can be a few seconds late.
 
+`/resume <session id>` in the composer opens an ended Copilot session from this Mac's
+Copilot history in a new tab of the project it was typed in, in the folder the session
+worked in, and shows that tab. The tab it was typed in keeps its conversation, and Copilot
+may be working there. When a tab already has the session, that tab is shown and nothing is
+opened. The composer keeps the draft and says why when it cannot open the session:
+Copilot's history on this Mac has no such session, a Copilot outside the app has it open,
+or the folder it worked in is gone. `/resume` on its own opens **Find Session**, which
+lists recent ended sessions. Anything else after `/resume` goes to Copilot as a message.
+Copilot's own `/resume`, which replaces a tab's conversation, is still what the session's
+terminal runs.
+
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
 title, description, default, and limits the schema gives. Where the question allows

@@ -1723,6 +1723,8 @@ extension AppModel {
         composer.switchAutopilot = { [weak self] in
             await self?.switchAutopilot(sessionId, on: $0) ?? RemoteWorkflowActionResult(state: .rejected)
         }
+        composer.resume = { [weak self] in self?.resumeCopilotSession($0, typedInSessionId: sessionId) }
+        composer.findSession = { [weak self] in self?.presentSessionFinder() }
         if locateIndex(sessionId) != nil {
             sessionPromptComposers[sessionId] = composer
         }
@@ -2883,6 +2885,25 @@ extension AppModel {
         default:
             return .temporarilyUnavailable(message)
         }
+    }
+
+    /// The composer's `/resume <id>`: opens that ended Copilot session in a new tab of the
+    /// project of the session it was typed in, under the name Copilot's history has for it,
+    /// and shows the tab. A tab that already has the session is shown instead. Answers why
+    /// it could not, or nil.
+    func resumeCopilotSession(_ copilotSessionId: String, typedInSessionId sessionId: String) -> String? {
+        guard let location = locateIndex(sessionId) else { return "This session is no longer open" }
+        let copilotId = copilotSessionId.lowercased()
+        let name = CopilotSessionStore().record(for: copilotId)?.displayName
+        // The tab is selected here, once it is saved: a refusal is shown in the tab it was typed in.
+        let response = resumePullRequestsSession(
+            requestId: UUID(), projectId: projects[location.p].id, copilotSessionId: copilotId,
+            selectOnMac: false, initialTitle: RemoteSessionSearchContract.sanitizedTitle(name) ?? "Copilot"
+        )
+        guard let tab = response.text else { return response.error ?? "That Copilot session could not be resumed." }
+        show(projectId: nil, sessionId: tab)
+        save()
+        return nil
     }
 
     /// Resumes an ended Copilot CLI session selected in remote session search
