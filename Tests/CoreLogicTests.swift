@@ -460,11 +460,7 @@ final class CoreLogicTests: XCTestCase {
         let copilotSessionId = "11111111-1111-4111-8111-111111111111"
         let historySetup = requestDuringHistory ? #"""
             calls.push("history:start");
-            const duringHistoryRequestPath = join(
-              process.env.COPILOT_PROJECTS_ROOT, "sessions",
-              `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`
-            );
-            writeFileSync(duringHistoryRequestPath, "");
+            requestClose();
             await new Promise((resolve) => setTimeout(
               resolve, __HISTORY_DELAY_MILLISECONDS__
             ));
@@ -474,6 +470,22 @@ final class CoreLogicTests: XCTestCase {
             with: String(historyDelayMilliseconds)
         ) : ""
         let prelude = #"""
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        // The harness hands the tracker's directory watcher its event. Three times on Dec 3, on a
+        // busy CI runner, the system's own had not come in time for three of these tests.
+        let watcher = null;
+        fs.watch = (directory, listener) => {
+          if (directory === dirname(requestPath)) watcher = listener;
+          return { close() {} };
+        };
+        syncBuiltinESMExports();
+        const requestName = `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`;
+        const requestPath = join(process.env.COPILOT_PROJECTS_ROOT, "sessions", requestName);
+        const requestClose = () => {
+          writeFileSync(requestPath, "");
+          watcher("rename", requestName);
+        };
         const calls = [];
         const namedListeners = new Map();
         const historyEvents = __HISTORY_EVENTS__;
@@ -529,14 +541,10 @@ final class CoreLogicTests: XCTestCase {
             of: "const CLOSE_IDLE_TIMEOUT_MS = 5_000;",
             with: "const CLOSE_IDLE_TIMEOUT_MS = 100;"
         )
-        let writeRequest = requestDuringHistory ? "" : #"writeFileSync(requestPath, "");"#
+        let writeRequest = requestDuringHistory ? "" : "requestClose();"
         let epilogue = #"""
 
         __LIVE_EVENTS__
-        const requestPath = join(
-          process.env.COPILOT_PROJECTS_ROOT, "sessions",
-          `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`
-        );
         __WRITE_REQUEST__
         for (let attempt = 0; attempt < 200; attempt += 1) {
           if (calls.some((call) => call.startsWith("enqueue:"))) break;
