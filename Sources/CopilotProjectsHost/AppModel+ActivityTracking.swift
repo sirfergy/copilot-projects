@@ -105,24 +105,25 @@ extension AppModel {
         session.status = waiting ? .waiting : tracker.status
         // A wait asks the user for nothing while the session's parent has its questions.
         let asked = previous == .waiting && !session.parentHasQuestions
-        let hadForms = session.parentHasForms
+        let hadForms = session.parentHeldForms
         var parentHasAll = false
+        var givenUp = false
         if waiting, let snapshot {
             // An alert whose question was answered is withdrawn first: what follows goes by the alerts that stand.
             dismissAnsweredQuestionNotifications(sessionId: sid, now: now)
             let alertStands = questionNotifications[sid] != nil
-            // With no reading of the parent, the last answer stands. While a question alert of the session
-            // stands the user is asked already, so the parent, which can still take its forms, gives none up.
+            // With no reading of the parent, the forms it had that are still open stay with it. So they do
+            // while a question alert of the session stands: the user is asked already. The parent can still
+            // take a form then.
             let judged = askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, live: live, now: now)
-            session.parentHasForms = (judged ?? hadForms) || hadForms && alertStands
+            let open = hadForms.intersection((snapshot.trackedElicitations ?? []).map(\.requestId))
+            session.parentHeldForms = (judged ?? []).union(judged == nil || alertStands ? open : [])
+            // A form that the parent had and has no longer, and that is still open.
+            givenUp = !open.isSubset(of: session.parentHeldForms)
             // What a parent is not told of is the user's, and so is a wait with an alert of a question up.
-            parentHasAll = session.parentHasForms && !alertStands && snapshot.asksOnlyParentForms
+            parentHasAll = !alertStands && snapshot.asksOnly(session.parentHeldForms)
             // A permission request is the user's.
             session.parentHasQuestions = parentHasAll && snapshot.pendingPermissionRequestIds?.isEmpty != false
-        } else if session.status != .waiting {
-            // The other fact stays as it is: it is read only of a wait that goes on, and each pass of a
-            // wait writes it.
-            session.parentHasForms = false
         }
 
         // The elapsed timer's start marks a foreground turn in progress: the
@@ -189,8 +190,6 @@ extension AppModel {
 
         let changed = session != projects[pi].sessions[si]
         if changed { projects[pi].sessions[si] = session }
-        // A form that the parent had and has no longer, and that is still open.
-        let givenUp = hadForms && !session.parentHasForms && snapshot?.parentForms.isEmpty == false
         if asked, session.status != .waiting || session.parentHasQuestions {
             cancelWaitingNotifications(sessionId: sid)
         } else if !asked || givenUp, session.status == .waiting, !session.parentHasQuestions, !launchScanPending,

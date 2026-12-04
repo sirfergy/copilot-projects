@@ -380,7 +380,7 @@ final class AppModel: ObservableObject {
     }
     var sentPullRequestsPrompts: [UUID: SentPullRequestsPrompt] = [:]
     /// The prompts for a child's question, by request id, whose parent a status pass has seen in a foreground
-    /// turn since it was handed the prompt. Not saved.
+    /// turn with the prompt applied. Not saved.
     var questionsSeenInTurn: Set<UUID> = []
     /// The Copilot session each captured launch resumes, the model each starts
     /// with, and the tabs started in autopilot. Launches are captured only when
@@ -3191,7 +3191,7 @@ final class AppModel: ObservableObject {
             // The wait goes on with a question that no scan saw it start with, so
             // this is the question's alert: unless one of the session's is up, or
             // the session's parent has every question it lists.
-            if questionNotifications[sessionId] == nil, !(session.parentHasForms && snapshot.asksOnlyParentForms),
+            if questionNotifications[sessionId] == nil, !snapshot.asksOnly(session.parentHeldForms),
                snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sessionId)

@@ -85,42 +85,46 @@ extension AppModel {
 
     /// Steers a parent that answers its children's questions for each form in `snapshot` that names a tool call
     /// and no source and that the session's own card shows as a form, with the commands that read it and answer
-    /// it. The session goes on waiting for the user. Returns whether the parent has every such form, which is
-    /// false for a session that asks none. With no reading of the parent to tell by it returns nil, but on the
-    /// first pass of an app that starts again it leaves such a form with the parent.
+    /// it. The session goes on waiting for the user. Returns the request ids of those forms that the parent
+    /// has. With no reading of the parent to tell by it returns nil, but on the first pass of an app that
+    /// starts again it leaves each such form with the parent.
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, live: Set<String>?, now: Date
-    ) -> Bool? {
-        // The rest of what the session asks stays with the user. A parked parent is not woken for a question.
-        let forms = snapshot.parentForms
-        guard !forms.isEmpty, let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
+    ) -> Set<String>? {
+        // A parked parent is not woken for a question.
+        guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
               let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
-              parent.answersChildQuestions, parent.parked == nil else { return false }
+              parent.answersChildQuestions, parent.parked == nil else { return [] }
+        // The rest of what the session asks stays with the user.
+        let forms = snapshot.parentForms
         // A parent whose Copilot or tracker is gone, by the rule that sets its own status, answers no question,
         // and one the app has no reading of has no conversation to send a question into. The first pass of an
         // app that starts again alerts no one. So where it cannot tell what the parent has, it carries the
-        // forms as the parent's, and the next pass that finds the parent without them alerts.
+        // forms as the parent's, and the next pass that finds the parent without one of them alerts.
+        let carried = launchScanPending ? Set(forms.map(\.requestId)) : nil
         let gone = live?.contains(parentId) == false || parent.trackerWarning != nil
         guard Self.trackerOnly(ownedActivity(parent), held: parent.status, gone: gone, now: now).state != .gone
-        else { return launchScanPending }
+        else { return carried ?? [] }
         guard let activity = ownedActivity(parent), let conversation = activity.conversationEpoch
-        else { return launchScanPending ? true : nil }
+        else { return carried }
         // The parent has a form that its tracker was handed and did not refuse while it is in a foreground turn,
-        // whichever turn. Until a status pass has seen it in one since the hand-over, a parent that is idle since
-        // before the prompt has it too: it has not begun the turn the prompt starts. After, a parent in no turn
-        // has given the form up, whatever the time of its last transition: a tracker that hears no event of a
-        // turn ends it and leaves that time as it was. The first pass of an app that starts again leaves each
+        // whichever turn. Until a status pass has seen it in one with the prompt applied, a parent that is idle
+        // since before the prompt has it too: it has not begun the turn the prompt starts. After, a parent in no
+        // turn has given the form up, whatever the time of its last transition: a tracker that hears no event of
+        // a turn ends it and leaves that time as it was. The first pass of an app that starts again leaves each
         // form the app holds a record of with the parent: a prompt can be refused, or a turn end, while the app
         // is not running.
         func parentHas(_ requestId: UUID) -> Bool {
             guard let sent = sentPullRequestsPrompts[requestId] else { return false }
-            let refused = (activity.operationReceipts ?? []).contains {
-                $0.operationId == requestId.uuidString && ($0.state == .rejected || $0.state == .indeterminate)
-            }
+            let receipt = activity.operationReceipts?.first { $0.operationId == requestId.uuidString }?.state
+            let refused = receipt == .rejected || receipt == .indeterminate
             // An app that quit before it handed the prompt over left its record pending.
             let handed = sent.state == .queued || sent.state == .delivered
             let sentAt = Int64(sent.createdAt.timeIntervalSince1970 * 1_000)
-            if activity.foregroundTurnActive { questionsSeenInTurn.insert(requestId) }
+            // Only a reading that lists the prompt as applied shows the parent in a turn with it. Before, the
+            // turn a reading shows may have ended: a pass with no scan before it holds an older reading, and a
+            // tracker that hears no event of a turn's end still shows the turn for two heartbeats.
+            if activity.foregroundTurnActive, receipt == .applied { questionsSeenInTurn.insert(requestId) }
             return launchScanPending || handed && !refused && (activity.foregroundTurnActive
                 || !questionsSeenInTurn.contains(requestId) && activity.foregroundTransitionMilliseconds ?? 0 <= sentAt)
         }
@@ -129,8 +133,9 @@ extension AppModel {
         let slot = SessionArtifacts.cliOperationHandoffURL(
             sessionId: parentId, suffix: "\(CLISDKOperationKind.sessionSend.rawValue).json",
             sessionsDirectory: agentActivityDirectory).path
-        // Each form is judged, also after one that the parent does not have: the judgement notes the turn.
-        var has = true
+        // Every form is judged: one that the parent cannot be sent leaves it the forms it has.
+        var held: Set<String> = []
+        var takesPrompts = true
         for form in forms {
             // The request id names the parent, its conversation and the question, and the send keeps a record
             // of each id. So a form is sent once, and again to another parent or a new conversation. The send is
@@ -140,17 +145,20 @@ extension AppModel {
             // For a prompt it holds a record of, the send only looks up how it ended, in the parent's file.
             // An outcome that stays unknown would be read again at every status pass.
             guard sentPullRequestsPrompts[requestId] == nil else {
-                if !parentHas(requestId) { has = false }
+                if parentHas(requestId) { held.insert(form.requestId) }
                 continue
             }
             // The send refuses a parent that waits itself or whose tracker takes no send now, after it has read
             // the parent's file. The app's reading tells that here, at every status pass, with no read. The first
             // pass of an app that starts again goes on all the same: the send tells it what the parent was sent,
             // unless another prompt lies in the parent's file.
-            guard launchScanPending || parent.status != .waiting && !parent.hasPendingInput
-                && activity.workflow.map({ $0.supports(.send, at: now) && $0.sendReady }) == true else { return false }
+            guard takesPrompts, launchScanPending || parent.status != .waiting && !parent.hasPendingInput
+                && activity.workflow.map({ $0.supports(.send, at: now) && $0.sendReady }) == true else { continue }
             // A form behind the prompt in the slot is sent at a later pass: it is on its way to the parent.
-            if FileManager.default.fileExists(atPath: slot) { continue }
+            guard !FileManager.default.fileExists(atPath: slot) else {
+                held.insert(form.requestId)
+                continue
+            }
             let id = TerminalController.shellSingleQuote(form.requestId)
             // The steer holds no text of the question. The parent reads it with the command, so it reaches
             // the parent's Copilot as a command's output and not as a message of the user's.
@@ -166,10 +174,10 @@ extension AppModel {
                 requestId: requestId, projectId: nil, sessionId: parentId, prompt: prompt, mode: .immediate,
                 expectedConversationEpoch: conversation, now: now)
             // A parent that takes no prompt now refuses the next form too.
-            if response.code == "busy" || response.code == "no-copilot" { return false }
-            if !parentHas(requestId) { has = false }
+            takesPrompts = response.code != "busy" && response.code != "no-copilot"
+            if parentHas(requestId) { held.insert(form.requestId) }
         }
-        return has
+        return held
     }
 
     private nonisolated static func questionJSON(_ value: some Encodable) -> String? {
@@ -182,9 +190,9 @@ extension AppModel {
 extension AgentActivitySnapshot {
     /// The forms the snapshot lists that a parent can be told of.
     var parentForms: [TrackedElicitation] { (trackedElicitations ?? []).filter(\.parentMayAnswer) }
-    /// Whether every question the snapshot lists is such a form. Any other is the user's.
-    var asksOnlyParentForms: Bool {
-        trackedUserInputs?.isEmpty != false && parentForms.count == trackedElicitations?.count ?? 0
+    /// Whether every question the snapshot lists is one of the forms `held`. Any other is the user's.
+    func asksOnly(_ held: Set<String>) -> Bool {
+        trackedUserInputs?.isEmpty != false && (trackedElicitations ?? []).allSatisfy { held.contains($0.requestId) }
     }
 }
 

@@ -154,9 +154,11 @@ final class SessionQuestionsTests: XCTestCase {
         FileManager.default.fileExists(atPath: file(session, "session-send").path)
     }
 
-    /// The session's tracker takes the prompt handed to it and lists its receipt.
+    /// The session's tracker takes the prompt handed to it and lists its receipt, in a turn unless `turn` is false.
     @discardableResult
-    private func takePrompt(_ session: Session, _ state: RemoteOperationState = .applied) throws -> SendHandoff {
+    private func takePrompt(
+        _ session: Session, _ state: RemoteOperationState = .applied, turn: Bool = true
+    ) throws -> SendHandoff {
         let url = file(session, "session-send")
         let handed = try JSONDecoder().decode(SendHandoff.self, from: Data(contentsOf: url))
         try FileManager.default.removeItem(at: url)
@@ -166,7 +168,7 @@ final class SessionQuestionsTests: XCTestCase {
             updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
             errorCode: state == .rejected ? "target-unavailable" : nil,
             payloadFingerprint: handed.payloadFingerprint))
-        try publish(session)
+        try publish(session, turn: turn)
         return handed
     }
 
@@ -824,14 +826,96 @@ final class SessionQuestionsTests: XCTestCase {
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
         _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-        try publish(parent)
+        let earlier = Date().addingTimeInterval(-60)
+        try publish(parent, transition: earlier)
         try publish(child, forms: [form("asked")])
         try takePrompt(parent)
         XCTAssertTrue(asks.isEmpty)
         // A tracker that hears no event of the turn ends it at its second idle reading running, and leaves the
         // time of the last transition as it was: here from before the prompt.
-        try publish(parent, turn: false)
+        try publish(parent, turn: false, transition: earlier)
         XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+    }
+
+    func testAPromptHandedOverAsTheParentsTurnEndsStaysWithTheParent() async throws {
+        let parents = (0..<2).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+        let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
+        try startApp(parents + children)
+        for parent in parents {
+            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+            try publish(parent)
+        }
+        // Another prompt lies in the parent's file, so the form waits behind it.
+        try Data("{}".utf8).write(to: file(parents[0], "session-send"))
+        try publish(children[0], forms: [form("asked")])
+        // That prompt goes and the parent's turn ends. No scan has read either when a status pass hands the
+        // form over: the app's reading still shows the parent in its turn.
+        try FileManager.default.removeItem(at: file(parents[0], "session-send"))
+        try JSONEncoder().encode(snapshot(parents[0], turn: false))
+            .write(to: file(parents[0], "agent-activity"), options: .atomic)
+        model.reconcileStatus(now: Date())
+        XCTAssertTrue(hasPrompt(parents[0]))
+        // A pass with no scan before it still holds that reading. The next scan reads the idle parent. No
+        // reading showed it in a turn with the prompt applied, so it has not begun the turn the prompt
+        // starts, and it has the question.
+        model.reconcileStatus(now: Date())
+        try model.publishTracker(snapshot(parents[0], turn: false, age: 0), sessionId: parents[0].id)
+        XCTAssertTrue(asks.isEmpty)
+        // Its tracker applies the prompt and has not heard the turn begin yet: the parent still has it.
+        try takePrompt(parents[0], turn: false)
+        XCTAssertTrue(asks.isEmpty)
+
+        // The other parent's tracker has heard no event of its turn's end. It accepts the prompt, and a
+        // heartbeat written after the hand-over still shows the turn. The next ends it, and the parent has
+        // the question in the same way.
+        try publish(children[1], forms: [form("asked")])
+        try takePrompt(parents[1], .accepted)
+        try model.publishTracker(snapshot(parents[1], age: 0), sessionId: parents[1].id)
+        try model.publishTracker(snapshot(parents[1], turn: false, age: 0), sessionId: parents[1].id)
+        XCTAssertTrue(asks.isEmpty)
+    }
+
+    func testAFormTheParentGivesUpIsToldFromTheSessionsOtherForms() async throws {
+        let parents = (0..<3).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+        let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
+        try startApp(parents + children)
+        let first = form("first"), second = form("second"), choice = question("consent")
+        for (parent, child) in zip(parents, children) {
+            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+            try publish(parent)
+            try publish(child, forms: [first])
+        }
+        // The parent has a form of a session that also waits on the user for a permission request. A second
+        // form joins, which the parent cannot be handed: it waits itself by then. The parent still has the
+        // first, wherever the tracker lists it, so none is given up, and the second is one more prompt of a
+        // wait that has asked the user.
+        try takePrompt(parents[0])
+        try publish(children[0], forms: [first], permissions: ["asked"])
+        try publish(parents[0], permissions: ["own"])
+        try publish(children[0], forms: [second, first], permissions: ["asked"])
+        XCTAssertTrue(asks.isEmpty)
+
+        // The parent answers its form while a notification of a question with choices is up, and a form
+        // joins that it cannot be handed. Once the user has answered the question with choices no form is
+        // given up: the parent never had the one that is left.
+        try takePrompt(parents[1])
+        try publish(children[1], questions: [choice], forms: [first])
+        try publish(children[1], questions: [choice])
+        try publish(parents[1], permissions: ["own"])
+        try publish(children[1], questions: [choice], forms: [second])
+        try model.publishTracker(snapshot(children[1], forms: [second], age: 0), sessionId: children[1].id)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id])
+
+        // The parent's tracker refuses the prompt for one form, which notifies. The parent is handed a second
+        // form and ends its turn. Once the user has answered the first form, the session notifies of the
+        // second, which the parent has given up.
+        try takePrompt(parents[2], .rejected)
+        try publish(children[2], forms: [first, second])
+        try takePrompt(parents[2])
+        try publish(parents[2], turn: false, transition: Date().addingTimeInterval(1))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id, children[2].id])
+        try model.publishTracker(snapshot(children[2], forms: [second], age: 0), sessionId: children[2].id)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id, children[2].id, children[2].id])
     }
 
     func testAQuestionWhosePromptTheAppCannotRecordIsTheUsers() async throws {
