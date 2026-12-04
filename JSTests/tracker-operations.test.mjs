@@ -3587,7 +3587,7 @@ test("a later request without a user turn neither clears nor inherits a failure"
 // The journal is read again 200 ms after a live event, and the transcript is published 400 ms
 // after a live message. On a busy machine both timers ran late and back to back, so the publish
 // came when the re-read had begun and had read nothing. This holds the two timers that `events`
-// arms and runs them in that order.
+// arms, runs them in that order and returns how many publishes were armed.
 async function withJournalReadHeld(events) {
   const held = [];
   const setTimeout = globalThis.setTimeout;
@@ -3600,8 +3600,10 @@ async function withJournalReadHeld(events) {
     globalThis.setTimeout = setTimeout;
   }
   assert.equal(held.filter(({ delay }) => delay === 200).length, 1, "one journal re-read is armed");
-  assert.ok(held.filter(({ delay }) => delay === 400).length <= 1, "at most one publish is armed");
+  const publishes = held.filter(({ delay }) => delay === 400).length;
+  assert.ok(publishes <= 1, "at most one publish is armed");
   held.sort((a, b) => a.delay - b.delay).forEach(({ callback }) => callback());
+  return publishes;
 }
 
 // A journal that holds one request, left open.
@@ -3612,8 +3614,8 @@ function writeOpenRequest(journal, id) {
   }) + "\n");
 }
 
-// A tracker whose transcript comes from such a journal, and an `emit` that journals every event
-// but the ephemeral idle, as the CLI does.
+// A tracker whose transcript comes from such a journal, and an `emit` that journals each event it
+// emits except the idle.
 async function journalTracker(t) {
   const runtime = await createRuntime(t, (session, fixture) => {
     writeOpenRequest(durableJournal(fixture), "earlier");
@@ -3666,29 +3668,49 @@ for (const [name, { before, start }] of Object.entries({
   }, async (t) => {
     const { runtime, emit, turn } = await journalTracker(t);
     const open = await before(emit, turn);
-    const readsBefore = runtime.durableReadsFinished;
-    await withJournalReadHeld(async () => {
+    const publishes = await withJournalReadHeld(async () => {
       await start(emit);
       await emit("assistant.turn_start", { turnId: "0" });
       await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+      await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "stream" });
       await emit("assistant.turn_end", { turnId: "0" });
     });
     assert.equal(shows("Remote reply.")(turn(open)), false, "the reply was shown in the turn before its request");
+    assert.equal(publishes, 0, "a publish was armed for text that is not shown");
 
-    await waitFor(() => runtime.durableReadsFinished > readsBefore, "the journal was not read again", 4_000);
     const reply = await waitFor(
       () => transcriptTurnsOf(runtime).find(shows("Remote reply.")), "the reply was not recorded", 4_000
     );
     assert.notEqual(reply.id, open);
     assert.equal(shows("Remote reply.")(turn(open)), false);
 
-    // Once the request's start is read from the journal, the open turn is the request's own:
-    // text still streaming (which never reaches the journal) is shown in it.
-    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "streamed" });
+    // Once the request's start is read from the journal, the open turn is the request's own. A
+    // message still streaming (which never reaches the journal) is shown in it whole, with the
+    // piece that came before the start was read.
+    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "ed" });
     await emit("assistant.turn_start", { turnId: "1" });
-    await waitFor(() => shows("streamed")(turn(reply.id)), "later live text was not shown in the request's turn", 4_000);
+    await waitFor(
+      () => shows("streamed")(turn(reply.id)), "the message was not shown whole in the request's turn", 4_000
+    );
   });
 }
+
+test("a message that starts streaming before its request has a turn is shown whole", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn } = await journalTracker(t);
+  await remoteCommand(emit);
+  await waitFor(() => turn("earlier")?.endedAt, "the remote command was not read", 4_000);
+  // The request has no turn of its own until its first message or tool is read.
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "stream" });
+  const tool = await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(() => turn(tool.id), "the request's turn was not recorded", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "ed" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await waitFor(
+    () => shows("streamed")(turn(tool.id)), "the message was not shown whole in the request's turn", 4_000
+  );
+});
 
 test("live text is still shown when the journal is lost before a remote command is read from it", {
   concurrency: false,

@@ -2944,24 +2944,28 @@ if (validSessionId && socketPath) {
         if (root && ["assistant.message_delta", "assistant.message"].includes(event.type)
                 && typeof event.data.messageId === "string") {
             const id = boundedMetadataText(event.data.messageId);
-            // The open turn is this request's own once the transcript has read
-            // the request's start, which it has at once when it reads no journal.
+            // The open turn is this request's own once the transcript has read the
+            // request's start. With no journal it reads live events at once. After it
+            // loses one it never reads a start from before the loss, and the text is
+            // shown in the open turn rather than withheld for good.
             const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative
                 || transcriptEventIds.has(liveRequestStartId);
             if (startRead) liveRequestStartId = null;
             const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
+            // Text that has no turn yet is kept, unshown, so that a message still
+            // streaming when its turn is known is shown whole.
+            const previous = liveMessageStreams.get(id);
+            const content = event.type === "assistant.message"
+                ? event.data.content
+                : (previous?.content || "") + (event.data.deltaContent || "");
+            liveMessageStreams.set(id, {
+                id, turnId, content: boundedText(content),
+                timestamp: normalizedTimestamp(event.timestamp),
+            });
+            while (liveMessageStreams.size > 8) {
+                liveMessageStreams.delete(liveMessageStreams.keys().next().value);
+            }
             if (turnId) {
-                const previous = liveMessageStreams.get(id);
-                const content = event.type === "assistant.message"
-                    ? event.data.content
-                    : (previous?.content || "") + (event.data.deltaContent || "");
-                liveMessageStreams.set(id, {
-                    id, turnId, content: boundedText(content),
-                    timestamp: normalizedTimestamp(event.timestamp),
-                });
-                while (liveMessageStreams.size > 8) {
-                    liveMessageStreams.delete(liveMessageStreams.keys().next().value);
-                }
                 if (event.type === "assistant.message_delta") {
                     if (!transcriptDeltaPublishTimer) {
                         transcriptDeltaPublishTimer = setTimeout(() => {
