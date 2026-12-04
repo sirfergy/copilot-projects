@@ -38,7 +38,7 @@ struct TranscriptTurnCard: View {
         let amongReplies = imageCapture != nil
             ? (turn.images ?? []).filter { $0.toolCallId == nil && $0.isPromptAttachment != true }
             : []
-        return turn.withImages(amongReplies + (promptAttachments + toolImages).map(\.ref))
+        return turn.withImages(amongReplies + (promptAttachments + toolImages).map(\.imageRef))
     }
 
     /// An event-log image is drawn from the bytes read for it, or as unavailable; the terminal's
