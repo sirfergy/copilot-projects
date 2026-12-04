@@ -7330,17 +7330,15 @@ async function startOnLogEnd(t, {
     logged("assistant.turn_start", { turnId: "0" }),
     ...written(),
   ];
-  let calls;
   const runtime = await createRuntime(t, (session, fixture) => {
     journalAndLog(session, fixture, journal, unwritten());
     const answer = session.eventLogTailHandler;
     session.eventLogTailHandler = (params) => page(params, () => answer(params), session);
     session.eventLog = async () => session.history;
     session.getEvents = async () => (counts.whole += 1, session.history);
-    calls = recordClose(session);
   });
   await waitFor(() => turnIds(runtime)[0] === "work", "the journal was not read");
-  return { runtime, counts, calls };
+  return { runtime, counts };
 }
 
 // The model shown tells which history the start took: the page's, or the whole log's.
@@ -7354,6 +7352,10 @@ for (const [name, page, whole] of [
     () => ({ events: [fromPage(), logged("session.resume")], hasMore: true }), 0],
   ["leaves the whole history to be read when it holds only a sub-agent's turn start",
     () => ({ events: [fromPage(), { ...rootTurnStart(), agentId: "reviewer" }], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume of a session that was working",
+    () => ({ events: [fromPage(), logged("session.resume", { sessionWasActive: true })], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume that goes on with the turn",
+    () => ({ events: [fromPage(), logged("session.resume", { continuePendingWork: true })], hasMore: true }), 1],
   ["leaves the whole history to be read when it does not say that the log begins on it",
     () => ({ events: [fromPage()] }), 1],
   ["leaves the whole history to be read when the answer has no list of events", () => ({ hasMore: false }), 1],
@@ -7374,9 +7376,10 @@ for (const [name, page, whole] of [
 test("an end of the log that is not answered in time leaves the history unread", {
   concurrency: false,
 }, async (t) => {
-  const { runtime, counts, calls } = await startOnLogEnd(t, { page: () => new Promise(() => {}) });
+  const { runtime, counts } = await startOnLogEnd(t, { page: () => new Promise(() => {}) });
+  const calls = recordClose(runtime.session);
   requestClose(runtime);
-  // A close waits for the history. Without one it cannot tell that the resume ended the turn.
+  // Without a history the close cannot tell that the resume ended the turn.
   await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued", 8_000);
   assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
   assert.equal(counts.whole, 0, "the whole history is not read in its place");
