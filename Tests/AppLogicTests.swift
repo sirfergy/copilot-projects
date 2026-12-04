@@ -2989,7 +2989,9 @@ final class AppLogicTests: XCTestCase {
         let responseURL = directory
             .appendingPathComponent("\(session.id).elicitation-response.json")
         var snapshotWrite = 0
-        let now = Date()
+        // A whole second. ISO8601DateFormatter rounds .9995 s and more up to the next second, and a snapshot
+        // dated after `now` is not fresh. On Dec 3 five assertions failed in a CI run that got here at a second's end.
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         var hasTarget = true
         var hasLiveAgent = true
         var isAtLiveBottom = true
@@ -16553,6 +16555,58 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(composer.pendingOperationId, "op-pending")
         XCTAssertFalse(composer.canSend(workflow: workflow, operation: operation, now: now))
         XCTAssertTrue(makeView().isDeliveryModeDisabled)
+    }
+
+    @MainActor
+    func testSlashSuggestionsTakeTwoColumnsAtTheDrawersWidthAndOneRowWhereItFits() async throws {
+        _ = NSApplication.shared
+        let activationPolicy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.prohibited)
+        defer { NSApp.setActivationPolicy(activationPolicy) }
+        let workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: ["session-send"], sendReady: true
+        )
+        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
+
+        /// The draft left by a click on the first suggestion of the row above the message field,
+        /// in a composer of that width whose draft is "/".
+        func completion(atWidth width: CGFloat) async throws -> String {
+            let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
+            composer.prompt = "/"
+            let view = TranscriptPromptComposerView(
+                composer: composer, workflow: workflow, operation: operation,
+                workflowProvider: { workflow }, operationProvider: { operation },
+                onAction: { _ in RemoteWorkflowActionResult(state: .applied) }, onPreview: { _ in }
+            )
+            let window = NSWindow(
+                contentRect: NSRect(x: -20000, y: -20000, width: width, height: 260),
+                styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            let host = NSHostingView(
+                rootView: view.frame(maxHeight: .infinity, alignment: .bottom).environment(\.controlActiveState, .key)
+            )
+            window.contentView = host
+            window.orderBack(nil)
+            defer {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            try sendClick(in: window, point: NSPoint(x: 60, y: 60))
+            try await Task.sleep(for: .milliseconds(50))
+            return composer.prompt
+        }
+
+        // At the drawer's width the four suggestions take two columns, so the row above the
+        // field starts with the third of them.
+        let inTheDrawer = try await completion(atWidth: 420)
+        XCTAssertEqual(inTheDrawer, "/autopilot")
+        // Where one row fits, as in a full-width transcript, it starts with the first.
+        let atFullWidth = try await completion(atWidth: 900)
+        XCTAssertEqual(atFullWidth, "/restart")
     }
 
     @MainActor

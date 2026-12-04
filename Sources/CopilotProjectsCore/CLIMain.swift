@@ -13,6 +13,8 @@ public enum CLIMain {
         "list-projects", "projects",
         "list-hosts", "hosts",
         "set-default-host",
+        "session-host",
+        "set-pull-requests",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -172,6 +174,19 @@ public enum CLIMain {
             req.hostId = parsed.flags["host"]
         case "set-default-host":
             req.hostId = parsed.flags["host"] ?? parsed.positionals.first
+        case "set-pull-requests":
+            // `--add` is a switch here: as a flag it would take the name after it as its value.
+            let named = parseFlags(rest.filter { $0 != "--add" })
+            // A mistyped flag would take a name as its value, and a blank name is none: either names fewer than given.
+            let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+                + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
+            guard extras.isEmpty else {
+                fail("set-pull-requests: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects set-pull-requests [--add] [URL | OWNER/REPO#N ...] [--session ID]")
+                return 2
+            }
+            req.action = rest.contains("--add") ? "add" : nil
+            req.text = named.positionals.joined(separator: " ")
         case "rename-project":
             req.name = parsed.flags["name"] ?? parsed.positionals.first
             if req.name == nil {
@@ -184,6 +199,14 @@ public enum CLIMain {
             req.path = p
         case "remote":
             req.action = parsed.positionals.first ?? "status"
+        case "session-host":
+            // A guessed argument must not get the calling session's answer.
+            let extras = parsed.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" } + parsed.positionals
+            guard extras.isEmpty else {
+                fail("session-host: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects session-host [--session ID]")
+                return 2
+            }
         case "focus", "list-projects", "list-hosts", "list-status", "ping":
             break
         default:
@@ -845,6 +868,10 @@ public enum CLIMain {
               [--title T] [--body B] [--session ID] [--project ID]
           copilot-projects list-projects           List projects and their status
           copilot-projects list-hosts              List available execution hosts
+          copilot-projects session-host            Print the host a session runs on and its project's default host
+              [--session ID]
+          copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
+              [--add] [URL | OWNER/REPO#N ...] [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]

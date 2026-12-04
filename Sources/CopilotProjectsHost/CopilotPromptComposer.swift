@@ -404,15 +404,19 @@ struct ComposerSlashCommand: Identifiable, Equatable {
     static let autopilot = ComposerSlashCommand(
         command: "/autopilot", summary: "Toggle autopilot; add on or off to set it")
     static let autopilotUnavailable = "Autopilot can't be switched from here. Run /autopilot in the session's terminal."
+    static let resume = ComposerSlashCommand(
+        command: "/resume", summary: "Open an ended Copilot session in a new tab", argument: "session id")
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
         autopilot,
+        resume,
     ]
 
     /// The known command `draft` starts with, whatever its case, and what follows
     /// it. A command that takes nothing is one only on its own; `/autopilot` is also
-    /// one with `on` or `off` after it, whatever its case, answered in lower case.
+    /// one with `on` or `off` after it, whatever its case, answered in lower case, and
+    /// `/resume` is one on its own or with a session id after it.
     static func parse(_ draft: String) -> (command: ComposerSlashCommand, argument: String)? {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = text.prefix { !$0.isWhitespace }
@@ -421,6 +425,8 @@ struct ComposerSlashCommand: Identifiable, Equatable {
         // Anything but on or off after /autopilot is an objective, which only Copilot takes.
         let setting = argument.lowercased()
         if command == autopilot, ["on", "off"].contains(setting) { return (command, setting) }
+        // Anything but a session id after /resume is for Copilot's own command.
+        if command == resume, !argument.isEmpty, !CopilotSessionStore.isValidSessionId(argument) { return nil }
         return command.argument == nil && !argument.isEmpty ? nil : (command, argument)
     }
 
@@ -476,12 +482,17 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var rename: @MainActor (String) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
-    /// Set by the model: why `/autopilot` can't run, and the call that asks the session's
-    /// tracker to switch autopilot on or off, or, when nil, to toggle it.
+    /// Set by the model: why `/autopilot` can't run, whether the session shows autopilot, and
+    /// the call that asks the session's tracker to switch autopilot on or off.
     var autopilotBlockedReason: @MainActor () -> String? = { ComposerSlashCommand.autopilotUnavailable }
-    var switchAutopilot: @MainActor (Bool?) async -> RemoteWorkflowActionResult = { _ in
+    var showsAutopilot: @MainActor () -> Bool = { false }
+    var switchAutopilot: @MainActor (Bool) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
+    /// Set by the model: the call that opens an ended Copilot session, named by its id, in a new
+    /// tab and answers why it could not, and the call that opens Find Session.
+    var resume: @MainActor (String) -> String? = { _ in "This session is no longer open" }
+    var findSession: @MainActor () -> Void = {}
 
     /// The slash command the draft is. Send runs it rather than sending the
     /// draft to Copilot as a message.
@@ -493,6 +504,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var slashCommandBlockedReason: String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
         if command == .autopilot { return autopilotBlockedReason() }
+        if command == .resume { return nil }
         return command == .rename ? renameBlockedReason(argument) : restartBlockedReason()
     }
 
@@ -919,20 +931,35 @@ final class DesktopSessionPromptComposer: ObservableObject {
             // The request waits for the tracker's answer: a second Run in that time
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
+            // /resume asks no tracker: with a session id it opens that session in a new tab, and
+            // on its own it opens Find Session.
+            if command == .resume {
+                statusMessage = argument.isEmpty ? nil : resume(argument)
+                if argument.isEmpty { findSession() }
+                if statusMessage == nil { prompt = "" }
+                return
+            }
             let draft = prompt
+            // On its own, /autopilot asks for off when the session shows autopilot and for on
+            // otherwise, so a repeat before the shown mode changes asks for the same mode.
+            let setting = command == .autopilot && argument.isEmpty ? (showsAutopilot() ? "off" : "on") : argument
             isSending = true
             statusMessage = "Waiting for Copilot to confirm..."
             let result = await (
-                command == .autopilot ? switchAutopilot(argument.isEmpty ? nil : argument == "on")
+                command == .autopilot ? switchAutopilot(setting == "on")
                     : command == .rename ? rename(argument) : restart())
             isSending = false
             let refused = command == .autopilot ? "Copilot did not take /autopilot."
                 : command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
             // The transcript lists queued prompts, not queued commands, so the composer says what was queued.
-            let queued = command == .autopilot
-                ? "Copilot queued \(command.command)\(argument.isEmpty ? "" : " \(argument)")." : nil
+            let queued = command == .autopilot ? "Copilot queued \(command.command) \(setting)." : nil
             statusMessage = result.state == .applied ? queued : result.message ?? refused
             if result.state == .applied, prompt == draft { prompt = "" }
+            // An unknown outcome leaves the draft to be run again, and by then the session may show
+            // the mode this run asked for. The draft becomes the command that says which way.
+            if result.state == .indeterminate, command == .autopilot, prompt == draft {
+                prompt = "\(command.command) \(setting)"
+            }
             return
         }
         syncConversationEpoch(operation.conversationEpoch)

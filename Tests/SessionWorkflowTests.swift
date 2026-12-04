@@ -856,6 +856,77 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(received.count, countBeforeRejected)
     }
 
+    @MainActor
+    func testSessionHostCommandPrintsASessionsHostAndItsProjectsDefault() throws {
+        XCTAssertTrue(CLIMain.isCommand("session-host"))
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let devbox = RemoteHostInfo(id: "devbox", displayName: "devbox", sshTarget: "devbox")
+        let renamed = RemoteHostInfo(id: "box.corp", displayName: "box", sshTarget: "box.corp")
+        let model = AppModel(
+            stateRepository: StateRepository(path: root.appendingPathComponent("state.json")),
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            availableHostsProvider: { [.local, devbox, renamed] },
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
+        )
+        model.projects = [
+            Project(id: "p1", name: "Remote default", cwd: root.path, defaultHostId: "devbox", sessions: [
+                Session(id: "none", title: "Copilot", cwd: root.path),
+            ]),
+            Project(id: "p2", name: "No default", cwd: root.path, sessions: [
+                Session(id: "own", title: "Copilot", cwd: root.path, hostId: "devbox"),
+                Session(id: "plain", title: "Copilot", cwd: root.path),
+            ]),
+            Project(id: "p3", name: "Host removed", cwd: root.path, defaultHostId: "retired", sessions: [
+                Session(id: "retired", title: "Copilot", cwd: root.path, hostId: "retired"),
+            ]),
+            Project(id: "p4", name: "Host renamed", cwd: root.path, defaultHostId: "box", sessions: [
+                Session(id: "renamed", title: "Copilot", cwd: root.path, hostId: "box"),
+            ]),
+        ]
+        func ask(_ sessionId: String) -> ControlResponse {
+            var request = ControlRequest(command: "session-host")
+            request.sessionId = sessionId
+            return model.handle(request)
+        }
+
+        // A session keeps the host it was started on, whatever its project's default is.
+        XCTAssertEqual(ask("own").text, "host: devbox\nproject-default-host: local")
+        XCTAssertEqual(ask("none").text, "host: local\nproject-default-host: devbox")
+        XCTAssertEqual(ask("plain").text, "host: local\nproject-default-host: local")
+        // A saved host that matches none in the list is printed by the id saved for it, and one
+        // that matches a listed host by its short name is printed by that host's id, on both lines.
+        XCTAssertEqual(ask("retired").text, "host: retired\nproject-default-host: retired")
+        XCTAssertEqual(ask("renamed").text, "host: box.corp\nproject-default-host: box.corp")
+        XCTAssertEqual(ask("gone").error, "no target session")
+
+        // The command line asks about the session it runs in.
+        let socketPath = root.appendingPathComponent("control.sock").path
+        var received: [ControlRequest] = []
+        let server = ControlServer(socketPath: socketPath) { request in
+            received.append(request)
+            return .success()
+        }
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+        let environment = ["COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "own"]
+        XCTAssertEqual(CLIMain.run(["session-host"], environment: environment), 0)
+        XCTAssertEqual(received.last?.command, "session-host")
+        XCTAssertEqual(received.last?.sessionId, "own")
+        XCTAssertEqual(CLIMain.run(["session-host", "--session", "plain"], environment: environment), 0)
+        XCTAssertEqual(received.last?.sessionId, "plain")
+
+        // Any other argument is refused, so a guessed one never answers for the calling session.
+        for stray in [["session-host", "plain"], ["session-host", "--sesion", "plain"]] {
+            XCTAssertEqual(CLIMain.run(stray, environment: environment), 2, stray.joined(separator: " "))
+        }
+        XCTAssertEqual(received.count, 2)
+    }
+
     func testDesktopModelPickerCategoryGroupingAndInitialEffortPreselection() {
         XCTAssertTrue(DesktopModelPicker.sections(for: []).isEmpty)
 

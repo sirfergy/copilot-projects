@@ -1064,15 +1064,19 @@ final class ProtocolContractTests: XCTestCase {
             sshTarget: "woodhaven.thefergies.com",
             isLocal: false
         )
+        // On Dec 3 a busy CI runner stretched the ping's round trip to 340 ms, over a fixed limit of 300. The
+        // limit is now what this run measured: the whole probe less the 0.6 s the fake connection sleeps.
+        let probeStarted = ContinuousClock.now
         let okResult = await HostHealthMonitor.probeSSHHost(
             woodhavenHost,
             sshExecutablePath: okScript.path,
             timeoutSeconds: 2.0
         )
+        let probeMilliseconds = probeStarted.duration(to: ContinuousClock.now) / .milliseconds(1)
         XCTAssertTrue(okResult.reachable)
         XCTAssertEqual(okResult.level, .healthy)
         XCTAssertGreaterThanOrEqual(okResult.latencyMilliseconds ?? 0, 20)
-        XCTAssertLessThan(okResult.latencyMilliseconds ?? 999, 300)
+        XCTAssertLessThanOrEqual(Double(okResult.latencyMilliseconds ?? .max), probeMilliseconds - 600)
         XCTAssertEqual(okResult.cpuUsagePercent, 30)
         XCTAssertEqual(okResult.memoryUsagePercent, 48)
         XCTAssertEqual(okResult.diskAvailableBytes, 85_800_000_000)

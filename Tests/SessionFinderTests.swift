@@ -734,8 +734,12 @@ final class SessionFinderTests: XCTestCase {
         """)
         defer { try? FileManager.default.removeItem(at: root) }
         let runs = root.appendingPathComponent("runs").path
-        detached.timeout = 1.0
         detached.terminationGrace = 0.2
+        // The timeout fires once the child has recorded its pid: by then it has left the group and lost its
+        // parent. On Dec 2 the fixed second fired first on a busy CI runner, and the read below found no pid file.
+        detached.sleep = { [weak self] _ in
+            try? await self?.waitForRecordedPIDs(at: pidsFile, count: 1)
+        }
         let started = Date()
         do {
             _ = try await detached.rank(query: "anything", entries: [entry("A")])
@@ -756,6 +760,7 @@ final class SessionFinderTests: XCTestCase {
         try? FileManager.default.removeItem(at: pidsFile)
         try? FileManager.default.removeItem(at: epipeFile)
         detached.timeout = 30
+        detached.sleep = LunaProcess.defaultSleep
         let task = Task { try await detached.rank(query: "anything", entries: [entry("A")]) }
         let readyDeadline = Date().addingTimeInterval(5)
         while ((try? recordedPIDs(at: pidsFile).count) ?? 0) < 1, Date() < readyDeadline {

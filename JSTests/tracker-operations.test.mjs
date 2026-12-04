@@ -343,6 +343,10 @@ async function waitFor(predicate, message, timeoutMs = 2_000) {
     if (value) return value;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+  // A last look, so a process that stood still past the deadline cannot fail a wait whose condition
+  // holds. On Dec 1 a 2 s wait gave up once on a busy machine; the rerun took 83 ms.
+  const late = predicate();
+  if (late) return late;
   assert.fail(message);
 }
 

@@ -80,7 +80,7 @@ struct TranscriptPromptComposerView: View {
     private var slashCommandSuggestions: some View {
         let suggestions = ComposerSlashCommand.suggestions(for: composer.prompt)
         if !suggestions.isEmpty {
-            HStack(spacing: 8) {
+            let buttons =
                 ForEach(suggestions) { suggestion in
                     Button {
                         composer.prompt = suggestion.completion
@@ -98,6 +98,11 @@ struct TranscriptPromptComposerView: View {
                     .accessibilityLabel(suggestion.command)
                     .accessibilityHint(suggestion.summary)
                 }
+            // One row when the buttons fit, as in a full-width transcript, and two columns when they do not.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                let columns = Array(repeating: GridItem(spacing: 8, alignment: .leading), count: 2)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) { buttons }
             }
             .accessibilityIdentifier("desktop-slash-suggestions")
         }

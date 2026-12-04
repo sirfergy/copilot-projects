@@ -22,6 +22,7 @@ final class WorkspaceInputController: ObservableObject {
         self.sessionRanker = sessionRanker
         self.sessionHistorySearcher = sessionHistorySearcher ?? (sessionRanker as? SessionHistorySearching)
         self.copilotSessionStore = copilotSessionStore
+        model.presentSessionFinder = { [weak self] in self?.presentSessionFinder() }
     }
 
     /// A workspace sheet owns the keyboard, so workspace commands stay disabled.

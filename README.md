@@ -53,12 +53,14 @@ Copilot has not taken yet. In the view you can:
   [Native session workflows](docs/usage.md#native-session-workflows).
 - **Switch autopilot** with `/autopilot`, `/autopilot on` or `/autopilot off`, while Copilot
   is working too; see [Native session workflows](docs/usage.md#native-session-workflows).
+- **Open an ended session** in a new tab with `/resume <session id>`, or find one with
+  `/resume`; see [Native session workflows](docs/usage.md#native-session-workflows).
 - **Select and copy text** across messages, and open an image in a larger preview;
   see [Transcript images](#transcript-images).
 
 Permission prompts stay in the terminal. So do other slash commands: the composer
-sends anything but `/restart`, `/rename` and those three forms of `/autopilot` to Copilot
-as a message. A tool's output is
+sends anything but `/restart`, `/rename`, those three forms of `/autopilot` and those two
+of `/resume` to Copilot as a message. A tool's output is
 not shown, apart from images it returned. The view holds at most 200 turns of a
 conversation. It needs the session's tracker, which requires Copilot CLI experimental
 extensions, so a plain shell or another command-line tool has no transcript.
@@ -510,6 +512,8 @@ Add that directory to your `PATH` if needed.
 copilot-projects ping
 copilot-projects list-projects
 copilot-projects list-hosts
+copilot-projects session-host
+copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
 copilot-projects list-status
 copilot-projects new-project myapp --default-host woodhaven
 copilot-projects set-default-host woodhaven --project <id>
@@ -517,6 +521,29 @@ copilot-projects new-session --project <id> --cwd /path/to/repo --host woodhaven
 copilot-projects focus --session <id>
 copilot-projects doctor
 ```
+
+Inside a session, `session-host` prints the host that session runs on and its project's
+default host (add `--session <id>` to ask about another session; any other argument is
+refused):
+
+```text
+host: woodhaven.thefergies.com
+project-default-host: local
+```
+
+Both are the ids `list-hosts` prints and `--host` takes; `local` is this Mac. A saved host
+that matches none in that list is still printed by the id saved for it. A session keeps the
+host it was started on: changing its project's default host changes where later sessions
+start, not where this one runs.
+
+A session's `#PR` pills are collected from the prompts it is given and from a plain
+`gh pr create` it runs. To say which pull requests are a session's own, run
+`set-pull-requests` inside it with their URLs or `owner/repo#N`. Its pull requests become
+exactly those named, three at most, and none when none is named; with `--add` those named
+are added to the ones it shows now. From then on the session shows what was set, and
+nothing collected is added. A pull request opened through a script is not collected, so the
+script, or Copilot after it, runs the command. A name is one argument, and the command
+prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

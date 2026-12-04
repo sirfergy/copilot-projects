@@ -456,7 +456,7 @@ extension AppModel {
                         let merged = Session.canonicalPullRequestKeys(
                             (existing ?? []) + (canonicalFresh ?? []), limit: 5
                         )
-                        if merged != existing {
+                        if merged != existing, !nextProjects[pi].sessions[si].pullRequestsAreSet {
                             nextProjects[pi].sessions[si].pullRequestKeys = merged
                             activityChanged = true
                             startingPromptChanged = true
@@ -714,6 +714,11 @@ extension AppModel {
             projects[loc.p].sessions[loc.s].finishedUnseen = true
             // An aborted turn keeps the dot and posts no alert.
             guard !(snapshotActivity?.lastIdleAborted == true && idleIsCurrent) else { return }
+            // So does a turn that ends with a schedule armed, unless its request failed: the session
+            // goes on by itself. Of 228 alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them
+            // followed by a turn nobody typed.
+            let session = projects[loc.p].sessions[loc.s]
+            guard session.schedules.isEmpty || session.failedRequest != nil else { return }
             postNotification(
                 projectId: projects[loc.p].id,
                 sessionId: sessionId,

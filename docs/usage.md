@@ -246,11 +246,16 @@ rename; in the last case run `/rename` in the session's terminal. **Rename…** 
 disabled under the same conditions, and says why if one arises while its dialog is
 open.
 
-`/autopilot` in the composer switches Copilot's autopilot mode: on its own it toggles
-the mode, as Copilot's own command does, and `/autopilot on` or `/autopilot off` says
-which way. The app asks the session's tracker to queue Copilot's own `/autopilot`,
-working or not; Copilot runs a queued command after the running turn and anything queued
-before it. Nothing is typed into the terminal. Anything else after `/autopilot` goes to
+`/autopilot` in the composer switches Copilot's autopilot mode: `/autopilot on` or
+`/autopilot off` says which way, and on its own it turns autopilot off when the session's
+row shows the autopilot mark and on otherwise, so running it again before the mark changes
+asks for the same mode. The app asks the session's tracker to queue Copilot's own
+`/autopilot on` or `/autopilot off`, working or not, and the composer then names the one it
+queued; Copilot runs a queued command after the running turn and anything queued
+before it. When the outcome is unknown, the composer leaves `/autopilot on` or
+`/autopilot off` in the field, whichever it asked for, so running it again asks for that
+mode even if the mark has changed by then. Nothing is typed into the terminal. Anything
+else after `/autopilot` goes to
 Copilot as a message, as any other slash command does; give autopilot an objective in the
 session's terminal. The composer refuses, and says why, while the session is parked or
 its tracker is not offering the switch; in the last case run `/autopilot` in the
@@ -260,6 +265,17 @@ A session whose Copilot is in autopilot shows an airplane mark on its row in the
 however it got there: **Start in autopilot**, `--autopilot`, `/autopilot`, or `Shift+Tab` in
 the terminal. The session's tracker reads the mode from Copilot on its five-second
 heartbeat and when Copilot announces a change, so the mark can be a few seconds late.
+
+`/resume <session id>` in the composer opens an ended Copilot session from this Mac's
+Copilot history in a new tab of the project it was typed in, in the folder the session
+worked in, and shows that tab. The tab it was typed in keeps its conversation, and Copilot
+may be working there. When a tab already has the session, that tab is shown and nothing is
+opened. The composer keeps the draft and says why when it cannot open the session:
+Copilot's history on this Mac has no such session, a Copilot outside the app has it open,
+or the folder it worked in is gone. `/resume` on its own opens **Find Session**, which
+lists recent ended sessions. Anything else after `/resume` goes to Copilot as a message.
+Copilot's own `/resume`, which replaces a tab's conversation, is still what the session's
+terminal runs.
 
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
@@ -453,6 +469,8 @@ Inside a copilot-projects terminal, `COPILOT_PROJECTS_PROJECT` / `COPILOT_PROJEC
 copilot-projects notify "Build finished" "All tests green"
 copilot-projects list-projects
 copilot-projects list-hosts                       # list This Mac + ~/.ssh/config hosts
+copilot-projects session-host                     # the host this session runs on + its project's default host
+copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
 copilot-projects list-status
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
 copilot-projects set-default-host woodhaven --project <id>
@@ -588,12 +606,19 @@ and each completed turn, post a native macOS banner. The banner includes the pro
 name, and clicking it focuses the originating session. A question's banner posts as soon as the
 tracker lists it. A permission prompt's banner posts once the prompt has stayed up for a second,
 so one that is approved automatically posts nothing. Further prompts within the same wait post
-nothing, and neither does an aborted turn. A question that the session's parent session has, to
+nothing, and neither does an aborted turn. Unless its request failed, a turn that ends while the
+session has a scheduled prompt armed posts no banner either, however far off the schedule's next
+run is, because the session will run again by itself. Such a turn still gets the
+Finished/blue-dot indicator, and nothing is posted later for it. The app reads the schedule list
+and the failure when it marks the turn finished. A failure the tracker reports only after that
+posts none. The app uses the last list its tracker read, normally refreshed every five seconds, so
+arming the first or stopping the last schedule shortly before then may not change that turn's
+banner. A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
 also within the same wait, unless the session is then waiting on you for a permission prompt or
 another question; see [the README](../README.md#command-line-access).
-A turn is complete when the tracker ends it, so one
-that starts and ends between two reads of the snapshot (under half a second) posts nothing. The app
+A turn is complete when the tracker ends it, so one that starts and ends between two reads
+of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
 even when the main agent is idle. The SDK's root `session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
