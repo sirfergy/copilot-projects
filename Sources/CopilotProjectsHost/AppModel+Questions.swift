@@ -90,33 +90,34 @@ extension AppModel {
     func askParentToAnswer(
         _ snapshot: AgentActivitySnapshot, projectIndex pi: Int, sessionId: String, live: Set<String>?, now: Date
     ) -> Bool? {
-        // A parked parent is not woken for a question, and one whose Copilot or tracker is gone, by the rule
-        // that sets its own status, answers none.
+        // A parked parent is not woken for a question.
         guard let parentId = projects[pi].effectiveParentSessionId(for: sessionId),
               let parent = projects[pi].sessions.first(where: { $0.id == parentId }),
               parent.answersChildQuestions, parent.parked == nil else { return false }
-        let gone = live?.contains(parentId) == false || parent.trackerWarning != nil
-        guard Self.trackerOnly(ownedActivity(parent), held: parent.status, gone: gone, now: now).state != .gone
-        else { return false }
         // What a parent is not told of stays with the user. So does a wait whose question alert is still up:
         // once the user was asked, what the parent does later does not take the question back.
         var has = questionNotifications[sessionId] == nil && snapshot.trackedUserInputs?.isEmpty != false
             && (snapshot.trackedElicitations ?? []).allSatisfy(\.parentMayAnswer)
-        // A parent the app has no reading of has no conversation to send a question into.
+        // A parent whose Copilot or tracker is gone, by the rule that sets its own status, answers no question,
+        // and one the app has no reading of has no conversation to send a question into. The first pass of an
+        // app that starts again alerts no one. So where it cannot tell what the parent has, it carries the wait
+        // as the parent's, and the next pass that finds the parent without the question alerts.
+        let gone = live?.contains(parentId) == false || parent.trackerWarning != nil
+        guard Self.trackerOnly(ownedActivity(parent), held: parent.status, gone: gone, now: now).state != .gone
+        else { return launchScanPending && has }
         guard let activity = ownedActivity(parent), let conversation = activity.conversationEpoch
-        else { return has ? nil : false }
+        else { return launchScanPending || !has ? has : nil }
         // The parent has a form that its tracker was handed and did not refuse, until the parent's turn ends.
-        // A parent that is idle since before the prompt has not begun the turn the prompt starts. The first
-        // pass of an app that starts again alerts no one, so it leaves a form the parent was sent to the next.
+        // A parent that is idle since before the prompt has not begun the turn the prompt starts. That first
+        // pass leaves the end of the turn to the next pass too.
         func parentHas(_ requestId: UUID) -> Bool {
-            guard let sent = sentPullRequestsPrompts[requestId], sent.state == .queued || sent.state == .delivered
-            else { return false }
+            guard let sent = sentPullRequestsPrompts[requestId] else { return false }
             let refused = (activity.operationReceipts ?? []).contains {
                 $0.operationId == requestId.uuidString && ($0.state == .rejected || $0.state == .indeterminate)
             }
             let sentAt = Int64(sent.createdAt.timeIntervalSince1970 * 1_000)
-            return launchScanPending || !refused
-                && (activity.foregroundTurnActive || activity.foregroundTransitionMilliseconds ?? 0 <= sentAt)
+            return !refused && (launchScanPending || activity.foregroundTurnActive
+                || activity.foregroundTransitionMilliseconds ?? 0 <= sentAt)
         }
         // The parent's tracker takes one prompt at a time and keeps its file until its receipt. Asking
         // the send while the file is there writes the ledger and sends nothing.

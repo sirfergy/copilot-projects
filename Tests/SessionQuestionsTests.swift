@@ -700,8 +700,8 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(workers[0], forms: [forms[0]], permissions: ["approved"])
         try publish(workers[0], forms: [forms[0]])
         try publish(workers[1], forms: [forms[1]], permissions: ["asked"])
-        // The second worker's request was listed later, so its alert posts after the first worker's delay
-        // is over.
+        // The test waits for the second worker's alert. The first worker's delay began before that one's, and
+        // nothing orders the two timers: a notification the first worker posted later would go unseen here.
         await fulfillment(of: [posted], timeout: 5)
         XCTAssertEqual(asks.compactMap(\.sessionId), [workers[1].id])
         XCTAssertEqual(asks.map(\.kind), [.permission])
@@ -713,35 +713,66 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.compactMap(\.sessionId), [workers[1].id, workers[2].id, workers[3].id])
         XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation, .elicitation])
 
-        // Once the permission request is answered the parent has all that the session waits on again. So
-        // its question notifies the user when the parent's turn ends, as the first worker's does. A session
-        // that has notified the user of a question does not do so again.
+        // Once the permission request is answered the parent has all that the session waits on again. So it
+        // has once the user has answered the question that was the user's: the third worker's next heartbeat
+        // lists the form alone. Each of the three notifies of its question when the parent's turn ends. The
+        // fourth worker's notification of a question still stands, and it does not notify again.
         try publish(workers[1], forms: [forms[1]])
+        try model.publishTracker(snapshot(workers[2], forms: [forms[2]], age: 0), sessionId: workers[2].id)
         try publish(parent, turn: false, transition: Date().addingTimeInterval(1))
-        XCTAssertEqual(
-            asks.compactMap(\.sessionId), [workers[1].id, workers[2].id, workers[3].id, workers[0].id, workers[1].id])
-        XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation, .elicitation, .elicitation, .elicitation])
+        XCTAssertEqual(asks.compactMap(\.sessionId), [1, 2, 3, 0, 1, 2].map { workers[$0].id })
+        XCTAssertEqual(asks.dropFirst().map(\.kind), Array(repeating: StatusNotificationKind.elicitation, count: 5))
+    }
+
+    func testAPermissionRequestThatGoesBeforeTheParentsTurnEndsLeavesOneNotificationOfTheQuestion() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        let asked = form("asked")
+        try publish(child, forms: [asked])
+        try takePrompt(parent)
+
+        // A permission request comes and goes, and then the parent's turn ends, all within the request's
+        // delay. The session notifies of its question at the turn's end. What was scheduled for the request
+        // went when the session asked the user for nothing again, so the request's timer posts nothing more.
+        try publish(child, forms: [asked], permissions: ["approved"])
+        try publish(child, forms: [asked])
+        try publish(parent, turn: false, transition: Date().addingTimeInterval(1))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+        // The test waits for the alert of a request of the parent's own. The child's delay began before that
+        // one's, and nothing orders the two timers: a notification the child posted later would go unseen here.
+        let posted = expectation(description: "the parent's permission alert")
+        alerts.onPost = { if $0.kind == .permission { posted.fulfill() } }
+        try publish(parent, permissions: ["asked"])
+        await fulfillment(of: [posted], timeout: 5)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id, parent.id])
+        XCTAssertEqual(asks.map(\.kind), [.elicitation, .permission])
     }
 
     func testAQuestionItsParentHadWhenTheAppQuitNotifiesOnceTheParentNoLongerHasIt() async throws {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let second = Session(title: "Second worker", cwd: root.path, parentSessionId: parent.id)
-        try startApp([parent, child, second])
+        let third = Session(title: "Third worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child, second, third])
         _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         // The parent has the first worker's question. Its tracker refused the prompt for the second
-        // worker's, which notified the user.
+        // worker's and does not know the outcome of the third worker's, and those two notified the user.
         try publish(child, forms: [form("asked")])
         try takePrompt(parent)
         try publish(second, forms: [form("refused")])
         try takePrompt(parent, .rejected)
-        XCTAssertEqual(alerts.events.map(\.sessionId), [second.id])
+        try publish(third, forms: [form("unknown")])
+        try takePrompt(parent, .indeterminate)
+        XCTAssertEqual(alerts.events.map(\.sessionId), [second.id, third.id])
 
         // The app starts again and holds the prompts only in its ledger. The parent's turn ended meanwhile, and
         // its tracker offers no send yet. The first pass of an app that starts notifies no one: it asks the
         // send what the parent was sent, and leaves with the parent a question whose prompt was not refused.
-        try startApp([parent, child, second])
+        try startApp([parent, child, second, third])
         model.launchScanPending = true
         try model.publishTracker(
             snapshot(parent, sends: false, turn: false, transition: Date().addingTimeInterval(1)),
@@ -749,9 +780,26 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(status(child), .waiting)
         XCTAssertTrue(alerts.events.isEmpty)
         // The next pass finds that the parent no longer has that question, and its session notifies. The
-        // second worker asked the user before the app quit, and does not notify again.
+        // other two workers asked the user before the app quit, and do not notify again.
         model.reconcileStatus(now: Date())
         XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+
+        // An app that starts with no reading of the parent, whose Copilot is gone or not, cannot tell what the
+        // parent has. Its first pass carries each wait as the parent's, and the pass that finds the parent
+        // gone notifies: once more of a question that had notified before the app quit.
+        for goneAtTheStart in [true, false] {
+            try startApp([parent, child, second, third])
+            model.launchScanPending = true
+            if goneAtTheStart { model.setLiveAgentSessionsForTesting([child.id, second.id, third.id]) }
+            try model.publishTracker(snapshot(parent, age: 20), sessionId: parent.id)
+            XCTAssertTrue(alerts.events.isEmpty)
+            // A parent that was gone at the start is found gone at the next pass, the other one later.
+            model.reconcileStatus(now: Date())
+            XCTAssertEqual(asks.compactMap(\.sessionId), goneAtTheStart ? [child.id, second.id, third.id] : [])
+            model.setLiveAgentSessionsForTesting([child.id, second.id, third.id])
+            model.reconcileStatus(now: Date())
+            XCTAssertEqual(asks.compactMap(\.sessionId), [child.id, second.id, third.id])
+        }
     }
 
     func testARefusedSendIsNotFollowedByAnAskForTheNextForm() async throws {

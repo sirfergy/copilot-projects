@@ -588,7 +588,10 @@ and each completed turn, post a native macOS banner. The banner includes the pro
 name, and clicking it focuses the originating session. A question's banner posts as soon as the
 tracker lists it. A permission prompt's banner posts once the prompt has stayed up for a second,
 so one that is approved automatically posts nothing. Further prompts within the same wait post
-nothing, and neither does an aborted turn. A turn is complete when the tracker ends it, so one
+nothing, and neither does an aborted turn. A question that the session's parent session has, to
+answer it, is the exception to both: it posts no banner while the parent has it, and one once
+the parent no longer does; see [the README](../README.md#command-line-access).
+A turn is complete when the tracker ends it, so one
 that starts and ends between two reads of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
 even when the main agent is idle. The SDK's root `session.idle` clears the background indication

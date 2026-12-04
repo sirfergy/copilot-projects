@@ -107,7 +107,9 @@ extension AppModel {
         let asked = previous == .waiting && !session.parentHasQuestions
         var parentHasForms = false
         if waiting, let snapshot {
-            // With no reading of the parent, the last answer stands.
+            // An alert whose question was answered is withdrawn first: the answer below goes by the alerts that
+            // stand. With no reading of the parent, the last answer stands.
+            dismissAnsweredQuestionNotifications(sessionId: sid, now: now)
             parentHasForms = askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, live: live, now: now)
                 ?? session.parentHasQuestions
             // A permission request is the user's.
@@ -180,7 +182,7 @@ extension AppModel {
 
         let changed = session != projects[pi].sessions[si]
         if changed { projects[pi].sessions[si] = session }
-        if previous == .waiting, session.status != .waiting {
+        if asked, session.status != .waiting || session.parentHasQuestions {
             cancelWaitingNotifications(sessionId: sid)
         } else if !asked, session.status == .waiting, !session.parentHasQuestions, !launchScanPending,
                   let snapshot {

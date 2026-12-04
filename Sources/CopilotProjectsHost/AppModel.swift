@@ -3123,8 +3123,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The session stopped waiting, so neither a permission nor a question
-    /// alert scheduled for that wait may still post.
+    /// The session no longer asks the user, because it stopped waiting or its parent
+    /// has all it waits on, so neither a permission nor a question alert scheduled
+    /// for that ask may still post.
     func cancelWaitingNotifications(sessionId: String) {
         permissionNotificationTokens[sessionId] = nil
         elicitationNotificationTokens[sessionId] = nil
@@ -3144,8 +3145,8 @@ final class AppModel: ObservableObject {
         guard session.status == .waiting, let snapshot = ownedActivity(session) else { return }
         guard snapshot.pendingPermissionRequestIds?.isEmpty == false else {
             // The wait goes on with a question that no scan saw it start with, so
-            // this is the question's alert, unless the session's parent has the question.
-            if !session.parentHasQuestions, snapshot.trackedUserInputs?.isEmpty == false
+            // this is the question's alert.
+            if snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sessionId)
             }

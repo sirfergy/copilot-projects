@@ -836,8 +836,9 @@ brings no second notification, though the parent can still answer first. A child
 waits on something a parent is not told of notifies you as it does without the setting, and
 a permission request that joins a question the parent has notifies as a permission request.
 While the app has no reading of the parent's tracker, nothing changes. An app that starts
-again notifies of nothing at its first reading, and then of a question whose parent no longer
-has it, also when it had notified you of that question before it quit.
+again notifies of nothing at its first reading. At the next it notifies of a question whose
+parent no longer has it, which can repeat, once for each start of the app, a notification
+from before it quit.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is
