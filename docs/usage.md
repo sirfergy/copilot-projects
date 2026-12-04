@@ -159,7 +159,7 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
 
 ## Native session workflows
 
-With Copilot CLI 1.0.84 or newer on SDK protocol 3 or 4, the tracker offers native
+With Copilot CLI 1.0.113 or newer (SDK protocol 4), the tracker offers native
 session controls to the app. This also requires Copilot CLI
 experimental features; see [Copilot CLI integration](#copilot-cli-integration-automatic-status).
 The transcript composer
@@ -569,7 +569,8 @@ Run `/experimental on` once before starting app-managed sessions, or pass
 `--experimental` when launching Copilot manually. Without it, terminal reattach still works, but
 a session shows Idle whatever it is doing, posts no alerts, and takes no prompt from the app,
 and the transcript view, tracker-backed session details, native session
-controls, and reboot conversation resume are unavailable. Existing CLI sessions must use
+controls, and reboot conversation resume are unavailable. The same holds on Copilot CLI
+1.0.112 or older, which cannot load the tracker. Existing CLI sessions must use
 `/restart` after enabling experimental features. When the app upgrades the tracker, a session
 already running a tracker with hot reload asks Copilot to reload its extensions once it is idle
 on two consecutive heartbeats (about ten seconds), which restarts that session's other extensions
