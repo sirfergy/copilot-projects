@@ -524,7 +524,7 @@ default host (add `--session <id>` to ask about another session; any other argum
 refused):
 
 ```text
-host: woodhaven
+host: woodhaven.thefergies.com
 project-default-host: local
 ```
 
