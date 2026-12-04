@@ -512,8 +512,8 @@ final class SlashCommandTests: XCTestCase {
             // A setting that is typed is the one asked for, whatever the session shows.
             ("/autopilot on", "autopilot", true, "Copilot queued /autopilot on."),
         ]
-        for (draft, shown, asked, said) in drafts {
-            let row = "\(draft) while the session shows \(shown ?? "no mode")"
+        for (number, (draft, shown, asked, said)) in drafts.enumerated() {
+            let row = "row \(number): \(draft) while the session shows \(shown ?? "no mode")"
             if let shown { try f.heartbeat(f.session, mode: shown) }
             f.composer.prompt = draft
             XCTAssertTrue(f.composer.canSend(workflow: f.workflow, operation: f.operation), row)
