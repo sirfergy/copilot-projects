@@ -445,10 +445,11 @@ if (validSessionId && socketPath) {
     // classified `user.message` (a remote command, a notification wake).
     // Replay ends the previous request there, as the unpersisted idle did.
     const liveRequestOpeners = new Set();
-    // The event that last started a request live without a typed message: a
-    // remote command, or a turn start after an idle. The turn open before it
-    // ends only when the transcript reads that event, which from the journal
-    // is a re-read later, so until then a live reply is not shown in that turn.
+    // The event that last started a request live without a typed message (a
+    // remote command, or a turn start after an idle), while the transcript has
+    // not read it. The turn open before it ends only when the transcript reads
+    // that event, which from the journal is a re-read later, so until then a
+    // live reply is not shown in that turn.
     let liveRequestStartId = null;
     let latestResumeTranscriptTurnId = null;
     let synthesizedTaskCompletionContent = null;
@@ -2948,9 +2949,7 @@ if (validSessionId && socketPath) {
             // request's start. With no journal it reads live events at once. After it
             // loses one it never reads a start from before the loss, and the text is
             // shown in the open turn rather than withheld for good.
-            const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative
-                || transcriptEventIds.has(liveRequestStartId);
-            if (startRead) liveRequestStartId = null;
+            const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
             const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
             // Text that has no turn yet is kept, unshown, so that a message still
             // streaming when its turn is known is shown whole.
@@ -4523,6 +4522,8 @@ if (validSessionId && socketPath) {
                     && typeof event.id === "string" && event.id.length > 0) {
                 liveRequestStartId = event.id;
             }
+            // The journal can be read before the live event arrives.
+            if (transcriptEventIds.has(liveRequestStartId)) liveRequestStartId = null;
             liveRequestOpen = true;
         } else if (event.type === "session.idle" || event.type === "session.shutdown") {
             liveRequestOpen = false;
@@ -4604,6 +4605,8 @@ if (validSessionId && socketPath) {
     function processTranscriptEvent(event, live) {
         if (event.agentId) return;
         if (!rememberTranscriptEvent(event)) return;
+        // Read once is read for good, whatever a replaced journal forgets.
+        if (event.id === liveRequestStartId) liveRequestStartId = null;
         if (event.type === "hook.start"
                 && PROMPT_HOOK_TYPES.has(event.data?.hookType)) {
             transcriptPromptPhase = true;
