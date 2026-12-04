@@ -8,8 +8,7 @@ import {
     existsSync as fileExistsSync, fstatSync, lstatSync, mkdirSync, openSync,
     readFileSync, renameSync, rmSync, watch, writeFileSync
 } from "node:fs";
-// Copilot CLI 1.0.113 renamed the SDK package; earlier versions resolve only the old name.
-const { joinSession } = await import("@microsoft/copilot-sdk/extension").catch(() => import("@github/copilot-sdk/extension"));
+import { joinSession } from "@microsoft/copilot-sdk/extension";
 
 // Digest of this tracker's file on disk, rehashed only when the file's size or
 // modification time changes. The value at load identifies the source this
@@ -494,7 +493,7 @@ if (validSessionId && socketPath) {
     let conversationGeneration = 0;
     const trackerInstanceId = randomUUID();
     let conversationEpoch = `${trackerInstanceId}:${conversationGeneration}`;
-    // The runtime's SDK protocol version once it is known to be supported, or false.
+    // Whether the runtime is supported; null until it is known.
     let workflowRuntime = null;
     let restartRequested = false;
     let nativeSendRevision = 0;
@@ -2300,10 +2299,8 @@ if (validSessionId && socketPath) {
             if (workflowRuntime === null) {
                 const status = await workflowRead("status.get", {}, context);
                 const version = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(status?.version || "");
-                workflowRuntime = [3, 4].includes(status?.protocolVersion) && version !== null
-                    && Number(version[1]) === 1
-                    && (Number(version[2]) > 0 || Number(version[3]) >= 84)
-                    && status.protocolVersion;
+                workflowRuntime = status?.protocolVersion === 4 && version !== null
+                    && Number(version[1]) === 1;
             }
             if (!workflowRuntime) throw new Error("unsupported-runtime");
             const workflowMetadataSeq = ++runtimeMetadataSeq;
@@ -2737,9 +2734,8 @@ if (validSessionId && socketPath) {
         }
         case "set-session-budget": {
             const limits = action.maxAiCredits == null ? null : { maxAiCredits: action.maxAiCredits };
-            // SDK protocol 4 takes the limits under execution and rejects the flat field.
-            await workflowRPC("session.options.update",
-                workflowRuntime === 4 ? { execution: { limits } } : { sessionLimits: limits }, context);
+            // The runtime takes the limits under execution and reports them in the flat field.
+            await workflowRPC("session.options.update", { execution: { limits } }, context);
             if (!operationAuthorityCurrent(context)) return { state: "indeterminate" };
             const metadata = await workflowRead("session.metadata.snapshot", {}, context);
             return Object.hasOwn(metadata, "sessionLimits")

@@ -135,7 +135,7 @@ class FakeSession {
     this.processing = false;
     this.runtimeCalls = [];
     this.workflowCalls = [];
-    this.statusHandler = async () => ({ version: "1.0.84-8", protocolVersion: 3 });
+    this.statusHandler = async () => ({ version: "1.0.113-0", protocolVersion: 4 });
     this.sessionLimits = null;
     this.metadataHandler = async ({ sessionId }) => ({
       sessionId, isRemote: false, sessionLimits: this.sessionLimits,
@@ -252,9 +252,8 @@ class FakeSession {
           return { success: true };
         }
         if (method === "session.options.update") {
-          // SDK protocol 4 reads the limits under execution, protocol 3 in the flat field.
-          const { protocolVersion } = await this.statusHandler();
-          const limits = protocolVersion === 4 ? params.execution?.limits : params.sessionLimits;
+          // Like the runtime, take the limits under execution and not in the flat field.
+          const limits = params.execution?.limits;
           if (limits !== undefined) this.sessionLimits = limits;
           return { success: true };
         }
@@ -483,7 +482,7 @@ test("a join that loses the hook-reload race resumes on the next frame boundary"
   timeout: 10_000,
 }, async (t) => {
   const delivered = rpcFrame(JSON.stringify({ jsonrpc: "2.0", method: "session.lifecycle", params: {} }));
-  const split = rpcFrame(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 3 } }));
+  const split = rpcFrame(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 4 } }));
   const staleInput = () => {};
   const staleOutput = () => {};
   const keptInput = () => {};
@@ -2174,11 +2173,18 @@ test("native actions after rotation never use the SDK's stale join-time session"
 test("old runtime and missing budget metadata never advertise unsupported controls", {
   concurrency: false,
 }, async (t) => {
-  const old = await createRuntime(t, (session) => {
-    session.statusHandler = async () => ({ version: "1.0.70", protocolVersion: 3 });
-  });
-  await waitFor(() => readSnapshot(old).workflow?.error, "missing unsupported state");
-  assert.deepEqual(readSnapshot(old).workflow.capabilities, []);
+  // Another protocol, another major version, and no version to read.
+  for (const status of [
+    { version: "1.0.112", protocolVersion: 3 },
+    { version: "2.0.0", protocolVersion: 4 },
+    { protocolVersion: 4 },
+  ]) {
+    const old = await createRuntime(t, (session) => {
+      session.statusHandler = async () => status;
+    });
+    await waitFor(() => readSnapshot(old).workflow?.error, "missing unsupported state");
+    assert.deepEqual(readSnapshot(old).workflow.capabilities, []);
+  }
   const current = await createRuntime(t, (session) => {
     session.metadataHandler = async ({ sessionId }) => ({ sessionId, isRemote: false });
   });
@@ -2229,21 +2235,6 @@ test("budget changes read back the exact limit and answers use the current pendi
     entry.method === "session.ui.handlePendingSessionLimitsExhausted"
   );
   assert.deepEqual(call.response, { action: "add", additionalAiCredits: 10 });
-  const unset = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: null });
-  await waitFor(() => receipt(runtime, unset.operationId)?.state === "applied", "budget removal missing");
-  assert.equal(runtime.session.sessionLimits, null);
-});
-
-test("a runtime on SDK protocol 4 offers the controls and takes a budget under execution", {
-  concurrency: false,
-}, async (t) => {
-  const runtime = await createRuntime(t, (session) => {
-    session.statusHandler = async () => ({ version: "1.0.113", protocolVersion: 4 });
-  });
-  await workflowReady(runtime);
-  const set = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: 30 });
-  await waitFor(() => receipt(runtime, set.operationId)?.state === "applied", "budget change not verified");
-  assert.deepEqual(runtime.session.sessionLimits, { maxAiCredits: 30 });
   const unset = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: null });
   await waitFor(() => receipt(runtime, unset.operationId)?.state === "applied", "budget removal missing");
   assert.equal(runtime.session.sessionLimits, null);
