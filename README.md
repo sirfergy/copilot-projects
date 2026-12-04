@@ -868,10 +868,14 @@ A child that is waiting on you for a permission request when its parent stops ha
 question notifies you of the question then. A child that has notified you of another of its
 questions, which is still open, notifies you of this one once that other question is answered,
 if this one is still open and the parent does not have it then. A parent that is in a later
-turn by then has the question again, and the child notifies you when that turn ends. The
-notification names the child's oldest open question, one with choices before any form.
-While the app has no reading of the parent's tracker, nothing changes. An app that starts
-again notifies of nothing at its first reading. At the next it notifies of a question that
+turn by then has the question again, and the child notifies you when that turn ends. The app
+cannot tell that the other question is answered when its tracker lists it under no request id
+the app can follow: that notification stands until the child's turn ends, and this one is not
+posted. A notification names the child's oldest open question, one that Copilot asks with
+choices or for a typed answer before any form.
+While the app has no reading of the parent's tracker, nothing changes, also for a child whose
+own wait was interrupted and resumes with the same question. An app that starts again
+notifies of nothing at its first reading. At the next it notifies of a question that
 its first reading took for the parent's and whose parent no longer has it, which can repeat,
 once for each start of the app, a notification from before it quit.
 
