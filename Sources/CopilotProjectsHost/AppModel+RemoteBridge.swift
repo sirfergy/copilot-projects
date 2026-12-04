@@ -1231,9 +1231,9 @@ extension AppModel {
     }
 
     /// The composer's `/autopilot`: asks the session's tracker to queue Copilot's own command,
-    /// working or not, to switch autopilot on or off or, when `on` is nil, to toggle it.
+    /// working or not, to switch autopilot on or off.
     /// Nothing is typed into the terminal.
-    func switchAutopilot(_ sessionId: String, on: Bool?) async -> RemoteWorkflowActionResult {
+    func switchAutopilot(_ sessionId: String, on: Bool) async -> RemoteWorkflowActionResult {
         if let reason = autopilotBlockedReason(sessionId: sessionId) {
             return RemoteWorkflowActionResult(state: .rejected, message: reason)
         }
@@ -1716,6 +1716,10 @@ extension AppModel {
             await self?.renameSession(sessionId, to: $0) ?? RemoteWorkflowActionResult(state: .rejected)
         }
         composer.autopilotBlockedReason = { [weak self] in self?.autopilotBlockedReason(sessionId: sessionId) }
+        composer.showsAutopilot = { [weak self] in
+            guard let self, let location = self.locateIndex(sessionId) else { return false }
+            return self.projects[location.p].sessions[location.s].inAutopilot
+        }
         composer.switchAutopilot = { [weak self] in
             await self?.switchAutopilot(sessionId, on: $0) ?? RemoteWorkflowActionResult(state: .rejected)
         }

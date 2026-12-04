@@ -246,10 +246,12 @@ rename; in the last case run `/rename` in the session's terminal. **Rename…** 
 disabled under the same conditions, and says why if one arises while its dialog is
 open.
 
-`/autopilot` in the composer switches Copilot's autopilot mode: on its own it toggles
-the mode, as Copilot's own command does, and `/autopilot on` or `/autopilot off` says
-which way. The app asks the session's tracker to queue Copilot's own `/autopilot`,
-working or not; Copilot runs a queued command after the running turn and anything queued
+`/autopilot` in the composer switches Copilot's autopilot mode: `/autopilot on` or
+`/autopilot off` says which way, and on its own it turns autopilot off when the session's
+row shows the autopilot mark and on otherwise, so the command run twice asks for the same
+mode. The app asks the session's tracker to queue Copilot's own `/autopilot on` or
+`/autopilot off`, working or not, and the composer then names the one it queued; Copilot
+runs a queued command after the running turn and anything queued
 before it. Nothing is typed into the terminal. Anything else after `/autopilot` goes to
 Copilot as a message, as any other slash command does; give autopilot an objective in the
 session's terminal. The composer refuses, and says why, while the session is parked or
@@ -259,7 +261,8 @@ session's terminal.
 A session whose Copilot is in autopilot shows an airplane mark on its row in the sidebar,
 however it got there: **Start in autopilot**, `--autopilot`, `/autopilot`, or `Shift+Tab` in
 the terminal. The session's tracker reads the mode from Copilot on its five-second
-heartbeat and when Copilot announces a change, so the mark can be a few seconds late.
+heartbeat and when Copilot announces a change, so the mark can be a few seconds late;
+`/autopilot` on its own goes by what the mark shows.
 
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
