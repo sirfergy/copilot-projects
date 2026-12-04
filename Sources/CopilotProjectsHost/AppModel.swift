@@ -3189,11 +3189,9 @@ final class AppModel: ObservableObject {
         guard session.status == .waiting, let snapshot = ownedActivity(session) else { return }
         guard snapshot.pendingPermissionRequestIds?.isEmpty == false else {
             // The wait goes on with a question that no scan saw it start with, so
-            // this is the question's alert: unless one of the session's is up, or
-            // the session's parent has every question it lists.
-            if questionNotifications[sessionId] == nil, !snapshot.asksOnly(session.parentHeldForms),
-               snapshot.trackedUserInputs?.isEmpty == false
-                || snapshot.trackedElicitations?.isEmpty == false {
+            // this is the question's alert: unless the session's parent has every
+            // question it lists.
+            if !snapshot.asksOnly(session.parentHeldForms) {
                 scheduleElicitationNotification(sessionId: sessionId)
             }
             return

@@ -932,8 +932,8 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
     }
 
-    func testAPermissionRequestsTimerPostsNoNotificationOfAQuestionTheParentHasOrOneThatNotified() async throws {
-        let parents = (0..<4).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+    func testAPermissionRequestsTimerPostsNoNotificationOfAQuestionTheParentHas() async throws {
+        let parents = (0..<3).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
         let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
         let other = Session(title: "Other", cwd: root.path)
         try startApp(parents + children + [other])
@@ -965,32 +965,42 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.compactMap(\.sessionId), [other.id])
         try publish(parents[0], turn: false, transition: Date().addingTimeInterval(1))
         XCTAssertEqual(asks.compactMap(\.sessionId), [other.id, children[0].id])
-
-        // The parent's turn ends while the request is up, and the session notifies of its question. The
-        // request then goes, and its timer posts no second notification of that question.
-        try publish(children[1], forms: [asked], permissions: ["approved"])
-        try publish(parents[1], turn: false, transition: Date().addingTimeInterval(1))
-        XCTAssertEqual(asks.compactMap(\.sessionId), [other.id, children[0].id, children[1].id])
-        try await permissionGoesUnscanned(children[1])
-        XCTAssertEqual(asks.compactMap(\.sessionId), [other.id, children[0].id, children[1].id, other.id])
-        XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation, .elicitation, .permission])
+        XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation])
 
         // A question with choices that joined as the request went is the user's, whatever the parent has: the
         // request's timer posts the notification of it, as it does without the setting.
-        try publish(children[2], forms: [asked], permissions: ["approved"])
+        try publish(children[1], forms: [asked], permissions: ["approved"])
         let notified = expectation(description: "the notification of the question with choices")
-        alerts.onPost = { if $0.kind == .elicitation, $0.sessionId == children[2].id { notified.fulfill() } }
-        try JSONEncoder().encode(snapshot(children[2], questions: [question("consent")], forms: [asked]))
-            .write(to: file(children[2], "agent-activity"), options: .atomic)
+        alerts.onPost = { if $0.kind == .elicitation, $0.sessionId == children[1].id { notified.fulfill() } }
+        try JSONEncoder().encode(snapshot(children[1], questions: [question("consent")], forms: [asked]))
+            .write(to: file(children[1], "agent-activity"), options: .atomic)
         await fulfillment(of: [notified], timeout: 5)
 
         // A request that went leaves the parent with all the session asks, and what was scheduled for the
         // request goes with it. So its timer posts nothing for a second request that no scan has read yet.
-        try publish(children[3], forms: [asked], permissions: ["approved"])
-        try publish(children[3], forms: [asked])
+        try publish(children[2], forms: [asked], permissions: ["approved"])
+        try publish(children[2], forms: [asked])
         let posted = asks.count
-        try await permissionGoesUnscanned(children[3], permissions: ["second"])
+        try await permissionGoesUnscanned(children[2], permissions: ["second"])
         XCTAssertEqual(asks.compactMap(\.sessionId).dropFirst(posted), [other.id])
+    }
+
+    func testAPermissionRequestsTimerNotifiesOfAQuestionThoughAnOlderNotificationStands() async throws {
+        let alone = Session(title: "Worker", cwd: root.path)
+        try startApp([alone])
+        // The session notifies of a question that its tracker lists under an id it cannot follow. The app's
+        // record of that notification stands until the turn ends, also once the question is answered.
+        try publish(alone, questions: [question(NotificationReplyResolver.syntheticRequestPrefix + "call")])
+        try publish(alone)
+        XCTAssertEqual(asks.map(\.kind), [.elicitation])
+        // Later in that turn a permission request comes and goes within its delay, and a question joins, with
+        // no scan between. The request's timer posts the question's notification all the same.
+        try publish(alone, permissions: ["approved"])
+        let notified = expectation(description: "the notification of the question that joined")
+        alerts.onPost = { if $0.kind == .elicitation { notified.fulfill() } }
+        try JSONEncoder().encode(snapshot(alone, questions: [question("consent")]))
+            .write(to: file(alone, "agent-activity"), options: .atomic)
+        await fulfillment(of: [notified], timeout: 5)
     }
 
     func testWhatJoinsAWaitOnABudgetDecisionIsOneMorePromptOfThatWait() async throws {

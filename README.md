@@ -865,15 +865,15 @@ parent does brings no second one, though the parent can still answer first. A ch
 waits on something a parent is not told of notifies you as it does without the setting, and
 a permission request that joins a question the parent has notifies as a permission request.
 A child that is waiting on you for a permission request when its parent stops having the
-question notifies you of the question then. A child with a notification of another of its
-questions still up notifies you of this one once that notification is gone, if the question
-is still open and the parent does not have it then. A parent that is in a later turn by then
-has the question again, and the child notifies you when that turn ends. The notification names
-the child's oldest open question, one with choices before any form.
+question notifies you of the question then. A child that has notified you of another of its
+questions, which is still open, notifies you of this one once that other question is answered,
+if this one is still open and the parent does not have it then. A parent that is in a later
+turn by then has the question again, and the child notifies you when that turn ends. The
+notification names the child's oldest open question, one with choices before any form.
 While the app has no reading of the parent's tracker, nothing changes. An app that starts
-again notifies of nothing at its first reading. At the next it notifies of a question whose
-parent no longer has it, which can repeat, once for each start of the app, a notification
-from before it quit.
+again notifies of nothing at its first reading. At the next it notifies of a question that
+its first reading took for the parent's and whose parent no longer has it, which can repeat,
+once for each start of the app, a notification from before it quit.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is

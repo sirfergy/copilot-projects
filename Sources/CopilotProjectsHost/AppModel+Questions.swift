@@ -112,8 +112,8 @@ extension AppModel {
         // since before the prompt has it too: it has not begun the turn the prompt starts. After, a parent in no
         // turn has given the form up, whatever the time of its last transition: a tracker that hears no event of
         // a turn ends it and leaves that time as it was. The first pass of an app that starts again leaves each
-        // form the app holds a record of with the parent: a prompt can be refused, or a turn end, while the app
-        // is not running.
+        // form whose record the send gave it with the parent: a prompt can be refused, or a turn end, while the
+        // app is not running.
         func parentHas(_ requestId: UUID) -> Bool {
             guard let sent = sentPullRequestsPrompts[requestId] else { return false }
             let receipt = activity.operationReceipts?.first { $0.operationId == requestId.uuidString }?.state
@@ -151,7 +151,8 @@ extension AppModel {
             // The send refuses a parent that waits itself or whose tracker takes no send now, after it has read
             // the parent's file. The app's reading tells that here, at every status pass, with no read. The first
             // pass of an app that starts again goes on all the same: the send tells it what the parent was sent,
-            // unless another prompt lies in the parent's file.
+            // unless another prompt lies in the parent's file. Like any pass it asks no more once the send has
+            // refused a form, so it leaves no form listed after that one with the parent.
             guard takesPrompts, launchScanPending || parent.status != .waiting && !parent.hasPendingInput
                 && activity.workflow.map({ $0.supports(.send, at: now) && $0.sendReady }) == true else { continue }
             // A form behind the prompt in the slot is sent at a later pass: it is on its way to the parent.

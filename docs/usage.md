@@ -617,8 +617,8 @@ posts none. The app uses the last list its tracker read, normally refreshed ever
 arming the first or stopping the last schedule shortly before then may not change that turn's
 banner. A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
-also within the same wait: at once, or, while a banner of another question of that session is
-still up, once that banner is gone; see [the README](../README.md#command-line-access).
+also within the same wait: at once, or, when the session has posted a banner of another question
+that is still open, once that other question is answered; see [the README](../README.md#command-line-access).
 A turn is complete when the tracker ends it, so one that starts and ends between two reads
 of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
