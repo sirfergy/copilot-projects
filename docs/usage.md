@@ -589,8 +589,9 @@ name, and clicking it focuses the originating session. A question's banner posts
 tracker lists it. A permission prompt's banner posts once the prompt has stayed up for a second,
 so one that is approved automatically posts nothing. Further prompts within the same wait post
 nothing, and neither does an aborted turn. A question that the session's parent session has, to
-answer it, is the exception to both: it posts no banner while the parent has it, and one once
-the parent no longer does; see [the README](../README.md#command-line-access).
+answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
+also within the same wait, unless the session is then waiting on you for something else; see
+[the README](../README.md#command-line-access).
 A turn is complete when the tracker ends it, so one
 that starts and ends between two reads of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
@@ -631,7 +632,9 @@ The elapsed-turn timer starts at the tracker's turn start and survives a relaunc
 snapshot on disk still shows the same request. Status is not saved: after a relaunch every
 session reads Idle until its tracker's next snapshot is read. A question or permission prompt
 that is already pending at that first read shows as Waiting and posts no banner, whether it was
-asked before the relaunch or while the app was closed.
+asked before the relaunch or while the app was closed. The exception is a question under a
+parent session that answers its children's questions: it can post a banner at a later read,
+once the parent no longer has it.
 
 The terminal footer and the Copilot CLI hooks are not read for status or for sending. Tune the
 process names the agent-process check looks for with `COPILOT_PROJECTS_AGENT_PROCESSES`

@@ -771,7 +771,7 @@ final class SessionQuestionsTests: XCTestCase {
 
         // The app starts again and holds the prompts only in its ledger. The parent's turn ended meanwhile, and
         // its tracker offers no send yet. The first pass of an app that starts notifies no one: it asks the
-        // send what the parent was sent, and leaves with the parent a question whose prompt was not refused.
+        // send what the parent was sent, and leaves each of those questions with the parent.
         try startApp([parent, child, second, third])
         model.launchScanPending = true
         try model.publishTracker(
@@ -779,10 +779,10 @@ final class SessionQuestionsTests: XCTestCase {
             sessionId: parent.id)
         XCTAssertEqual(status(child), .waiting)
         XCTAssertTrue(alerts.events.isEmpty)
-        // The next pass finds that the parent no longer has that question, and its session notifies. The
-        // other two workers asked the user before the app quit, and do not notify again.
+        // The next pass finds that the parent has none of them, and each session notifies. The other two
+        // workers notify once more: a prompt can also be refused while the app is not running.
         model.reconcileStatus(now: Date())
-        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id, second.id, third.id])
 
         // An app that starts with no reading of the parent, whose Copilot is gone or not, cannot tell what the
         // parent has. Its first pass carries each wait as the parent's, and the pass that finds the parent
@@ -799,6 +799,40 @@ final class SessionQuestionsTests: XCTestCase {
             model.setLiveAgentSessionsForTesting([child.id, second.id, third.id])
             model.reconcileStatus(now: Date())
             XCTAssertEqual(asks.compactMap(\.sessionId), [child.id, second.id, third.id])
+        }
+    }
+
+    func testAfterTheAppStartsAgainTheParentHasOnlyAQuestionWhosePromptItsTrackerWasHanded() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        try publish(child, forms: [form("asked")])
+        let ledger = root.appendingPathComponent("ledger.json")
+        let queued = try String(contentsOf: ledger, encoding: .utf8)
+        try takePrompt(parent)
+        /// The app starts again with the parent in its turn, and the pass after its first one runs.
+        func startAgain() throws {
+            try startApp([parent, child])
+            model.launchScanPending = true
+            try publish(parent)
+            XCTAssertTrue(alerts.events.isEmpty)
+            model.reconcileStatus(now: Date())
+        }
+        // The parent's tracker lists that it took the prompt, so the app's record of it says delivered: the
+        // parent has the question.
+        try startAgain()
+        XCTAssertTrue(alerts.events.isEmpty)
+        // An app that quit after it saved the prompt's record and before it handed the prompt over left the
+        // record pending. The record of a prompt the tracker rejected says so, also when the tracker no longer
+        // lists the receipt. The parent has neither question.
+        receipts[parent.id] = []
+        for state in ["pending", "rejected"] {
+            try queued.replacingOccurrences(of: "\"queued\"", with: "\"\(state)\"")
+                .write(to: ledger, atomically: true, encoding: .utf8)
+            try startAgain()
+            XCTAssertEqual(asks.compactMap(\.sessionId), [child.id], state)
         }
     }
 

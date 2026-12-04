@@ -109,15 +109,18 @@ extension AppModel {
         else { return launchScanPending || !has ? has : nil }
         // The parent has a form that its tracker was handed and did not refuse, until the parent's turn ends.
         // A parent that is idle since before the prompt has not begun the turn the prompt starts. That first
-        // pass leaves the end of the turn to the next pass too.
+        // pass leaves each form the app holds a record of with the parent: a prompt can be refused, or a turn
+        // end, while the app is not running.
         func parentHas(_ requestId: UUID) -> Bool {
             guard let sent = sentPullRequestsPrompts[requestId] else { return false }
             let refused = (activity.operationReceipts ?? []).contains {
                 $0.operationId == requestId.uuidString && ($0.state == .rejected || $0.state == .indeterminate)
             }
+            // An app that quit before it handed the prompt over left its record pending.
+            let handed = sent.state == .queued || sent.state == .delivered
             let sentAt = Int64(sent.createdAt.timeIntervalSince1970 * 1_000)
-            return !refused && (launchScanPending || activity.foregroundTurnActive
-                || activity.foregroundTransitionMilliseconds ?? 0 <= sentAt)
+            return launchScanPending || handed && !refused
+                && (activity.foregroundTurnActive || activity.foregroundTransitionMilliseconds ?? 0 <= sentAt)
         }
         // The parent's tracker takes one prompt at a time and keeps its file until its receipt. Asking
         // the send while the file is there writes the ledger and sends nothing.
