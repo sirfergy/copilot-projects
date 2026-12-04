@@ -61,7 +61,7 @@ final class TranscriptTurnViewTests: XCTestCase {
         )
     }
 
-    /// A streamed reply changes many times a second, and the turn's other messages do not.
+    /// While one reply streams, the turn's other messages do not change.
     func testAMessageIsRenderedAgainOnlyWhenItChanges() {
         let run = UUID().uuidString
         func streaming(_ reply: String) -> [TranscriptTurn] {
