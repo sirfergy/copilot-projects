@@ -7253,6 +7253,20 @@ test("a resume's model is not overwritten by the journal's older one", {
     "the journal's older model replaced the resume's");
 });
 
+test("without a journal the history's models are each applied once", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session) => {
+    session.history = [
+      logged("session.start", { selectedModel: "first" }),
+      logged("session.model_change", { newModel: "second" }),
+    ];
+  });
+  const models = runtime.activityWrites.map((write) => write.model?.name);
+  assert.ok(models.includes("second") && models.lastIndexOf("first") < models.indexOf("second"),
+    `an older model was published again after a newer one: ${models}`);
+});
+
 test("an unwritten resume more than a page back is read, with every agent's events", {
   concurrency: false,
 }, async (t) => {
@@ -7296,37 +7310,47 @@ test("close probes with an abort when the end of the log shows a turn that may b
   assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
 });
 
-test("the whole history rebuilds the transcript when the journal is lost while the end of the log is read", {
-  concurrency: false,
-}, async (t) => {
-  const runtime = await createRuntime(t);
-  pinCopilotHome(t, runtime);
-  // The next conversation's log: a turn, more events than a page holds, and a turn that is running.
-  const next = { ...runtime, copilotSessionId: uuid() };
-  const log = [
-    logged("user.message", { content: "first" }, { id: "first" }),
-    ...fillers(250, "assistant.turn_end"),
-    logged("user.message", { content: "last" }, { id: "last" }),
-    logged("assistant.turn_start", { turnId: "0" }),
-  ];
-  journalAndLog(runtime.session, next, log);
-  let wholeReads = 0;
-  runtime.session.getEvents = async () => (wholeReads += 1, log);
-  runtime.session.eventLog = async () => {
-    // The journal goes, and a poll finds that out, before the page is answered.
-    realRmSync(durableJournal(next), { force: true });
-    const reads = runtime.durableReadsFinished;
-    runtime.intervalCallback();
-    await waitFor(() => runtime.durableReadsFinished > reads, "the journal's first read did not end");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    return log;
-  };
-  runtime.session.sessionId = next.copilotSessionId;
-  await runtime.session.emit("session.start", { sessionId: next.copilotSessionId });
-  await waitFor(() => turnIds(runtime).join() === "first,last",
-    "the transcript was not rebuilt from the whole history");
-  assert.equal(wholeReads, 1);
-});
+for (const [name, second] of Object.entries({
+  "is read": (answer) => answer(),
+  "is not read to its end": () => { throw new Error("gone"); },
+})) {
+  test(`the whole history rebuilds the transcript when the journal is lost while the end of the log ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const runtime = await createRuntime(t);
+    pinCopilotHome(t, runtime);
+    // The next conversation's log: a turn, and a running one whose start is a page from each end.
+    const next = { ...runtime, copilotSessionId: uuid() };
+    const log = [
+      logged("user.message", { content: "first" }, { id: "first" }),
+      ...fillers(250, "assistant.turn_end"),
+      logged("user.message", { content: "last" }, { id: "last" }),
+      logged("assistant.turn_start", { turnId: "0" }),
+      ...fillers(250, "assistant.turn_end"),
+    ];
+    journalAndLog(runtime.session, next, log);
+    let wholeReads = 0;
+    runtime.session.getEvents = async () => (wholeReads += 1, log);
+    runtime.session.eventLog = async () => log;
+    const answer = runtime.session.eventLogTailHandler;
+    runtime.session.eventLogTailHandler = async (params) => {
+      if (params.cursor !== undefined) return second(() => answer(params));
+      // The journal goes, and a poll finds that out, before the first page is answered.
+      realRmSync(durableJournal(next), { force: true });
+      const reads = runtime.durableReadsFinished;
+      runtime.intervalCallback();
+      await waitFor(() => runtime.durableReadsFinished > reads, "the journal's first read did not end");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return answer(params);
+    };
+    runtime.session.sessionId = next.copilotSessionId;
+    await runtime.session.emit("session.start", { sessionId: next.copilotSessionId });
+    await waitFor(() => turnIds(runtime).join() === "first,last",
+      "the transcript was not rebuilt from the whole history");
+    assert.equal(wholeReads, 1);
+    assert.equal(runtime.session.eventLogTailCalls.length, 2);
+  });
+}
 
 // A tracker started on a journal that ends in a running turn, and on a log that adds what Copilot
 // has not written: by default a resume. `page` answers each read of the end of the log, and
@@ -7353,17 +7377,22 @@ async function startOnLogEnd(t, {
 }
 const morePages = (cursor) => ({ events: [], cursor, hasMore: true, cursorStatus: "ok" });
 
-for (const [name, page] of Object.entries({
+// What Copilot can answer in place of a page.
+const noPage = Object.entries({
   "is refused": () => { throw new Error("Method not found"); },
-  "has no events": async (_, answer) => ({ ...await answer(), events: undefined }),
-  "does not say whether more follow": async (_, answer) => ({ ...await answer(), hasMore: undefined }),
-  "has no cursor": async (_, answer) => ({ ...await answer(), cursor: undefined }),
-  "is of another log": async (_, answer) => ({ ...await answer(), cursorStatus: "expired" }),
-})) {
+  "has no events": (page) => ({ ...page, events: undefined }),
+  "does not say whether more follow": (page) => ({ ...page, hasMore: undefined }),
+  "has no cursor": (page) => ({ ...page, cursor: undefined }),
+  "is of another log": (page) => ({ ...page, cursorStatus: "expired" }),
+});
+
+for (const [name, spoiled] of noPage) {
   test(`a first page of the end of the log that ${name} leaves the whole history to be read`, {
     concurrency: false,
   }, async (t) => {
-    const { runtime, counts, resumeTurn } = await startOnLogEnd(t, { page });
+    const { runtime, counts, resumeTurn } = await startOnLogEnd(t, {
+      page: async (_, answer) => spoiled(await answer()),
+    });
     await waitFor(() => turnIds(runtime).includes(resumeTurn), "the resume was not read");
     assert.equal(counts.whole, 1);
   });
@@ -7374,23 +7403,18 @@ test("an entry of the end of the log that is no event is passed over", {
 }, async (t) => {
   const { runtime, counts, resumeTurn } = await startOnLogEnd(t, { page: async (_, answer) => {
     const page = await answer();
-    return { ...page, events: [null, ...page.events] };
+    // More could follow, so the page is searched for the turn start that ends the read.
+    return { ...page, events: [null, ...page.events], hasMore: true };
   } });
   await waitFor(() => turnIds(runtime).includes(resumeTurn), "the resume was not read");
   assert.equal(counts.whole, 0);
 });
 
-for (const [name, { second, calls = 2 }] of Object.entries({
-  "is refused": { second: () => { throw new Error("gone"); } },
-  "has no events": { second: () => ({ ...morePages("b:2"), events: undefined }) },
-  "does not say whether more follow": { second: () => ({ ...morePages("b:2"), hasMore: undefined }) },
-  "has no cursor": { second: () => morePages(undefined) },
-  "has the cursor it was asked with": { second: ({ cursor }) => morePages(cursor) },
-  "is of another log": { second: () => ({ ...morePages("b:2"), cursorStatus: "expired" }) },
-  "is the 25th without a root turn start": {
-    second: ({ cursor }) => morePages(`b:${Number(cursor.slice(2)) + 1}`), calls: 25,
-  },
-})) {
+for (const [name, second, calls = 2] of [
+  ...noPage.map(([name, spoiled]) => [name, () => spoiled(morePages("b:2"))]),
+  ["has the cursor it was asked with", ({ cursor }) => morePages(cursor)],
+  ["is the 25th without a root turn start", ({ cursor }) => morePages(`b:${Number(cursor.slice(2)) + 1}`), 25],
+]) {
   test(`a later page of the end of the log that ${name} leaves the history unread`, {
     concurrency: false,
   }, async (t) => {
@@ -7405,6 +7429,7 @@ for (const [name, { second, calls = 2 }] of Object.entries({
 test("no further page of the end of the log is asked for once its time is up", {
   concurrency: false,
 }, async (t) => {
+  t.after(() => { Date.now = originalDateNow; });
   const { runtime, counts } = await startOnLogEnd(t, { page: () => {
     const now = originalDateNow();
     Date.now = () => now + 5_000;
@@ -7444,7 +7469,6 @@ for (const [type, data] of Object.entries({
   "tool.execution_complete": { toolCallId: "call", success: true },
   "hook.start": { hookType: "userPromptTransformed" },
   "session.start": {},
-  "session.idle": {},
   "session.error": queryFailure,
   "session.task_complete": { summary: "done" },
 })) {
