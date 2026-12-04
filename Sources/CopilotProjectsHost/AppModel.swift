@@ -514,7 +514,7 @@ final class AppModel: ObservableObject {
     var elicitationNotificationTokens: [String: UUID] = [:]
     /// Question alerts that may still be showing, per session, so they can be
     /// withdrawn once their question is answered anywhere.
-    private var questionNotifications: [String: [PostedQuestionNotification]] = [:]
+    private(set) var questionNotifications: [String: [PostedQuestionNotification]] = [:]
     var budgetNotificationKeys: [String: String] = [:]
     private let isAppActive: @MainActor () -> Bool
     let agentActivityDirectory: URL
@@ -3162,8 +3162,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The session stopped waiting, so neither a permission nor a question
-    /// alert scheduled for that wait may still post.
+    /// The session no longer asks the user, because it stopped waiting or its parent
+    /// has all it waits on, so neither a permission nor a question alert scheduled
+    /// for that ask may still post.
     func cancelWaitingNotifications(sessionId: String) {
         permissionNotificationTokens[sessionId] = nil
         elicitationNotificationTokens[sessionId] = nil

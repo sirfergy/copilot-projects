@@ -72,8 +72,8 @@ public struct ControlResponse: Codable, Sendable {
 }
 
 public enum Wire {
-    /// A request of up to this many bytes, before the end of its line, always reaches the app. A longer one
-    /// may be dropped.
+    /// The app never drops a request of up to this many bytes, before the end of its line, for its size. It
+    /// may drop a longer one.
     public static let maximumRequestBytes = 64 * 1024
 
     /// Encodes a value to a single line of JSON terminated by `\n`.

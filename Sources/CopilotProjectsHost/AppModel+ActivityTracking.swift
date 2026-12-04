@@ -103,7 +103,20 @@ extension AppModel {
         let waiting = tracker.state != .gone
             && snapshot?.isFresh(at: now) == true && snapshot?.hasPendingInput == true
         session.status = waiting ? .waiting : tracker.status
-        if waiting, let snapshot { askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, now: now) }
+        // A wait asks the user for nothing while the session's parent has its questions.
+        let asked = previous == .waiting && !session.parentHasQuestions
+        var parentHasForms = false
+        if waiting, let snapshot {
+            // An alert whose question was answered is withdrawn first: the answer below goes by the alerts that
+            // stand. With no reading of the parent, the last answer stands.
+            dismissAnsweredQuestionNotifications(sessionId: sid, now: now)
+            parentHasForms = askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, live: live, now: now)
+                ?? session.parentHasQuestions
+            // A permission request is the user's.
+            session.parentHasQuestions = parentHasForms && snapshot.pendingPermissionRequestIds?.isEmpty != false
+        } else if session.status != .waiting {
+            session.parentHasQuestions = false
+        }
 
         // The elapsed timer's start marks a foreground turn in progress: the
         // tracker's own, not a working reading alone. On Nov 13 a schedule's turn
@@ -169,11 +182,13 @@ extension AppModel {
 
         let changed = session != projects[pi].sessions[si]
         if changed { projects[pi].sessions[si] = session }
-        if previous == .waiting, session.status != .waiting {
+        if asked, session.status != .waiting || session.parentHasQuestions {
             cancelWaitingNotifications(sessionId: sid)
-        } else if previous != .waiting, session.status == .waiting, !launchScanPending, let snapshot {
-            // The first prompt of a wait alerts; more within the same wait do not.
-            if snapshot.trackedUserInputs?.isEmpty == false
+        } else if !asked, session.status == .waiting, !session.parentHasQuestions, !launchScanPending,
+                  let snapshot {
+            // The first prompt a wait asks the user alerts; more while it goes on asking do not. A question
+            // the parent has is not that prompt: a permission request that joins it is.
+            if !parentHasForms, snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sid)
             } else if snapshot.pendingPermissionRequestIds?.isEmpty == false {
