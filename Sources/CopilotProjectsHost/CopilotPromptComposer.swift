@@ -426,7 +426,7 @@ struct ComposerSlashCommand: Identifiable, Equatable {
         let setting = argument.lowercased()
         if command == autopilot, ["on", "off"].contains(setting) { return (command, setting) }
         // Anything but a session id after /resume is for Copilot's own command.
-        if command == resume, !argument.isEmpty, UUID(uuidString: argument) == nil { return nil }
+        if command == resume, !argument.isEmpty, !CopilotSessionStore.isValidSessionId(argument) { return nil }
         return command.argument == nil && !argument.isEmpty ? nil : (command, argument)
     }
 

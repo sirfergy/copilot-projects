@@ -413,16 +413,42 @@ final class PullRequestsHostCommandTests: XCTestCase {
             XCTAssertEqual(model.selectedProjectId, "B")
             XCTAssertEqual(model.globalSelectedSessionId, tab)
 
-            // A session that a tab already has is shown, and nothing more is opened.
+            // A session that a tab already has is shown, and nothing more is opened. The app
+            // saves what it shows, so it shows the tab again after a restart.
             model.show(projectId: "A", sessionId: "a1")
             XCTAssertNil(resume(copilotId))
             XCTAssertEqual(model.globalSelectedSessionId, tab)
             XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(host.restart().globalSelectedSessionId, tab)
 
             // A session this Mac's Copilot has no record of opens nothing, and the composer is told why.
             XCTAssertEqual(resume(UUID().uuidString), "That Copilot session no longer exists.")
             XCTAssertEqual(host.launches().count, 1)
             XCTAssertEqual(model.project("B")?.sessions.map(\.id), ["b1", tab])
+        }
+    }
+
+    func testTheComposersResumeLeavesTheTabItWasTypedInOnScreenWhenTheNewTabCannotBeSaved() throws {
+        try withHost(projects: twoProjects) { host in
+            let model = host.model
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            let copilotId = try home.addSession(cwd: host.root.path, transcript: "")
+            try Data(#"{"records":[]}"#.utf8).write(to: host.root.appendingPathComponent("ledger.json"))
+            let resume = model.sessionPromptComposer(sessionId: "a1").resume
+
+            // The tab opens, but the app cannot save it. The composer is told so, and the tab
+            // it was typed in, where it says so, is still the one shown.
+            XCTAssertEqual(chmod(host.root.path, 0o500), 0)
+            let unsaved = resume(copilotId)
+            XCTAssertEqual(chmod(host.root.path, 0o700), 0)
+            XCTAssertEqual(unsaved, "Copilot Projects couldn’t save the session. Try again; it won’t open twice.")
+            let tab = try XCTUnwrap(host.launches().last?.id)
+            XCTAssertEqual(model.globalSelectedSessionId, "a1")
+
+            // Run again once it can be saved, the tab is shown and nothing more is opened.
+            XCTAssertNil(resume(copilotId))
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+            XCTAssertEqual(host.launches().count, 1)
         }
     }
 

@@ -2895,12 +2895,14 @@ extension AppModel {
         guard let location = locateIndex(sessionId) else { return "This session is no longer open" }
         let copilotId = copilotSessionId.lowercased()
         let name = CopilotSessionStore().record(for: copilotId)?.displayName
+        // The tab is selected here, once it is saved: a refusal is shown in the tab it was typed in.
         let response = resumePullRequestsSession(
             requestId: UUID(), projectId: projects[location.p].id, copilotSessionId: copilotId,
-            initialTitle: RemoteSessionSearchContract.sanitizedTitle(name) ?? "Copilot"
+            selectOnMac: false, initialTitle: RemoteSessionSearchContract.sanitizedTitle(name) ?? "Copilot"
         )
         guard let tab = response.text else { return response.error ?? "That Copilot session could not be resumed." }
         show(projectId: nil, sessionId: tab)
+        save()
         return nil
     }
 
