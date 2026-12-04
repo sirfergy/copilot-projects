@@ -9,8 +9,7 @@ final class TranscriptTurnViewTests: XCTestCase {
     private func turn(
         id: String = "turn-1",
         prompt: String = "Prompt",
-        replies: [(id: String, text: String)] = [],
-        error: TranscriptTurnError? = nil
+        replies: [(id: String, text: String)] = []
     ) -> TranscriptTurn {
         let start = Date(timeIntervalSince1970: 100)
         return TranscriptTurn(
@@ -19,7 +18,7 @@ final class TranscriptTurnViewTests: XCTestCase {
             assistantMessages: replies.map {
                 TranscriptAssistantMessage(id: $0.id, timestamp: start.addingTimeInterval(1), content: $0.text)
             },
-            tools: [], isAborted: false, error: error
+            tools: [], isAborted: false
         )
     }
 
