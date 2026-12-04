@@ -4050,14 +4050,13 @@ test("a form's entry holds the tool call that its request names", {
 });
 
 const QUESTION_TEXT_LIMIT = 16_384;
-const QUESTION_START_LEFT_OUT =
-  "(The start of this message is left out here. It is in the session's conversation.)\n\n";
+const QUESTION_START_LEFT_OUT = "(The start of this message is left out here. See the session for all of it.)\n\n";
 // What is left of the limit for a question's own text under that line.
 const QUESTION_END_BYTES = QUESTION_TEXT_LIMIT - Buffer.byteLength(QUESTION_START_LEFT_OUT);
 
-// A draft above the question that asks about it, 17,560 bytes in all, as the form seen on Dec 4 2026
-// held. `listed` is what the snapshot holds of it: as many whole lines of its end as fit under the line
-// that says its start is left out.
+// A draft above the question that asks about it: 17,560 bytes in all with the question the form seen on
+// Dec 4 2026 asked. `listed` is what the snapshot holds of it: as many whole lines of its end as fit
+// under the line that says its start is left out.
 function draftThenQuestion(ask = "Post this draft review?") {
   const lines = Array.from({ length: 247 }, (_, index) =>
     `${String(index).padStart(3, "0")}: ${"x".repeat(65)}\n`);
@@ -4139,20 +4138,30 @@ test("a question whose text is over the limit is listed with the end of it and e
   }
 });
 
-test("a question the terminal asks whose message is over the limit is listed with the end of it", {
+test("a question the terminal asks whose message is over the limit is listed with the end of it, without its default", {
   concurrency: false,
 }, async (t) => {
   const draft = draftThenQuestion();
-  const runtime = await createRuntime(t, (session, runtime) => {
-    writeDurableQuestion(runtime, { ...pendingURLQuestion(), message: draft.text });
-    session.questionEventHandler = async () => { throw new Error("event log unavailable"); };
-  });
-  await waitFor(() => runtime.session.questionEventCalls.length > 0, "cursor read was not attempted");
-  const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
-    "the terminal's question with a long message was not listed");
-  assert.equal(entry.requestId, "synthetic::durable-ask-user::call-url");
-  assert.equal(entry.mode, "terminal");
-  assert.equal(entry.message, draft.listed);
+  for (const [asked, listed, mode] of [
+    ["Post this draft review?", "Post this draft review?", "terminal-default"],
+    [draft.text, draft.listed, "terminal"],
+  ]) {
+    const runtime = await createRuntime(t, (session, runtime) => {
+      writeDurableQuestion(runtime, {
+        toolCallId: "call-post", message: asked,
+        requestedSchema: { properties: { post: { type: "boolean", default: true } } },
+      });
+      session.questionEventHandler = async () => { throw new Error("event log unavailable"); };
+    });
+    await waitFor(() => runtime.session.questionEventCalls.length > 0, "cursor read was not attempted");
+    const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
+      "the terminal's question was not listed");
+    assert.equal(entry.requestId, "synthetic::durable-ask-user::call-post");
+    assert.equal(entry.message, listed);
+    // The app sends the default only while the terminal shows the listed message.
+    assert.equal(entry.mode, mode);
+    assert.equal("schema" in entry, mode === "terminal-default");
+  }
 });
 
 async function listedQuestionTexts(t, texts) {

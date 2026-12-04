@@ -3086,14 +3086,14 @@ if (validSessionId && socketPath) {
         return typeof value === "string" ? Buffer.byteLength(value) : Infinity;
     }
 
-    // A question's text over its limit is listed with the end of it, where the
-    // question is asked, under a first line that says its start is left out.
-    // An entry dropped for its text left a form that held a 17,560-byte draft
-    // above its question with no card and no notification, and its session
-    // did not show as waiting. The cut is never inside a character, and is at
-    // the start of a line where one starts near it.
+    // A question's text over its limit is listed with the end of it, under a
+    // first line that says its start is left out. The end, because the form
+    // this was seen with asked its question below a 17,560-byte draft: dropped
+    // for its text, it had no card and no notification, and its session did
+    // not show as waiting. The cut is never inside a character, and is at the
+    // start of a line where one starts near it.
     const QUESTION_START_LEFT_OUT =
-        "(The start of this message is left out here. It is in the session's conversation.)\n\n";
+        "(The start of this message is left out here. See the session for all of it.)\n\n";
     const QUESTION_LINE_START_WITHIN_BYTES = 1_024;
 
     function questionTextWithinLimit(text, maximumBytes) {
@@ -3183,8 +3183,7 @@ if (validSessionId && socketPath) {
     }
 
     // Build a bounded elicitation record or return null to reject remote
-    // exposure (the terminal keeps handling it). A message over its limit is
-    // listed with its end (questionTextWithinLimit). The requestedSchema is passed
+    // exposure (the terminal keeps handling it). The requestedSchema is passed
     // through verbatim within a byte budget so the client renders exactly what
     // the agent asked, plus the reserved `x-copilot-projects-property-order`
     // key (see withElicitationPropertyOrder); oversized/complex schemas fall
@@ -3593,10 +3592,13 @@ if (validSessionId && socketPath) {
         if (lastLiveQuestionAt && requestedAt <= lastLiveQuestionAt) {
             return null;
         }
-        const schema = durableAskUserBooleanSchema(event);
+        const listed = questionTextWithinLimit(message, MAX_ELICITATION_MESSAGE_BYTES);
+        // The app sends the terminal's default only while the terminal shows
+        // the listed message, and it never shows a shortened one's first line.
+        const schema = listed === message ? durableAskUserBooleanSchema(event) : null;
         return {
             requestId: DURABLE_ASK_USER_PREFIX + toolCallId,
-            message: questionTextWithinLimit(message, MAX_ELICITATION_MESSAGE_BYTES),
+            message: listed,
             mode: schema ? "terminal-default" : "terminal",
             ...(schema ? { schema } : {}),
             elicitationSource: "durable-ask-user",

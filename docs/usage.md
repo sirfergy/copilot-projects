@@ -287,8 +287,9 @@ checks `email`, `uri`, `date` and `date-time`, and accepts any text for another.
 app checks every answer against the agent's schema. A question that asks you to open
 a link, and one the terminal is asking with a default answer, have their own controls
 on the card. A question whose schema is outside that subset is answered in the terminal.
-A question whose text is longer than 16,384 bytes is shown with the end of that text, where
-it asks, under a first line that says the start is left out; its choices and fields are whole.
+A question whose text is longer than 16,384 bytes is shown with the end of that text, under
+a first line that says the start is left out; its choices and fields are whole. One that the
+terminal is asking is then shown without its default answer.
 
 An optional offline integration test exercises the installed CLI/SDK pair against
 a loopback model fixture, without real model requests:
