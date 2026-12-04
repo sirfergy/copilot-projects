@@ -4452,6 +4452,8 @@ if (validSessionId && socketPath) {
         if (typeof id !== "string" || id.length === 0) return true;
         if (transcriptEventIds.has(id)) return false;
         transcriptEventIds.add(id);
+        // Read once is read for good, whatever a replaced journal forgets.
+        if (id === liveRequestStartId) liveRequestStartId = null;
         while (transcriptEventIds.size > MAX_TRANSCRIPT_EVENT_IDS) {
             transcriptEventIds.delete(transcriptEventIds.values().next().value);
         }
@@ -4605,8 +4607,6 @@ if (validSessionId && socketPath) {
     function processTranscriptEvent(event, live) {
         if (event.agentId) return;
         if (!rememberTranscriptEvent(event)) return;
-        // Read once is read for good, whatever a replaced journal forgets.
-        if (event.id === liveRequestStartId) liveRequestStartId = null;
         if (event.type === "hook.start"
                 && PROMPT_HOOK_TYPES.has(event.data?.hookType)) {
             transcriptPromptPhase = true;
