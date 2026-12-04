@@ -86,6 +86,7 @@ public struct TranscriptTurnView<ImageContent: View>: View {
                     RoundedRectangle(cornerRadius: 9)
                         .fill(StudioStyle.message)
                 )
+                .id(pendingMode != nil ? TranscriptMessageID.pending(message: turn.id) : .user(turn: turn.id))
         }
 
         ForEach(turn.images?.filter { $0.isPromptAttachment == true } ?? [], id: \.placeID) { ref in
@@ -94,13 +95,14 @@ public struct TranscriptTurnView<ImageContent: View>: View {
 
         if !turn.nonEmptyReasoningSteps.isEmpty {
             TranscriptReasoningView(
+                turnID: turn.id,
                 steps: turn.nonEmptyReasoningSteps,
                 summaryLabel: turn.reasoningSummaryLabel,
                 latestHeading: turn.latestReasoningHeading
             )
         }
 
-        ForEach(turn.timelineItems(includingBlankAssistantMessages: true)) { item in
+        ForEach(turn.timelineItems()) { item in
             switch item {
             case .assistant(let message):
                 VStack(alignment: .leading, spacing: 5) {
@@ -111,6 +113,7 @@ public struct TranscriptTurnView<ImageContent: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6)
+                .id(TranscriptMessageID.assistant(turn: turn.id, message: message.id))
             case .image(let ref):
                 image(ref)
             }
@@ -129,10 +132,22 @@ public struct TranscriptTurnView<ImageContent: View>: View {
         }
     }
 
+    /// A message, compared by its text: while one message streams, the turn's others are not
+    /// rendered again.
     private func transcriptText(_ text: String) -> some View {
         MarkdownText(text: text)
+            .equatable()
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// A message's identity among all the messages its container shows. A message id can recur in
+/// another turn, so each is told apart by its turn as well.
+enum TranscriptMessageID: Hashable {
+    case user(turn: String)
+    case pending(message: String)
+    case assistant(turn: String, message: String)
+    case thinking(turn: String, index: Int)
 }
 
 private extension TranscriptImageRef {
@@ -193,6 +208,7 @@ private struct TranscriptDisclosureSection<Badge: View, Content: View>: View {
 }
 
 private struct TranscriptReasoningView: View {
+    let turnID: String
     let steps: [String]
     let summaryLabel: String
     let latestHeading: String?
@@ -211,9 +227,11 @@ private struct TranscriptReasoningView: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     if index > 0 { Divider() }
                     MarkdownText(text: step)
+                        .equatable()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .font(.callout)
                         .foregroundStyle(StudioStyle.secondaryText)
+                        .id(TranscriptMessageID.thinking(turn: turnID, index: index))
                 }
             }
         }
@@ -241,18 +259,28 @@ private struct TranscriptTurnFailure: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("transcript-failure")
     }
 }
 
-/// How a turn's tools are summarized, in the line that opens them and to VoiceOver.
+/// How a turn's tools are named: in the line that opens them, to VoiceOver, and each in its row.
 enum TranscriptTools {
-    fileprivate static let pathToolNames: Set<String> = ["view", "edit", "create"]
+    private static let pathToolNames: Set<String> = ["view", "edit", "create"]
+
+    /// What a tool's row shows. Its title, or its name when it has no title. Before that its
+    /// name, unless the title already says it. A path is cut in the middle, so its file name stays.
+    static func row(for tool: TranscriptTool) -> (name: String?, title: String, truncation: Text.TruncationMode) {
+        let title = tool.title.isEmpty ? tool.name : tool.title
+        let titleSaysName = tool.name.caseInsensitiveCompare(title) == .orderedSame
+        let isPath = pathToolNames.contains(tool.name) || (title.contains("/") && !title.contains(" "))
+        return (tool.name.isEmpty || titleSaysName ? nil : tool.name, title, isPath ? .middle : .tail)
+    }
 
     static func previewText(for tools: [TranscriptTool]) -> String {
         var counts: [String: Int] = [:]
         var names: [String] = []
         for tool in tools {
-            let name = tool.name.isEmpty ? "tool" : tool.name
+            let name = [tool.name, tool.title].first { !$0.isEmpty } ?? "tool"
             if counts[name] == nil { names.append(name) }
             counts[name, default: 0] += 1
         }
@@ -326,21 +354,22 @@ private struct TranscriptToolsSection<ImageContent: View>: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(tools) { tool in
                     let status = status(for: tool)
+                    let row = TranscriptTools.row(for: tool)
                     HStack(spacing: 7) {
                         Image(systemName: status.icon)
                             .foregroundStyle(status.color)
                             .accessibilityLabel(status.label)
-                        if !tool.name.isEmpty, tool.title != tool.name {
-                            Text(tool.name)
+                        if let name = row.name {
+                            Text(name)
                                 .fontWeight(.light)
                                 .foregroundStyle(StudioStyle.secondaryText.opacity(0.75))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         }
-                        Text(tool.title)
+                        Text(row.title)
                             .foregroundStyle(StudioStyle.secondaryText)
                             .lineLimit(1)
-                            .truncationMode(TranscriptTools.pathToolNames.contains(tool.name) ? .middle : .tail)
+                            .truncationMode(row.truncation)
                         Spacer(minLength: 0)
                     }
                     .font(.caption)
