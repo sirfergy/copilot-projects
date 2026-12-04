@@ -258,8 +258,8 @@ private struct TranscriptReasoningView: View {
     }
 }
 
-/// The CLI's own failure text. It can be selected, or copied whole from the box's menu, so its
-/// request ID can be shared.
+/// The CLI's own failure text. It can be copied whole from the box's menu, so its request ID
+/// can be shared.
 private struct TranscriptTurnFailure: View {
     let error: TranscriptTurnError
 

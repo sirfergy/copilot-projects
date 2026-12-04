@@ -194,7 +194,6 @@ final class TranscriptTurnViewTests: XCTestCase {
             pasteboard.clearContents()
             if let saved { pasteboard.setString(saved, forType: .string) }
         }
-        // The box's padding is 10 points, and the message's last line begins above it.
         for point in [NSPoint(x: 5, y: 5), NSPoint(x: 150, y: 20)] {
             let click = try mouseEvent(.rightMouseDown, at: point, in: window)
             var view = host.hitTest(point)
