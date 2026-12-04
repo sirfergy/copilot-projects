@@ -503,12 +503,17 @@ final class WorkspaceLayoutTests: XCTestCase {
             movePointer(to: splitDividerPoint)
             XCTAssertEqual(NSCursor.current, .resizeLeftRight)
 
-            // In full-width transcript mode, the covered terminal area uses the arrow cursor.
+            // In full-width transcript mode, the covered terminal area uses the arrow cursor. The
+            // point is above the turn, where the transcript has no text: a fixed point sat 8 pt
+            // above the prompt's text, and was on it once the turn below grew by 20 pt.
             UserDefaults.standard.set(true, forKey: TranscriptDrawer.fullWidthTranscriptKey)
             try await settle(window)
             window.displayIfNeeded()
+            let topOfText = try XCTUnwrap(
+                findViews(MarkdownSelectableTextView.self, in: root).map { $0.convert($0.bounds, to: nil).maxY }.max()
+            )
             NSCursor.iBeam.set()
-            movePointer(to: NSPoint(x: 420, y: 300))
+            movePointer(to: NSPoint(x: 420, y: topOfText + 40))
             XCTAssertEqual(NSCursor.current, .arrow)
         }
     }

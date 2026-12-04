@@ -8,17 +8,19 @@ import CopilotProjectsProtocol
 final class TranscriptTurnViewTests: XCTestCase {
     private func turn(
         id: String = "turn-1",
+        kind: String = "foreground",
         prompt: String = "Prompt",
-        replies: [(id: String, text: String)] = []
+        replies: [(id: String, text: String)] = [],
+        error: TranscriptTurnError? = nil
     ) -> TranscriptTurn {
         let start = Date(timeIntervalSince1970: 100)
         return TranscriptTurn(
-            id: id, startedAt: start, endedAt: start.addingTimeInterval(60), kind: "foreground",
+            id: id, startedAt: start, endedAt: start.addingTimeInterval(60), kind: kind,
             userContent: prompt,
             assistantMessages: replies.map {
                 TranscriptAssistantMessage(id: $0.id, timestamp: start.addingTimeInterval(1), content: $0.text)
             },
-            tools: [], isAborted: false
+            tools: [], isAborted: false, error: error
         )
     }
 
@@ -111,14 +113,12 @@ final class TranscriptTurnViewTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
             }
         }
-        func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
-            ((view as? V).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-        }
         func secondReplyIsOnScreen() throws -> Bool {
-            let scrollView = try XCTUnwrap(views(NSScrollView.self, in: host).first)
             let reply = try XCTUnwrap(
-                views(NSTextView.self, in: host).first { $0.string == "The second turn's reply." }
+                MarkdownSelectableTextView.peerSelectableTextViews(in: host)
+                    .first { $0.string == "The second turn's reply." }
             )
+            let scrollView = try XCTUnwrap(reply.enclosingScrollView)
             return reply.convert(reply.bounds, to: scrollView).intersects(scrollView.bounds)
         }
 
@@ -127,5 +127,92 @@ final class TranscriptTurnViewTests: XCTestCase {
         try XCTUnwrap(reader.proxy).scrollTo(TranscriptMessageID.assistant(turn: "turn-2", message: "m"), anchor: .top)
         pump()
         XCTAssertTrue(try secondReplyIsOnScreen())
+    }
+
+    /// A window as large as the turns in it, so its bottom edge is the last piece's.
+    private func window(showing turns: [TranscriptTurn]) -> (NSWindow, NSView) {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: stack(turns))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: -18_000, y: -18_000), size: host.frame.size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        return (window, host)
+    }
+
+    private func pump(_ host: NSView) {
+        for _ in 0..<8 {
+            CFRunLoopRunInMode(.defaultMode, 0, false)
+            host.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: type == .leftMouseUp ? 0 : 1
+        ))
+    }
+
+    func testAScheduledOrAutomatedPromptIsFoldedUntilItsLineIsPressed() throws {
+        let long = String(repeating: "Check the build and say what failed. ", count: 40)
+        func height(_ kind: String, _ prompt: String) -> CGFloat {
+            NSHostingView(rootView: stack([turn(kind: kind, prompt: prompt)])).fittingSize.height
+        }
+        for kind in ["scheduled", "automated"] {
+            XCTAssertLessThan(height(kind, long), height("foreground", long) - 100, kind)
+            XCTAssertEqual(height(kind, long), height(kind, "Go"), accuracy: 0.5, kind)
+        }
+
+        // The folded prompt's line is the window's bottom edge.
+        let (window, host) = window(showing: [turn(kind: "scheduled", prompt: long)])
+        defer { window.close() }
+        func promptIsShown() -> Bool {
+            MarkdownSelectableTextView.peerSelectableTextViews(in: host)
+                .contains { $0.string.hasPrefix("Check the build") }
+        }
+        pump(host)
+        XCTAssertFalse(promptIsShown())
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try mouseEvent(type, at: NSPoint(x: 60, y: 8), in: window))
+        }
+        pump(host)
+        XCTAssertTrue(promptIsShown())
+    }
+
+    /// The failure's box is the window's bottom edge, and its menu copies the CLI's whole message.
+    func testAFailureCanBeCopiedFromItsMenu() throws {
+        let message = "Request failed with status 500. Request ID: 00000-f8812d43"
+        let failed = turn(prompt: "", error: TranscriptTurnError(
+            message: message, timestamp: Date(timeIntervalSince1970: 130)
+        ))
+        let (window, host) = window(showing: [failed])
+        defer { window.close() }
+        pump(host)
+
+        let corner = NSPoint(x: 5, y: 5)
+        let click = try mouseEvent(.rightMouseDown, at: corner, in: window)
+        var view = host.hitTest(corner)
+        var menu: NSMenu?
+        while menu == nil, let candidate = view {
+            menu = candidate.menu(for: click)
+            view = candidate.superview
+        }
+        let copy = try XCTUnwrap(menu?.items.firstIndex { $0.title == "Copy" })
+
+        let pasteboard = NSPasteboard.general
+        let saved = pasteboard.string(forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if let saved { pasteboard.setString(saved, forType: .string) }
+        }
+        pasteboard.clearContents()
+        menu?.performActionForItem(at: copy)
+        XCTAssertEqual(pasteboard.string(forType: .string), message)
     }
 }

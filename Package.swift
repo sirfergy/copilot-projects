@@ -16,6 +16,7 @@ let package = Package(
         .executable(name: "copilot-pull-requests", targets: ["copilot-pull-requests"]),
         .executable(name: "copilot-notifications", targets: ["copilot-notifications"]),
         .library(name: "CopilotProjectsUI", targets: ["CopilotProjectsUI"]),
+        .library(name: "CopilotProjectsStyle", targets: ["CopilotProjectsStyle"]),
         .library(
             name: "CopilotProjectsProtocol",
             targets: ["CopilotProjectsProtocol"]
