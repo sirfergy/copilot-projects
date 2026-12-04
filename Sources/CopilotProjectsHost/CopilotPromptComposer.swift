@@ -922,7 +922,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
             guard !isSending else { return }
             let draft = prompt
             // On its own, /autopilot asks for off when the session shows autopilot and for on
-            // otherwise, so the command run twice asks for the same mode.
+            // otherwise, so a repeat before the shown mode changes asks for the same mode.
             let setting = command == .autopilot && argument.isEmpty ? (showsAutopilot() ? "off" : "on") : argument
             isSending = true
             statusMessage = "Waiting for Copilot to confirm..."
@@ -936,6 +936,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
             let queued = command == .autopilot ? "Copilot queued \(command.command) \(setting)." : nil
             statusMessage = result.state == .applied ? queued : result.message ?? refused
             if result.state == .applied, prompt == draft { prompt = "" }
+            // An unknown outcome leaves the draft to be run again, and by then the session may show
+            // the mode this run asked for. The draft becomes the command that says which way.
+            if result.state == .indeterminate, command == .autopilot, prompt == draft {
+                prompt = "\(command.command) \(setting)"
+            }
             return
         }
         syncConversationEpoch(operation.conversationEpoch)
