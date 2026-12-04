@@ -635,7 +635,7 @@ final class SessionQuestionsTests: XCTestCase {
         notifies(workers[1])
 
         // While the app has no reading of the parent, the last answer stands. For a wait that begins then
-        // the answer is that the parent has nothing, whatever it had of an earlier wait.
+        // with another question the answer is that the parent has nothing, whatever it had of an earlier wait.
         try ask(workers[2])
         try ask(workers[3])
         try publish(workers[3])
@@ -644,6 +644,11 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.count, 2)
         try publish(workers[3], forms: [form("again")])
         notifies(workers[3])
+        // A wait that was interrupted and resumes with the same question is not one that begins: with no
+        // reading of the parent, that question stays with the parent.
+        try publish(workers[2])
+        try publish(workers[2], forms: [form(workers[2].id)])
+        XCTAssertEqual(asks.count, 3)
         // A parent whose Copilot is gone has no question.
         model.setLiveAgentSessionsForTesting(Set(workers.map(\.id)))
         model.reconcileStatus(now: Date())

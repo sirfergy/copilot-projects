@@ -72,8 +72,9 @@ struct Session: Identifiable, Codable, Equatable {
     /// wait. The id of a form that is no longer listed counts for nothing.
     var parentHeldForms: Set<String> = []
     /// The session's parent has every question the session asks, and there is one, the session lists no
-    /// permission request and no alert of a question of its own stands, so its wait has nothing to alert
-    /// the user of. Written at each status pass of a wait, and read only of a wait that goes on.
+    /// permission request and no alert of a question of its own stands, so its wait has no question and no
+    /// permission request to alert the user of. Written at each status pass of a wait, and read only of
+    /// a wait that goes on.
     var parentHasQuestions = false
     var hasUnread: Bool = false {
         didSet { if hasUnread { unreadMarker = UUID().uuidString } }
