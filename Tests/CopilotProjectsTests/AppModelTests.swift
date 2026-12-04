@@ -105,6 +105,7 @@ final class AppModelTests: XCTestCase {
                 model.detachAllClients()
             }
             model.projects[0].sessions[1].agentActivity = activity
+            model.projects[0].sessions[1].pullRequestsAreSet = true
 
             XCTAssertFalse(model.canReopenClosedSession)
             XCTAssertTrue(model.destroySession(projectId: project.id, sessionId: middle.id))
@@ -126,6 +127,7 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(reopened.cwd, root.path)
             XCTAssertEqual(reopened.hostId, "woodhaven")
             XCTAssertEqual(reopened.pullRequestKeys, ["github/copilot-projects#42"])
+            XCTAssertTrue(reopened.pullRequestsAreSet, "A session whose pull requests were set stays so")
             XCTAssertEqual(reopened.parentSessionId, parent.id)
             XCTAssertEqual(
                 reopened.creationFingerprint,
@@ -1545,10 +1547,10 @@ final class AppModelTests: XCTestCase {
     func testSetPullRequestsCommandNamesASessionsPullRequestsAndWinsOverCollectedOnes() throws {
         XCTAssertTrue(CLIMain.isCommand("set-pull-requests"))
         try withTempStateDirectory { root in
-            let prompt = "Read https://github.com/octocat/hello-world/pull/1"
+            let url = "https://github.com/octocat/hello-world/pull"
             let project = Project(id: "p1", name: "Alpha", cwd: root.path, sessions: [
-                Session(id: "marked", title: "Copilot", cwd: root.path, startingPrompt: prompt),
-                Session(id: "unmarked", title: "Copilot", cwd: root.path, startingPrompt: prompt),
+                Session(id: "set", title: "Copilot", cwd: root.path, startingPrompt: "Read \(url)/1"),
+                Session(id: "collected", title: "Copilot", cwd: root.path, startingPrompt: "Read \(url)/1"),
             ])
             let repository = StateRepository(path: root.appendingPathComponent("state.json"))
             try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
@@ -1559,9 +1561,11 @@ final class AppModelTests: XCTestCase {
                 resumeMarkerDirectory: root,
                 kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
             )
-            @MainActor func run(_ text: String, add: Bool = false) -> ControlResponse {
+            // A key an earlier launch could not verify, and hides.
+            model.projects[0].sessions[0].pendingLedgerPullRequestKeys = ["octocat/hello-world#8"]
+            @MainActor func run(_ text: String, add: Bool = false, on sessionId: String = "set") -> ControlResponse {
                 var request = ControlRequest(command: "set-pull-requests")
-                request.sessionId = "marked"
+                request.sessionId = sessionId
                 request.text = text
                 request.action = add ? "add" : nil
                 return model.handle(request)
@@ -1573,52 +1577,49 @@ final class AppModelTests: XCTestCase {
             let three = two + ["octocat/hello-world#4"]
 
             // Exactly those named, as a URL or as owner/repo#N, in place of what was collected.
-            XCTAssertEqual(shown("marked"), ["octocat/hello-world#1"])
+            XCTAssertEqual(shown("set"), ["octocat/hello-world#1"])
             XCTAssertEqual(
                 run("https://github.com/Octocat/Hello-World/pull/2 octocat/hello-world#3").text,
                 two.joined(separator: "\n")
             )
-            XCTAssertEqual(shown("marked"), two)
+            XCTAssertEqual(shown("set"), two)
 
-            // --add keeps what the session has. Past the limit, and for what is not a pull
-            // request, the command is refused and nothing changes.
+            // --add keeps what the session has. Past the limit, and for a name that is not one
+            // pull request, the command is refused and nothing changes.
             XCTAssertTrue(run("octocat/hello-world#4", add: true).ok)
-            XCTAssertEqual(shown("marked"), three)
+            XCTAssertEqual(shown("set"), three)
             XCTAssertEqual(run("octocat/hello-world#5", add: true).error, "a session has at most 3 pull requests")
-            XCTAssertEqual(run("octocat/hello-world#6 not-a-pull-request").code, "bad-request")
-            XCTAssertEqual(shown("marked"), three)
-
-            // What the tracker collects reaches only a session whose pull requests were not set.
-            let now = Date(timeIntervalSince1970: 1_788_000_010)
-            let activity = AgentActivitySnapshot(
-                schemaVersion: 1,
-                updatedAt: Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(now),
-                foregroundTurnActive: false,
-                scheduledTurnActive: false,
-                activeSubagents: [],
-                schedules: [],
-                idleGeneration: 0,
-                lastIdleAborted: false,
-                lastIdleTurnKind: nil,
-                error: nil,
-                pullRequestKeys: [Session.activityPullRequestPolicyToken, "octocat/hello-world#9"]
-            )
-            for sessionId in ["marked", "unmarked"] {
-                try JSONEncoder().encode(activity).write(
-                    to: root.appendingPathComponent("\(sessionId).agent-activity.json"), options: .atomic)
+            for refused in ["octocat/hello-world#6 not-a-pull-request", "\(url)/6,\(url)/7"] {
+                XCTAssertEqual(run(refused).code, "bad-request", refused)
             }
-            model.refreshAgentActivitySnapshots(now: now)
+            XCTAssertEqual(shown("set"), three)
+
+            // The hidden key does not come back at a later launch, when the title has come to name it.
+            var relaunched = model.projects[0].sessions[0]
+            relaunched.title = "Review octocat/hello-world#8"
+            relaunched.sanitizePersistedPullRequestKeys()
+            XCTAssertEqual(relaunched.pullRequestKeys, three)
+
+            // What the tracker collects reaches only a session whose pull requests were not set,
+            // and --add keeps what such a session shows.
+            for sessionId in ["set", "collected"] {
+                var activity = AgentActivitySnapshot.tracker(processing: false, owner: UUID().uuidString.lowercased())
+                activity.pullRequestKeys = [Session.activityPullRequestPolicyToken, "octocat/hello-world#9"]
+                try model.publishTracker(activity, sessionId: sessionId)
+            }
             XCTAssertEqual(model.projects[0].sessions[0].pullRequestKeys, three)
-            XCTAssertEqual(shown("marked"), three)
-            XCTAssertEqual(shown("unmarked"), ["octocat/hello-world#9", "octocat/hello-world#1"])
+            XCTAssertEqual(shown("set"), three)
+            XCTAssertEqual(shown("collected"), ["octocat/hello-world#9", "octocat/hello-world#1"])
+            XCTAssertTrue(run("octocat/hello-world#7", add: true, on: "collected").ok)
+            XCTAssertEqual(shown("collected"), ["octocat/hello-world#9", "octocat/hello-world#1", "octocat/hello-world#7"])
 
             // A session with none named has none, and the mark is saved with it.
             XCTAssertTrue(run("").ok)
-            XCTAssertEqual(shown("marked"), [])
+            XCTAssertEqual(shown("set"), [])
             guard case .loaded(let saved) = repository.load() else { return XCTFail("Expected saved state to load") }
             XCTAssertEqual(saved.projects[0].sessions[0].effectivePullRequestKeys, [])
 
-            // The command line sends the names, --add and the session it runs in.
+            // The command line sends every name in the order given, --add and the session it runs in.
             let socketPath = root.appendingPathComponent("control.sock").path
             var received: [ControlRequest] = []
             let server = ControlServer(socketPath: socketPath) { request in
@@ -1627,21 +1628,21 @@ final class AppModelTests: XCTestCase {
             }
             XCTAssertTrue(server.start())
             defer { server.stop() }
-            let environment = ["COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "marked"]
+            let environment = ["COPILOT_PROJECTS_SOCKET": socketPath, "COPILOT_PROJECTS_SESSION": "set"]
             XCTAssertEqual(CLIMain.run(
-                ["set-pull-requests", "--add", "octocat/hello-world#7", "https://github.com/octocat/hello-world/pull/8"],
-                environment: environment), 0)
+                ["set-pull-requests", "--add", "octocat/hello-world#7", "--add", "\(url)/8"], environment: environment), 0)
             XCTAssertEqual(received.last?.command, "set-pull-requests")
-            XCTAssertEqual(received.last?.sessionId, "marked")
+            XCTAssertEqual(received.last?.sessionId, "set")
             XCTAssertEqual(received.last?.action, "add")
-            XCTAssertEqual(received.last?.text, "octocat/hello-world#7 https://github.com/octocat/hello-world/pull/8")
+            XCTAssertEqual(received.last?.text, "octocat/hello-world#7 \(url)/8")
             XCTAssertEqual(CLIMain.run(["set-pull-requests"], environment: environment), 0)
             XCTAssertNil(received.last?.action)
             XCTAssertEqual(received.last?.text, "")
 
-            // A flag the command does not take is refused: a mistyped --add would name nothing.
-            XCTAssertEqual(
-                CLIMain.run(["set-pull-requests", "--ad", "octocat/hello-world#7"], environment: environment), 2)
+            // A flag the command does not take, or an empty name, is refused: either would name nothing.
+            for refused in [["--ad", "octocat/hello-world#7"], [""]] {
+                XCTAssertEqual(CLIMain.run(["set-pull-requests"] + refused, environment: environment), 2, "\(refused)")
+            }
             XCTAssertEqual(received.count, 2)
         }
     }
