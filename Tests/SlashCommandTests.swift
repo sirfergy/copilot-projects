@@ -632,6 +632,59 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertNil(served())
     }
 
+    func testResumeOpensASessionByItsIdOrFindSessionAndAsksNoTracker() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let typed = f.terminal(for: f.session)
+        let composer = f.composer
+        // What the composer asks the app for, and the app's answer to it.
+        var asked: [String] = []
+        var refusal: String?
+        var findSessionOpened = 0
+        composer.resume = { asked.append($0); return refusal }
+        composer.findSession = { findSessionOpened += 1 }
+        let id = UUID().uuidString
+
+        // With a session id, Run asks the app to open that session, whatever Copilot is doing here.
+        f.model.setStatus(.running, sessionId: f.session.id)
+        composer.prompt = " /Resume \(id)\n"
+        XCTAssertTrue(composer.canSend(workflow: f.workflow, operation: f.operation))
+        await f.submit()
+        XCTAssertEqual(asked, [id])
+        XCTAssertNil(composer.statusMessage)
+        XCTAssertEqual(composer.prompt, "")
+
+        // A session the app cannot open keeps the draft, and the composer says why.
+        refusal = "That Copilot session no longer exists."
+        composer.prompt = "/resume \(id)"
+        await f.submit()
+        XCTAssertEqual(asked, [id, id])
+        XCTAssertEqual(composer.statusMessage, refusal)
+        XCTAssertEqual(composer.prompt, "/resume \(id)")
+
+        // On its own it opens Find Session.
+        composer.prompt = "/resume"
+        XCTAssertTrue(composer.canSend(workflow: f.workflow, operation: f.operation))
+        await f.submit()
+        XCTAssertEqual(findSessionOpened, 1)
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertNil(composer.statusMessage)
+        XCTAssertEqual(composer.prompt, "")
+
+        // None of that went to Copilot as a message, asked its tracker to restart, or was typed.
+        XCTAssertEqual(f.sent.count, 0)
+        let restartRequested = await f.restartRequested(of: f.session)
+        XCTAssertFalse(restartRequested)
+        XCTAssertFalse(typed().contains("/resume"))
+
+        // Anything else after it is Copilot's own command, and goes as a message as before.
+        composer.prompt = "/resume my session"
+        await f.submit()
+        XCTAssertEqual(f.sent.map(\.prompt), ["/resume my session"])
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/resu").map(\.title), ["/resume <session id>"])
+    }
+
     func testRenameTakesTheRestOfItsLineAsTheNameAndIsNeverAMessage() {
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/ren").map(\.title), ["/rename <new name>"])
         XCTAssertEqual(ComposerSlashCommand.rename.completion, "/rename ")
@@ -648,8 +701,10 @@ final class SlashCommandTests: XCTestCase {
     }
 
     func testSuggestionsAreOfferedWhileTheDraftCouldStillBecomeTheCommand() {
-        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/").map(\.command), ["/restart", "/rename", "/autopilot"])
-        XCTAssertEqual(ComposerSlashCommand.suggestions(for: " /RES").map(\.command), ["/restart"])
+        XCTAssertEqual(
+            ComposerSlashCommand.suggestions(for: "/").map(\.command), ["/restart", "/rename", "/autopilot", "/resume"]
+        )
+        XCTAssertEqual(ComposerSlashCommand.suggestions(for: " /RES").map(\.command), ["/restart", "/resume"])
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/restart").map(\.summary), [
             "Restart Copilot and preserve this session",
         ])

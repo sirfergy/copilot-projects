@@ -200,6 +200,14 @@ final class WorkspaceInputControllerTests: XCTestCase {
         }
     }
 
+    func testTheComposersResumeOnItsOwnOpensFindSession() throws {
+        try withWorkspace { model, input, sessions in
+            XCTAssertNil(input.sessionFinder)
+            model.sessionPromptComposer(sessionId: sessions[0].id).findSession()
+            XCTAssertNotNil(input.sessionFinder)
+        }
+    }
+
     func testOpeningASessionInAnotherProjectLeavesThatProjectsShownTabUnread() throws {
         let other = [Session(title: "shown", cwd: "/tmp"), Session(title: "target", cwd: "/tmp")]
         try withWorkspace(otherSessions: other) { model, input, _ in

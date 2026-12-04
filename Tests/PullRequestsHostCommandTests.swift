@@ -390,6 +390,42 @@ final class PullRequestsHostCommandTests: XCTestCase {
         }
     }
 
+    func testTheComposersResumeOpensAnEndedSessionInANewTabOfTheProjectItWasTypedIn() throws {
+        try withHost(projects: twoProjects) { host in
+            let model = host.model
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            let folder = host.root.appendingPathComponent("worktree")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copilotId = try home.addSession(cwd: folder.path, name: "Fix the build", transcript: "")
+            // Typed in a session of project B, while project A is the one shown.
+            let resume = model.sessionPromptComposer(sessionId: "b1").resume
+
+            // The id is taken in either case. The tab opens in B, in the folder the session
+            // worked in and under the name Copilot's history has for it, and is the one shown.
+            XCTAssertNil(resume(copilotId.uppercased()))
+            let tab = try XCTUnwrap(host.launches().last?.id)
+            XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(model.capturedResumeLaunches, [tab: copilotId])
+            let opened = try XCTUnwrap(model.project("B")?.sessions.last)
+            XCTAssertEqual(opened.id, tab)
+            XCTAssertEqual(opened.title, "Fix the build")
+            XCTAssertEqual(opened.cwd, folder.path)
+            XCTAssertEqual(model.selectedProjectId, "B")
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+
+            // A session that a tab already has is shown, and nothing more is opened.
+            model.show(projectId: "A", sessionId: "a1")
+            XCTAssertNil(resume(copilotId))
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+            XCTAssertEqual(host.launches().count, 1)
+
+            // A session this Mac's Copilot has no record of opens nothing, and the composer is told why.
+            XCTAssertEqual(resume(UUID().uuidString), "That Copilot session no longer exists.")
+            XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(model.project("B")?.sessions.map(\.id), ["b1", tab])
+        }
+    }
+
     func testOnlyTheCommandThatResumesASessionCountsAsBringingItBack() {
         let id = "0f1e2d3c-4b5a-4000-8000-0000000000aa"
         let resume = TerminalController.startupProgram(

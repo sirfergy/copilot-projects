@@ -95,6 +95,8 @@ final class AppModel: ObservableObject {
     /// No round of timed parking starts before this. It is far in the future while one runs.
     var nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
+    /// Opens Find Session. Set by the workspace's input controller, which presents it.
+    var presentSessionFinder: @MainActor () -> Void = {}
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
     private var selectedTranscriptController: TranscriptController? {
