@@ -6804,7 +6804,8 @@ test("cold resume with unflushed in-memory session.resume clears durable ask_use
         data: { role: "system", content: "startup notice" },
       },
     ];
-    // With a journal the tracker reads the end of that log in pages, never all of it.
+    // With a journal the tracker reads the newest page of that log, which holds this resume,
+    // and never all of it.
     session.eventLog = async () => session.history;
     session.getEvents = async () => { throw new Error("the whole history was read"); };
   });
@@ -7355,7 +7356,7 @@ for (const [name, page, whole] of [
     () => ({ events: [fromPage(), { ...rootTurnStart(), agentId: "reviewer" }], hasMore: true }), 1],
   ["leaves the whole history to be read when it does not say that the log begins on it",
     () => ({ events: [fromPage()] }), 1],
-  ["leaves the whole history to be read when it holds no events", () => ({ hasMore: false }), 1],
+  ["leaves the whole history to be read when the answer has no list of events", () => ({ hasMore: false }), 1],
   ["leaves the whole history to be read when it is refused", () => { throw new Error("Method not found"); }, 1],
 ]) {
   test(`the newest page of the log ${name}`, {
@@ -7430,14 +7431,21 @@ test("unwritten permission requests and answers are counted with the journal's",
   concurrency: false,
 }, async (t) => {
   const { runtime, counts } = await startOnLogEnd(t, {
-    // With the events after it, the turn start is on the page only if the page holds 200.
-    written: () => [logged("permission.requested", { requestId: "answered" }), ...fillers(150, "assistant.turn_end")],
+    // The journal's two requests lie behind the page. The root's turn start after them is on a
+    // page of 200 events, and would not be on one of 100.
+    written: () => [
+      logged("permission.requested", { requestId: "answered" }),
+      logged("permission.requested", { requestId: "kept" }),
+      ...fillers(200, "assistant.turn_end"),
+      rootTurnStart(),
+      ...fillers(150, "assistant.turn_end"),
+    ],
     unwritten: () => [
       logged("permission.completed", { requestId: "answered" }),
       logged("permission.requested", { requestId: "asked" }),
     ],
   });
-  await waitFor(() => readSnapshot(runtime).pendingPermissionRequestIds.join() === "asked",
-    "the pending permission requests are not the unanswered one");
+  await waitFor(() => readSnapshot(runtime).pendingPermissionRequestIds.sort().join() === "asked,kept",
+    "the pending permission requests are not the two unanswered ones");
   assert.equal(counts.whole, 0);
 });

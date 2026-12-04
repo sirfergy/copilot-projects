@@ -4957,8 +4957,9 @@ if (validSessionId && socketPath) {
     // the log begins on it, or when it holds a root turn start or an event
     // that ended the root's turn: no reader of the history's end looks behind
     // those for the open turn, the idle time or an unwritten resume, and older
-    // model and permission events are in the journal. For any other answer,
-    // and where Copilot offers no such read, it answers null.
+    // model and permission events are in the journal once Copilot has written
+    // them. For any other answer, and where Copilot offers no such read, it
+    // answers null.
     async function sdkHistoryTail() {
         let result;
         try {
