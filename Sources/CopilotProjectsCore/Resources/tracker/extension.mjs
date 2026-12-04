@@ -445,6 +445,12 @@ if (validSessionId && socketPath) {
     // classified `user.message` (a remote command, a notification wake).
     // Replay ends the previous request there, as the unpersisted idle did.
     const liveRequestOpeners = new Set();
+    // The event that last started a request live without a typed message (a
+    // remote command, or a turn start after an idle), while the transcript has
+    // not read it. The turn open before it ends only when the transcript reads
+    // that event, which from the journal is a re-read later, so until then a
+    // live reply is not shown in that turn.
+    let liveRequestStartId = null;
     let latestResumeTranscriptTurnId = null;
     let synthesizedTaskCompletionContent = null;
     let transcriptInitialized = false;
@@ -2925,6 +2931,9 @@ if (validSessionId && socketPath) {
             workflowLiveTurnId = event.id;
             liveMessageStreams.clear();
             refreshPendingMessages();
+        } else if (root && event.type === "user.message" && isRemoteCommandMessage(event)) {
+            // A typed request's turn ends at a remote command, so its reply is not that turn's.
+            workflowLiveTurnId = null;
         }
         if (root && event.type === "tool.execution_complete"
                 && askUserAnswer(event.data) !== null) {
@@ -2936,19 +2945,26 @@ if (validSessionId && socketPath) {
         if (root && ["assistant.message_delta", "assistant.message"].includes(event.type)
                 && typeof event.data.messageId === "string") {
             const id = boundedMetadataText(event.data.messageId);
-            const turnId = workflowLiveTurnId || pendingTranscriptTurn?.id;
+            // The open turn is this request's own once the transcript has read the
+            // request's start. With no journal it reads live events at once. While a
+            // journal is lost it reads no start from before the loss, and the text is
+            // shown in the open turn rather than withheld for good.
+            const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
+            const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
+            // Text that has no turn yet is kept, unshown, so that a message still
+            // streaming when its turn is known is shown whole, with its next piece.
+            const previous = liveMessageStreams.get(id);
+            const content = event.type === "assistant.message"
+                ? event.data.content
+                : (previous?.content || "") + (event.data.deltaContent || "");
+            liveMessageStreams.set(id, {
+                id, turnId, content: boundedText(content),
+                timestamp: normalizedTimestamp(event.timestamp),
+            });
+            while (liveMessageStreams.size > 8) {
+                liveMessageStreams.delete(liveMessageStreams.keys().next().value);
+            }
             if (turnId) {
-                const previous = liveMessageStreams.get(id);
-                const content = event.type === "assistant.message"
-                    ? event.data.content
-                    : (previous?.content || "") + (event.data.deltaContent || "");
-                liveMessageStreams.set(id, {
-                    id, turnId, content: boundedText(content),
-                    timestamp: normalizedTimestamp(event.timestamp),
-                });
-                while (liveMessageStreams.size > 8) {
-                    liveMessageStreams.delete(liveMessageStreams.keys().next().value);
-                }
                 if (event.type === "assistant.message_delta") {
                     if (!transcriptDeltaPublishTimer) {
                         transcriptDeltaPublishTimer = setTimeout(() => {
@@ -4436,6 +4452,8 @@ if (validSessionId && socketPath) {
         if (typeof id !== "string" || id.length === 0) return true;
         if (transcriptEventIds.has(id)) return false;
         transcriptEventIds.add(id);
+        // Read once is read for good, whatever a replaced journal forgets.
+        if (id === liveRequestStartId) liveRequestStartId = null;
         while (transcriptEventIds.size > MAX_TRANSCRIPT_EVENT_IDS) {
             transcriptEventIds.delete(transcriptEventIds.values().next().value);
         }
@@ -4444,6 +4462,9 @@ if (validSessionId && socketPath) {
 
     function clearTranscriptEventIds() {
         transcriptEventIds.clear();
+        // A start that is still unread may never be read again, and waiting for
+        // it would withhold live text for the rest of that request.
+        liveRequestStartId = null;
     }
 
     function transcriptErrorFromEvent(event) {
@@ -4501,7 +4522,13 @@ if (validSessionId && socketPath) {
                 while (liveRequestOpeners.size > MAX_LIVE_ERROR_SCOPES) {
                     liveRequestOpeners.delete(liveRequestOpeners.values().next().value);
                 }
+                liveRequestStartId = event.id;
+            } else if (isRemoteCommandMessage(event)
+                    && typeof event.id === "string" && event.id.length > 0) {
+                liveRequestStartId = event.id;
             }
+            // The journal can be read before the live event arrives.
+            if (transcriptEventIds.has(liveRequestStartId)) liveRequestStartId = null;
             liveRequestOpen = true;
         } else if (event.type === "session.idle" || event.type === "session.shutdown") {
             liveRequestOpen = false;

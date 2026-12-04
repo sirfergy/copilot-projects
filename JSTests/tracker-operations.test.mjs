@@ -3588,6 +3588,205 @@ test("a later request without a user turn neither clears nor inherits a failure"
   assert.equal("error" in transcriptTurnsOf(runtime).find((turn) => turn.id === reply.id), false);
 });
 
+// The journal is read again a while after a live event, and the transcript is published a while
+// after a live message, each on a timer of the tracker's. On a busy machine both ran late and back
+// to back, so the publish came when the re-read had begun and had read nothing. A tracker from
+// `journalTracker` never runs these two timers by itself: `runTimers` runs the ones armed so far,
+// the re-read first, and its `waitFor` runs them while it waits. So no stall decides the order.
+const reReadDelay = 200;
+const publishDelay = 400;
+
+// A journal that holds one request, left open.
+function writeOpenRequest(journal, id) {
+  realMkdirSync(join(journal, ".."), { recursive: true });
+  realWriteFileSync(journal, JSON.stringify({
+    id, type: "user.message", timestamp: new Date().toISOString(), data: { content: id },
+  }) + "\n");
+}
+
+// A tracker whose transcript comes from such a journal, and an `emit` that journals each event it
+// emits except the idle.
+async function journalTracker(t) {
+  const runtime = await createRuntime(t, (session, fixture) => {
+    writeOpenRequest(durableJournal(fixture), "earlier");
+  });
+  pinCopilotHome(t, runtime);
+  await workflowReady(runtime);
+  const armed = [];
+  const setTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...args) => delay === reReadDelay || delay === publishDelay
+    ? (armed.push({ callback, delay }), setTimeout(() => {}, 0))
+    : setTimeout(callback, delay, ...args);
+  t.after(() => { globalThis.setTimeout = setTimeout; });
+  const runTimers = () => armed.splice(0).sort((a, b) => a.delay - b.delay).forEach(({ callback }) => callback());
+  const emit = async (type, data) => {
+    const event = await runtime.session.emit(type, data);
+    if (type !== "session.idle") fs.appendFileSync(durableJournal(runtime), JSON.stringify(event) + "\n");
+    return event;
+  };
+  const turn = (id) => transcriptTurnsOf(runtime).find((entry) => entry.id === id);
+  // The transcript holds the journal's turn, so the tracker's first read of the journal is over.
+  await waitFor(() => turn("earlier"), "the journal was not read at the start", 4_000);
+  const waitForRunningTimers = (predicate, ...rest) => waitFor(() => (runTimers(), predicate()), ...rest);
+  return { runtime, emit, turn, armed, runTimers, waitFor: waitForRunningTimers };
+}
+const shows = (text) => (turn) => turn?.assistantMessages.some((message) => message.content === text);
+
+// Each case leaves one turn open in the transcript and names the event that starts the next
+// request without a typed message. `before` returns the open turn's id.
+const failedRequest = async ({ emit, turn, armed, waitFor }) => {
+  const failed = await emit("user.message", { content: "record my voice" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await emit("assistant.message", { messageId: "progress", content: "Capturing playback." });
+  assert.ok(armed.some(({ delay }) => delay === publishDelay), "the publish of a live message is held");
+  await emit("assistant.turn_end", { turnId: "0" });
+  await emit("session.error", queryFailure);
+  await emit("session.idle");
+  await waitFor(() => turn(failed.id)?.error, "the failure was not recorded", 4_000);
+  return failed.id;
+};
+const remoteCommand = (emit) => emit("user.message", { content: "remote", source: "command-1" });
+for (const [name, { before, start }] of Object.entries({
+  "a remote command after a failed request": { before: failedRequest, start: remoteCommand },
+  "a remote command as the first live event": { before: async () => "earlier", start: remoteCommand },
+  "a remote command during a typed request": {
+    before: async ({ emit, turn, waitFor }) => {
+      const typed = await emit("user.message", { content: "typed" });
+      await emit("assistant.turn_start", { turnId: "0" });
+      await emit("assistant.message", { messageId: "progress", content: "Working." });
+      await waitFor(() => shows("Working.")(turn(typed.id)), "the typed request was not recorded", 4_000);
+      return typed.id;
+    },
+    start: remoteCommand,
+  },
+  "a wake after an idle": {
+    before: failedRequest,
+    start: (emit) => emit("system.notification", { content: "Agent finished" }),
+  },
+})) {
+  test(`a live reply is never shown in the turn before its request: ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const tracker = await journalTracker(t);
+    const { runtime, emit, turn, armed, runTimers, waitFor } = tracker;
+    const open = await before(tracker);
+    await start(emit);
+    await emit("assistant.turn_start", { turnId: "0" });
+    await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "stream" });
+    await emit("assistant.turn_end", { turnId: "0" });
+    const delays = armed.map(({ delay }) => delay);
+    runTimers();
+    assert.equal(shows("Remote reply.")(turn(open)), false, "the reply was shown in the turn before its request");
+    assert.deepEqual(delays, [reReadDelay], "one re-read is armed, and no publish for text that is not shown");
+
+    const reply = await waitFor(
+      () => transcriptTurnsOf(runtime).find(shows("Remote reply.")), "the reply was not recorded", 4_000
+    );
+    assert.notEqual(reply.id, open);
+    assert.equal(shows("Remote reply.")(turn(open)), false);
+
+    // Once the request's start is read from the journal, the open turn is the request's own. A
+    // message still streaming (which never reaches the journal) is shown in it whole, with the
+    // piece that came before the start was read.
+    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "ed" });
+    await emit("assistant.turn_start", { turnId: "1" });
+    await waitFor(
+      () => shows("streamed")(turn(reply.id)), "the message was not shown whole in the request's turn", 4_000
+    );
+  });
+}
+
+test("a message that starts streaming before its request has a turn is shown whole", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  // Here the journal's record of the remote command is read before its live event arrives.
+  const command = await runtime.session.emit("user.message", { content: "remote", source: "command-1" }, {}, false);
+  fs.appendFileSync(durableJournal(runtime), JSON.stringify(command) + "\n");
+  runtime.intervalCallback();
+  await waitFor(() => turn("earlier")?.endedAt, "the remote command was not read", 4_000);
+  await runtime.session.emit(command.type, command.data, { id: command.id });
+  // The request has no turn of its own until its first message or tool is read.
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "stream" });
+  const tool = await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(() => turn(tool.id), "the request's turn was not recorded", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "ed" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await waitFor(
+    () => shows("streamed")(turn(tool.id)), "the message was not shown whole in the request's turn", 4_000
+  );
+});
+
+test("live text is still shown after the journal is replaced by one without the request's start", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  await waitFor(() => turn("earlier")?.endedAt, "the remote command was not read", 4_000);
+  // A shorter journal that never held the remote command; a live event has it read.
+  writeOpenRequest(durableJournal(runtime), "replaced");
+  await runtime.session.emit("assistant.turn_start", { turnId: "0" });
+  await waitFor(() => turn("replaced"), "the new journal was not read", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "late", deltaContent: "streamed" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await waitFor(
+    () => shows("streamed")(turn("replaced")), "live text was withheld after the journal was replaced", 4_000
+  );
+});
+
+test("live text is shown after the journal is replaced before the request's start is read", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  const journal = durableJournal(runtime);
+  await runtime.session.emit("user.message", { content: "remote", source: "command-1" });
+  // The new journal never holds the remote command.
+  realRmSync(journal);
+  writeOpenRequest(journal, "replaced");
+  await waitFor(() => turn("replaced"), "the new journal was not read", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "streamed" });
+  await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(
+    () => shows("streamed")(turn("replaced")), "live text was withheld after the journal was replaced", 4_000
+  );
+});
+
+test("live text is still shown when the journal is lost before a remote command is read from it", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, runTimers, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  realRmSync(durableJournal(runtime), { force: true });
+  runTimers();
+  // The transcript follows live events from here, and it never read the remote command.
+  await runtime.session.emit("assistant.message_delta", { messageId: "late", deltaContent: "streamed" });
+  await runtime.session.emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(
+    () => transcriptTurnsOf(runtime).some(shows("streamed")),
+    "live text was withheld after the journal was lost", 4_000
+  );
+});
+
+test("a remote command of one conversation does not withhold live text in the next", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  // The next conversation's journal holds a request that is still running.
+  const next = uuid();
+  const journal = durableJournal({ ...runtime, copilotSessionId: next });
+  writeOpenRequest(journal, "running");
+  runtime.session.sessionId = next;
+  await runtime.session.emit("session.start", { sessionId: next });
+  await waitFor(() => turn("running"), "the next conversation was not read", 4_000);
+
+  await runtime.session.emit("assistant.message_delta", { messageId: "live", deltaContent: "streamed" });
+  const started = await runtime.session.emit("assistant.turn_start", { turnId: "0" });
+  fs.appendFileSync(journal, JSON.stringify(started) + "\n");
+  await waitFor(() => shows("streamed")(turn("running")), "live text was withheld in the next conversation", 4_000);
+});
+
 test("background agents keep a failure quiet until the request ends", {
   concurrency: false,
 }, async (t) => {
