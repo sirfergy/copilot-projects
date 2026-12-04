@@ -2,7 +2,7 @@ import SwiftUI
 import CopilotProjectsProtocol
 import CopilotProjectsUI
 
-/// One turn as a card of the transcript drawer, with the images this app can read for it.
+/// One turn as a card of the transcript drawer.
 struct TranscriptTurnCard: View {
     let turn: TranscriptTurn
     let imageCapture: RemoteKittyImageCapture?
@@ -18,12 +18,7 @@ struct TranscriptTurnCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TranscriptTurnView(
-                turn: Self.turn(
-                    turn,
-                    hasImageCapture: imageCapture != nil,
-                    promptAttachments: promptAttachments,
-                    toolImages: toolImages
-                ),
+                turn: drawnTurn,
                 pendingMode: pendingMode,
                 queueActions: queueActions,
                 onQueueAction: onQueueAction,
@@ -39,13 +34,8 @@ struct TranscriptTurnCard: View {
     /// there is a capture to read them from. Under the prompt and the tool rows, one image for
     /// each one the event log names, in place of the turn's own refs to them: those name only the
     /// images whose bytes were read, and the card also shows the ones that could not be.
-    static func turn(
-        _ turn: TranscriptTurn,
-        hasImageCapture: Bool,
-        promptAttachments: [TranscriptPromptAttachments.Item],
-        toolImages: [TranscriptPromptAttachments.Item]
-    ) -> TranscriptTurn {
-        let amongReplies = hasImageCapture
+    var drawnTurn: TranscriptTurn {
+        let amongReplies = imageCapture != nil
             ? (turn.images ?? []).filter { $0.toolCallId == nil && $0.isPromptAttachment != true }
             : []
         return turn.withImages(amongReplies + (promptAttachments + toolImages).map(\.ref))

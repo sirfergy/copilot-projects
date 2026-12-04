@@ -270,7 +270,6 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         self.reasoningSteps = reasoningSteps
     }
 
-    /// This turn with other images.
     public func withImages(_ images: [TranscriptImageRef]?) -> TranscriptTurn {
         var turn = self
         turn.images = images

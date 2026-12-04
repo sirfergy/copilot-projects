@@ -596,21 +596,21 @@ final class NativeTranscriptImageTests: XCTestCase {
             TranscriptImageRef(imageId: 2 << 24 | 1, contentVersion: 21, toolCallId: "t1"),
         ])
 
-        let drawn = TranscriptTurnCard.turn(
-            attached, hasImageCapture: true, promptAttachments: underPrompt, toolImages: underTool
-        ).images ?? []
+        let capture = RemoteKittyImageCapture(sessionId: "s", budget: RemoteKittyImageCaptureBudget())
+        func card(_ capture: RemoteKittyImageCapture?) -> TranscriptTurnCard {
+            TranscriptTurnCard(
+                turn: attached, imageCapture: capture, promptAttachments: underPrompt, toolImages: underTool,
+                onPreview: { _ in }
+            )
+        }
+        let drawn = card(capture).drawnTurn.images ?? []
         XCTAssertEqual(drawn.filter { $0.isPromptAttachment == true }.map(\.contentVersion), [11, 12])
         XCTAssertEqual(drawn.filter { $0.toolCallId == "t1" }.map(\.contentVersion), [21, 22])
         XCTAssertEqual(
             drawn.filter { $0.isPromptAttachment != true && $0.toolCallId == nil }.map(\.contentVersion), [3]
         )
         // Without a capture there is nothing to read the terminal's image from.
-        XCTAssertEqual(
-            TranscriptTurnCard.turn(
-                attached, hasImageCapture: false, promptAttachments: underPrompt, toolImages: underTool
-            ).images?.map(\.contentVersion),
-            [11, 12, 21, 22]
-        )
+        XCTAssertEqual(card(nil).drawnTurn.images?.map(\.contentVersion), [11, 12, 21, 22])
 
         func height(
             _ turn: TranscriptTurn, capture: RemoteKittyImageCapture? = nil,
@@ -630,7 +630,7 @@ final class NativeTranscriptImageTests: XCTestCase {
         XCTAssertGreaterThan(unread, 40)
         let both = height(
             turn([TranscriptImageRef(imageId: 1 << 24 | 1, contentVersion: 11, isPromptAttachment: true)]),
-            capture: RemoteKittyImageCapture(sessionId: "s", budget: RemoteKittyImageCaptureBudget()),
+            capture: capture,
             underPrompt
         ) - bare
         XCTAssertEqual(both, read + unread, accuracy: 1)
