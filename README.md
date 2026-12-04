@@ -827,7 +827,9 @@ yours to answer. But while the parent has all that the child waits on, the child
 notify you and gets no unread mark. The parent has a question once the app has handed the
 prompt for it to the parent's tracker, or while the question waits behind another prompt to
 that parent. It has it until its turn ends: the turn the prompt joined, or the turn the
-prompt started in an idle parent. The child notifies you, as it does without the setting,
+prompt started in an idle parent. A parent that goes from that turn straight into its next
+request, with no idle reading between them, has the question until it is idle.
+The child notifies you, as it does without the setting,
 when a question is open and the parent no longer has it: the parent's turn ended, its tracker
 refused the prompt or does not know what became of it, its Copilot exited or its tracker is
 gone, it was parked or closed, it no longer answers its children's questions, or it is no
@@ -837,7 +839,8 @@ waits on something a parent is not told of notifies you as it does without the s
 a permission request that joins a question the parent has notifies as a permission request.
 A child that is waiting on you for a permission request, or for a question a parent is not
 told of, when its parent stops having the question does not notify again for the question
-then; it does when a later turn of the parent ends with the question still open.
+then. Where the parent's turn had ended, it does when a later turn of that parent ends with
+the question still open.
 While the app has no reading of the parent's tracker, nothing changes. An app that starts
 again notifies of nothing at its first reading. At the next it notifies of a question whose
 parent no longer has it, which can repeat, once for each start of the app, a notification
