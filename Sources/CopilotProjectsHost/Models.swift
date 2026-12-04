@@ -17,6 +17,8 @@ struct Session: Identifiable, Codable, Equatable {
     }
     var verifiedPullRequestKeys: [String]?
     var pendingLedgerPullRequestKeys: [String]?
+    /// `set-pull-requests` named these: nothing collected is added to them. Persisted only while set.
+    var pullRequestsAreSet = false
     var parentSessionId: String?
     /// This session is told of what its child sessions ask as a form, to answer it.
     /// Persisted only while set.
@@ -104,12 +106,12 @@ struct Session: Identifiable, Codable, Equatable {
     }
 
     static let activityPullRequestPolicyToken = "policy:strict-v1"
+    static let pullRequestLimit = 3
 
     var effectivePullRequestKeys: [String] {
-        let candidates = (pullRequestKeys ?? [])
-            + (agentActivity?.pullRequestKeys ?? [])
+        let collected = pullRequestsAreSet ? [] : (agentActivity?.pullRequestKeys ?? [])
             + (startingPrompt.map { RemotePullRequestsContract.extractKeys(from: $0, limit: 3) } ?? [])
-        return Self.canonicalPullRequestKeys(candidates, limit: 3) ?? []
+        return Self.canonicalPullRequestKeys((pullRequestKeys ?? []) + collected, limit: Self.pullRequestLimit) ?? []
     }
 
     mutating func sanitizePersistedPullRequestKeys(
@@ -311,7 +313,7 @@ struct Session: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
         case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked
-        case answersChildQuestions
+        case answersChildQuestions, pullRequestsAreSet
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
     }
@@ -358,6 +360,7 @@ struct Session: Identifiable, Codable, Equatable {
         )
         self.parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
         self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? false
+        self.pullRequestsAreSet = try container.decodeIfPresent(Bool.self, forKey: .pullRequestsAreSet) ?? false
         if let rawPrompt = try container.decodeIfPresent(String.self, forKey: .startingPrompt) {
             if rawPrompt.hasPrefix(Self.encodedStartingPromptPrefix),
                let data = Data(base64Encoded: String(rawPrompt.dropFirst(Self.encodedStartingPromptPrefix.count))),
@@ -388,6 +391,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(pendingLedgerPullRequestKeys, forKey: .pendingLedgerPullRequestKeys)
         try container.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
         if answersChildQuestions { try container.encode(true, forKey: .answersChildQuestions) }
+        if pullRequestsAreSet { try container.encode(true, forKey: .pullRequestsAreSet) }
         if let startingPrompt, !startingPrompt.isEmpty {
             let encoded = Self.encodedStartingPromptPrefix + Data(startingPrompt.utf8).base64EncodedString()
             try container.encode(encoded, forKey: .startingPrompt)

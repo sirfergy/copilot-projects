@@ -18,6 +18,7 @@ struct RecentlyClosedSession: Equatable, Sendable {
     var cwd: String
     var hostId: String?
     var pullRequestKeys: [String]?
+    var pullRequestsAreSet = false
     var parentSessionId: String?
     var copilotSessionId: String?
     var startingPrompt: String? = nil
@@ -329,6 +330,30 @@ final class AppModel: ObservableObject {
             let host = self.resolvedRemoteHost(for: project.sessions[loc.s])?.id ?? RemoteHostInfo.localId
             let saved = self.effectiveHostId(forProjectId: project.id)
             return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
+        },
+        setPullRequests: { [unowned self] request in
+            guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
+            let names = (request.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+            let named = names.compactMap { name in
+                // A comma joins two names: a URL is read up to its number, so the second would be dropped.
+                name.contains(",") ? nil : RemotePullRequestsContract.canonicalKey(
+                    PullRequestReviewTarget.parse(name).map { "\($0.owner)/\($0.repository)#\($0.number)" } ?? name)
+            }
+            guard named.count == names.count else {
+                return .failure("set-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
+            }
+            // `--add` keeps what the session shows now, whether it was set or collected.
+            let held = request.action == "add" ? self.projects[loc.p].sessions[loc.s].effectivePullRequestKeys : []
+            let keys = Session.canonicalPullRequestKeys(held + named) ?? []
+            guard keys.count <= Session.pullRequestLimit else {
+                return .failure("a session has at most \(Session.pullRequestLimit) pull requests", code: "bad-request")
+            }
+            self.projects[loc.p].sessions[loc.s].pullRequestKeys = keys.isEmpty ? nil : keys
+            // Keys an earlier launch hid would come back at a later one.
+            self.projects[loc.p].sessions[loc.s].pendingLedgerPullRequestKeys = nil
+            self.projects[loc.p].sessions[loc.s].pullRequestsAreSet = true
+            self.save()
+            return .success(keys.joined(separator: "\n"))
         },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
@@ -2199,6 +2224,7 @@ final class AppModel: ObservableObject {
             cwd: session.cwd,
             hostId: session.hostId,
             pullRequestKeys: session.pullRequestKeys,
+            pullRequestsAreSet: session.pullRequestsAreSet,
             parentSessionId: session.parentSessionId,
             copilotSessionId: resolvedCopilotSessionId(for: session),
             startingPrompt: resolvedStartingPrompt
@@ -2287,7 +2313,7 @@ final class AppModel: ObservableObject {
         let validParentId = entry.parentSessionId.flatMap { parentId in
             projects[pi].sessions.contains(where: { $0.id == parentId && $0.parentSessionId == nil }) ? parentId : nil
         }
-        let session = Session(
+        var session = Session(
             id: UUID().uuidString,
             title: entry.title,
             cwd: entry.cwd,
@@ -2303,6 +2329,7 @@ final class AppModel: ObservableObject {
             parentSessionId: validParentId,
             startingPrompt: entry.startingPrompt
         )
+        session.pullRequestsAreSet = entry.pullRequestsAreSet
         let previousSessionId = globalSelectedSessionId
         let insertIndex = min(max(0, entry.sessionIndex), projects[pi].sessions.count)
         projects[pi].sessions.insert(session, at: insertIndex)

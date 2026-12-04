@@ -511,6 +511,7 @@ copilot-projects ping
 copilot-projects list-projects
 copilot-projects list-hosts
 copilot-projects session-host
+copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
 copilot-projects list-status
 copilot-projects new-project myapp --default-host woodhaven
 copilot-projects set-default-host woodhaven --project <id>
@@ -532,6 +533,15 @@ Both are the ids `list-hosts` prints and `--host` takes; `local` is this Mac. A 
 that matches none in that list is still printed by the id saved for it. A session keeps the
 host it was started on: changing its project's default host changes where later sessions
 start, not where this one runs.
+
+A session's `#PR` pills are collected from the prompts it is given and from a plain
+`gh pr create` it runs. To say which pull requests are a session's own, run
+`set-pull-requests` inside it with their URLs or `owner/repo#N`. Its pull requests become
+exactly those named, three at most, and none when none is named; with `--add` those named
+are added to the ones it shows now. From then on the session shows what was set, and
+nothing collected is added. A pull request opened through a script is not collected, so the
+script, or Copilot after it, runs the command. A name is one argument, and the command
+prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

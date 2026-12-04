@@ -441,7 +441,7 @@ extension AppModel {
                         let merged = Session.canonicalPullRequestKeys(
                             (existing ?? []) + (canonicalFresh ?? []), limit: 5
                         )
-                        if merged != existing {
+                        if merged != existing, !nextProjects[pi].sessions[si].pullRequestsAreSet {
                             nextProjects[pi].sessions[si].pullRequestKeys = merged
                             activityChanged = true
                             startingPromptChanged = true
