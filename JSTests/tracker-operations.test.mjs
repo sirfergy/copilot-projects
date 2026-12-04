@@ -132,31 +132,19 @@ class FakeSession {
         cursorStatus: "ok",
       };
     };
-    // A backward page of the log as Copilot answers one: the newest matching
-    // events, in order, and a cursor before the oldest event it looked at.
+    // The newest page of the log as Copilot answers a backward read: the newest
+    // matching events, in order, and whether it looked at the log's first event.
     this.eventLog = () => this.getEvents();
     this.eventLogTailCalls = [];
-    this.eventLogTailHandler = async ({ cursor, max, types, agentScope }) => {
+    this.eventLogTailHandler = async ({ max, types }) => {
       const log = await this.eventLog();
-      const anchor = cursor === undefined ? log.length
-        : log.findIndex((event) => `b:${event.id}` === cursor);
-      const end = anchor < 0 ? log.length : anchor;
       const events = [];
-      let oldest = end;
+      let oldest = log.length;
       while (oldest > 0 && events.length < max) {
         oldest -= 1;
-        const event = log[oldest];
-        if (types.includes(event.type)
-            && (agentScope !== "primary" || !event.agentId || event.type.startsWith("subagent."))) {
-          events.unshift(event);
-        }
+        if (types.includes(log[oldest].type)) events.unshift(log[oldest]);
       }
-      return {
-        events,
-        cursor: end === 0 ? cursor ?? "0" : `b:${log[oldest].id}`,
-        hasMore: oldest > 0,
-        cursorStatus: anchor < 0 ? "expired" : "ok",
-      };
+      return { events, hasMore: oldest > 0 };
     };
     this.processing = false;
     this.runtimeCalls = [];
@@ -7236,6 +7224,16 @@ const logged = (type, data = {}, extra = {}) =>
   ({ id: uuid(), type, timestamp: new Date(loggedAt += 1_000).toISOString(), data, ...extra });
 const turnIds = (runtime) => transcriptTurnsOf(runtime).map((turn) => turn.id);
 const fillers = (count, type, extra) => Array.from({ length: count }, () => logged(type, {}, extra));
+// What a close asks of Copilot, in order.
+function recordClose(session) {
+  const calls = [];
+  session.abortHandler = async () => {
+    calls.push("abort");
+    await session.emit("session.idle", { aborted: true });
+  };
+  session.enqueueHandler = async ({ command }) => (calls.push(`enqueue:${command}`), { queued: true });
+  return calls;
+}
 
 test("a resume's model is not overwritten by the journal's older one", {
   concurrency: false,
@@ -7267,66 +7265,35 @@ test("without a journal the history's models are each applied once", {
     `an older model was published again after a newer one: ${models}`);
 });
 
-test("an unwritten resume more than a page back is read, with every agent's events", {
-  concurrency: false,
-}, async (t) => {
-  const written = [
-    // More events before the last root turn start than the page that holds it has room for.
-    ...fillers(250, "assistant.turn_end"),
-    logged("user.message", { content: "work" }, { id: "work" }),
-    logged("assistant.turn_start", { turnId: "0" }),
-  ];
-  const resume = logged("session.resume");
-  // A whole page of a sub-agent's turns follows the resume, so the resume ends the page before.
-  const unwritten = [resume, ...fillers(200, "assistant.turn_start", { agentId: "reviewer" })];
-  const runtime = await createRuntime(t, (session, fixture) => {
-    journalAndLog(session, fixture, written, unwritten);
-  });
-  await waitFor(() => turnIds(runtime).join() === `work,session-resume-${resume.id}`,
-    "the resume was not read");
-  assert.equal(readSnapshot(runtime).sessionIdleAtMilliseconds, null,
-    "a sub-agent's turn after the resume is activity");
-  const { copilotSessionId: sessionId, session } = runtime;
-  assert.deepEqual(session.eventLogTailCalls.map(({ sessionId, cursor }) => ({ sessionId, cursor })), [
-    { sessionId, cursor: undefined },
-    { sessionId, cursor: `b:${session.history.at(-200).id}` },
-  ], "the read goes back a page at a time to the last root turn start, and no further");
-});
-
 test("close probes with an abort when the end of the log shows a turn that may be running", {
   concurrency: false,
 }, async (t) => {
-  const calls = [];
+  let calls;
   const runtime = await createRuntime(t, (session, fixture) => {
     journalAndLog(session, fixture, [logged("assistant.turn_start", { turnId: "0" })]);
-    session.abortHandler = async () => {
-      calls.push("abort");
-      await session.emit("session.idle", { aborted: true });
-    };
-    session.enqueueHandler = async ({ command }) => (calls.push(`enqueue:${command}`), { queued: true });
+    calls = recordClose(session);
   });
   requestClose(runtime);
   await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued");
   assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
 });
 
-for (const [name, second] of Object.entries({
+for (const [name, answered] of Object.entries({
   "is read": (answer) => answer(),
-  "is not read to its end": () => { throw new Error("gone"); },
+  "is not answered in time": () => new Promise(() => {}),
 })) {
   test(`the whole history rebuilds the transcript when the journal is lost while the end of the log ${name}`, {
     concurrency: false,
   }, async (t) => {
     const runtime = await createRuntime(t);
     pinCopilotHome(t, runtime);
-    // The next conversation's log: a turn, and a running one whose start is a page from each end.
+    // The next conversation's log: a turn, more events than a page holds, and a turn that is running.
     const next = { ...runtime, copilotSessionId: uuid() };
     const log = [
       logged("user.message", { content: "first" }, { id: "first" }),
       ...fillers(250, "assistant.turn_end"),
       logged("user.message", { content: "last" }, { id: "last" }),
       logged("assistant.turn_start", { turnId: "0" }),
-      ...fillers(250, "assistant.turn_end"),
     ];
     journalAndLog(runtime.session, next, log);
     let wholeReads = 0;
@@ -7334,26 +7301,24 @@ for (const [name, second] of Object.entries({
     runtime.session.eventLog = async () => log;
     const answer = runtime.session.eventLogTailHandler;
     runtime.session.eventLogTailHandler = async (params) => {
-      if (params.cursor !== undefined) return second(() => answer(params));
-      // The journal goes, and a poll finds that out, before the first page is answered.
+      // The journal goes, and a poll finds that out, before the page is answered.
       realRmSync(durableJournal(next), { force: true });
       const reads = runtime.durableReadsFinished;
       runtime.intervalCallback();
       await waitFor(() => runtime.durableReadsFinished > reads, "the journal's first read did not end");
       await new Promise((resolve) => setTimeout(resolve, 0));
-      return answer(params);
+      return answered(() => answer(params));
     };
     runtime.session.sessionId = next.copilotSessionId;
     await runtime.session.emit("session.start", { sessionId: next.copilotSessionId });
     await waitFor(() => turnIds(runtime).join() === "first,last",
-      "the transcript was not rebuilt from the whole history");
+      "the transcript was not rebuilt from the whole history", 8_000);
     assert.equal(wholeReads, 1);
-    assert.equal(runtime.session.eventLogTailCalls.length, 2);
   });
 }
 
 // A tracker started on a journal that ends in a running turn, and on a log that adds what Copilot
-// has not written: by default a resume. `page` answers each read of the end of the log, and
+// has not written: by default a resume. `page` answers the read of the end of the log, and
 // `counts.whole` is how often the whole log was read.
 async function startOnLogEnd(t, {
   page = (_, answer) => answer(), written = () => [], unwritten = () => [logged("session.resume")],
@@ -7364,99 +7329,71 @@ async function startOnLogEnd(t, {
     logged("assistant.turn_start", { turnId: "0" }),
     ...written(),
   ];
-  const log = unwritten();
+  let calls;
   const runtime = await createRuntime(t, (session, fixture) => {
-    journalAndLog(session, fixture, journal, log);
+    journalAndLog(session, fixture, journal, unwritten());
     const answer = session.eventLogTailHandler;
     session.eventLogTailHandler = (params) => page(params, () => answer(params), session);
     session.eventLog = async () => session.history;
     session.getEvents = async () => (counts.whole += 1, session.history);
+    calls = recordClose(session);
   });
   await waitFor(() => turnIds(runtime)[0] === "work", "the journal was not read");
-  return { runtime, counts, resumeTurn: `session-resume-${log[0].id}` };
-}
-const morePages = (cursor) => ({ events: [], cursor, hasMore: true, cursorStatus: "ok" });
-
-// What Copilot can answer in place of a page.
-const noPage = Object.entries({
-  "is refused": () => { throw new Error("Method not found"); },
-  "has no events": (page) => ({ ...page, events: undefined }),
-  "does not say whether more follow": (page) => ({ ...page, hasMore: undefined }),
-  "has no cursor": (page) => ({ ...page, cursor: undefined }),
-  "is of another log": (page) => ({ ...page, cursorStatus: "expired" }),
-});
-
-for (const [name, spoiled] of noPage) {
-  test(`a first page of the end of the log that ${name} leaves the whole history to be read`, {
-    concurrency: false,
-  }, async (t) => {
-    const { runtime, counts, resumeTurn } = await startOnLogEnd(t, {
-      page: async (_, answer) => spoiled(await answer()),
-    });
-    await waitFor(() => turnIds(runtime).includes(resumeTurn), "the resume was not read");
-    assert.equal(counts.whole, 1);
-  });
+  return { runtime, counts, calls };
 }
 
-test("an entry of the end of the log that is no event is passed over", {
-  concurrency: false,
-}, async (t) => {
-  const { runtime, counts, resumeTurn } = await startOnLogEnd(t, { page: async (_, answer) => {
-    const page = await answer();
-    // More could follow, so the page is searched for the turn start that ends the read.
-    return { ...page, events: [null, ...page.events], hasMore: true };
-  } });
-  await waitFor(() => turnIds(runtime).includes(resumeTurn), "the resume was not read");
-  assert.equal(counts.whole, 0);
-});
-
-for (const [name, second, calls = 2] of [
-  ...noPage.map(([name, spoiled]) => [name, () => spoiled(morePages("b:2"))]),
-  ["has the cursor it was asked with", ({ cursor }) => morePages(cursor)],
-  ["is the 25th without a root turn start", ({ cursor }) => morePages(`b:${Number(cursor.slice(2)) + 1}`), 25],
+// The model shown tells which history the start took: the page's, or the whole log's.
+const fromPage = () => logged("session.model_change", { newModel: "page" });
+const rootTurnStart = () => logged("assistant.turn_start", { turnId: "1" });
+for (const [name, page, whole] of [
+  ["is the history's end when the log begins on it", () => ({ events: [fromPage()], hasMore: false }), 0],
+  ["is the history's end when it holds the root's turn start",
+    () => ({ events: [null, fromPage(), rootTurnStart()], hasMore: true }), 0],
+  ["is the history's end when it holds a resume that ended the root's turn",
+    () => ({ events: [fromPage(), logged("session.resume")], hasMore: true }), 0],
+  ["leaves the whole history to be read when it holds only a sub-agent's turn start",
+    () => ({ events: [fromPage(), { ...rootTurnStart(), agentId: "reviewer" }], hasMore: true }), 1],
+  ["leaves the whole history to be read when it does not say that the log begins on it",
+    () => ({ events: [fromPage()] }), 1],
+  ["leaves the whole history to be read when it holds no events", () => ({ hasMore: false }), 1],
+  ["leaves the whole history to be read when it is refused", () => { throw new Error("Method not found"); }, 1],
 ]) {
-  test(`a later page of the end of the log that ${name} leaves the history unread`, {
+  test(`the newest page of the log ${name}`, {
     concurrency: false,
   }, async (t) => {
-    const { runtime, counts, resumeTurn } = await startOnLogEnd(t, { page: (params) =>
-      params.cursor === undefined ? morePages("b:1") : second(params) });
-    assert.equal(runtime.session.eventLogTailCalls.length, calls);
-    assert.equal(counts.whole, 0, "the whole history is not read in its place");
-    assert.equal(turnIds(runtime).includes(resumeTurn), false);
+    const { runtime, counts } = await startOnLogEnd(t, {
+      page, unwritten: () => [logged("session.model_change", { newModel: "whole" })],
+    });
+    await waitFor(() => readSnapshot(runtime).model?.name === (whole ? "whole" : "page"),
+      "the start took the other history");
+    assert.equal(counts.whole, whole);
   });
 }
 
-test("no further page of the end of the log is asked for once its time is up", {
+test("an end of the log that is not answered in time leaves the history unread", {
   concurrency: false,
 }, async (t) => {
-  t.after(() => { Date.now = originalDateNow; });
-  const { runtime, counts } = await startOnLogEnd(t, { page: () => {
-    const now = originalDateNow();
-    Date.now = () => now + 5_000;
-    return morePages("b:1");
-  } });
-  assert.equal(runtime.session.eventLogTailCalls.length, 1);
-  assert.equal(counts.whole, 0);
+  const { runtime, counts, calls } = await startOnLogEnd(t, { page: () => new Promise(() => {}) });
+  requestClose(runtime);
+  // A close waits for the history. Without one it cannot tell that the resume ended the turn.
+  await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued", 8_000);
+  assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
+  assert.equal(counts.whole, 0, "the whole history is not read in its place");
 });
 
-for (const [name, page] of Object.entries({
-  "asks for no further page of the end of the log": () => morePages("b:1"),
-  "does not go on to read the whole history": (answer) => answer(),
-})) {
-  test(`a start that the next conversation overtakes ${name}`, {
-    concurrency: false,
-  }, async (t) => {
-    const next = uuid();
-    const { runtime, counts } = await startOnLogEnd(t, { page: async (_, answer, session) => {
-      session.sessionId = next;
-      await session.emit("session.start", { sessionId: next });
-      return page(answer);
-    } });
-    assert.deepEqual(runtime.session.eventLogTailCalls.map(({ sessionId }) => sessionId),
-      [runtime.copilotSessionId]);
-    assert.equal(counts.whole, 1, "the next conversation has no journal, and reads its whole history once");
-  });
-}
+test("a start that the next conversation overtakes does not go on to read the whole history", {
+  concurrency: false,
+}, async (t) => {
+  const next = uuid();
+  const { runtime, counts } = await startOnLogEnd(t, { page: async (_, answer, session) => {
+    session.sessionId = next;
+    await session.emit("session.start", { sessionId: next });
+    return answer();
+  } });
+  assert.deepEqual(runtime.session.eventLogTailCalls.map(({ sessionId }) => sessionId),
+    [runtime.copilotSessionId]);
+  assert.equal(counts.whole, 1, "the next conversation has no journal, and reads its whole history once");
+});
 
 // Why each of these types is read from the end of the log: an event of it that Copilot has not
 // written changes what the start may take from an unwritten resume, or from the journal.
@@ -7492,8 +7429,9 @@ test("an unwritten shutdown ends the turn that was running", {
 test("unwritten permission requests and answers are counted with the journal's", {
   concurrency: false,
 }, async (t) => {
-  const { runtime } = await startOnLogEnd(t, {
-    written: () => [logged("permission.requested", { requestId: "answered" })],
+  const { runtime, counts } = await startOnLogEnd(t, {
+    // With the events after it, the turn start is on the page only if the page holds 200.
+    written: () => [logged("permission.requested", { requestId: "answered" }), ...fillers(150, "assistant.turn_end")],
     unwritten: () => [
       logged("permission.completed", { requestId: "answered" }),
       logged("permission.requested", { requestId: "asked" }),
@@ -7501,4 +7439,5 @@ test("unwritten permission requests and answers are counted with the journal's",
   });
   await waitFor(() => readSnapshot(runtime).pendingPermissionRequestIds.join() === "asked",
     "the pending permission requests are not the unanswered one");
+  assert.equal(counts.whole, 0);
 });

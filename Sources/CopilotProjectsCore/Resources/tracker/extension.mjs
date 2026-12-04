@@ -578,7 +578,6 @@ if (validSessionId && socketPath) {
         "permission.requested", "permission.completed",
     ];
     const HISTORY_TAIL_PAGE_SIZE = 200;
-    const MAX_HISTORY_TAIL_PAGES = 25;
     const HISTORY_REPLAY_TIMEOUT_MS = 5_000;
     const PENDING_QUESTIONS_TIMEOUT_MS = 2_000;
     const QUESTION_EVENT_TYPES = [
@@ -4954,39 +4953,25 @@ if (validSessionId && socketPath) {
 
     // With a journal on disk the transcript is read from the journal, and the
     // history adds only what Copilot has not written there yet: the end of its
-    // log. This reads that end, newest page first, back to the last root turn
-    // start. No reader of the history's end looks further back for the open
-    // turn, the idle time or an unwritten resume, and older model and
-    // permission events are in the journal. It answers null where Copilot
-    // offers no such read, and throws when a read that began does not finish.
+    // log. This reads the newest page of that log. The page is that end when
+    // the log begins on it, or when it holds a root turn start or an event
+    // that ended the root's turn: no reader of the history's end looks behind
+    // those for the open turn, the idle time or an unwritten resume, and older
+    // model and permission events are in the journal. For any other answer,
+    // and where Copilot offers no such read, it answers null.
     async function sdkHistoryTail() {
-        const generation = conversationGeneration;
-        const deadline = Date.now() + HISTORY_REPLAY_TIMEOUT_MS;
-        let events = [];
-        let cursor;
-        for (let page = 0; page < MAX_HISTORY_TAIL_PAGES; page++) {
-            let result;
-            try {
-                result = await session.connection.sendRequest("session.eventLog.read", {
-                    sessionId: copilotSessionId, cursor, types: HISTORY_TAIL_EVENT_TYPES,
-                    direction: "backward", max: HISTORY_TAIL_PAGE_SIZE,
-                });
-            } catch {}
-            if (!Array.isArray(result?.events) || typeof result.hasMore !== "boolean"
-                    || typeof result.cursor !== "string" || result.cursor === cursor
-                    || result.cursorStatus !== "ok") {
-                if (page === 0) return null;
-                throw new Error("invalid history page");
-            }
-            events = [...result.events, ...events];
-            if (!result.hasMore || result.events.some((event) =>
-                    event?.type === "assistant.turn_start" && !event.agentId)) {
-                return events;
-            }
-            if (Date.now() >= deadline || generation !== conversationGeneration) break;
-            cursor = result.cursor;
-        }
-        throw new Error("history tail not read");
+        let result;
+        try {
+            result = await session.connection.sendRequest("session.eventLog.read", {
+                sessionId: copilotSessionId, types: HISTORY_TAIL_EVENT_TYPES,
+                direction: "backward", max: HISTORY_TAIL_PAGE_SIZE,
+            });
+        } catch {}
+        const events = result?.events;
+        return Array.isArray(events) && (result.hasMore === false || events.some((event) =>
+                (event?.type === "assistant.turn_start" && !event.agentId)
+                || isInterruptingLifecycleBoundary(event)))
+            ? events : null;
     }
 
     function durableEventsPath() {
@@ -5318,7 +5303,7 @@ if (validSessionId && socketPath) {
         let unappliedModelEvents = [];
         try {
             // With a journal the history's end is enough. All of it is read
-            // where Copilot offers no read of the end, and where the journal
+            // where the newest page is not that end, and where the journal
             // was lost meanwhile: the transcript is then rebuilt from it below.
             let tail = null;
             try {
