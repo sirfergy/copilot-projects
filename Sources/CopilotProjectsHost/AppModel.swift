@@ -379,6 +379,9 @@ final class AppModel: ObservableObject {
         let createdAt: Date
     }
     var sentPullRequestsPrompts: [UUID: SentPullRequestsPrompt] = [:]
+    /// The prompts for a child's question, by request id, whose parent a status pass has seen in a foreground
+    /// turn since it was handed the prompt. Not saved.
+    var questionsSeenInTurn: Set<UUID> = []
     /// The Copilot session each captured launch resumes, the model each starts
     /// with, and the tabs started in autopilot. Launches are captured only when
     /// `remoteSessionLauncher` is set, in tests.
@@ -488,7 +491,9 @@ final class AppModel: ObservableObject {
     var backgroundAgentsSuppressed: Set<String> = []
     /// True from launch until the first snapshot scan is applied. A prompt already
     /// pending then counts as alerted: the app is relaunched at every install, and
-    /// at the Nov 12 14:55 PT install five sessions were waiting on a question.
+    /// at the Nov 12 14:55 PT install five sessions were waiting on a question. A
+    /// question that scan leaves with the session's parent is the exception: it
+    /// alerts at a later scan, once the parent no longer has it.
     var launchScanPending = false
     var completionPending: Set<String> = []
     var completionSummaryContexts: [String: CompletionSummaryContext] = [:]
@@ -3184,8 +3189,10 @@ final class AppModel: ObservableObject {
         guard session.status == .waiting, let snapshot = ownedActivity(session) else { return }
         guard snapshot.pendingPermissionRequestIds?.isEmpty == false else {
             // The wait goes on with a question that no scan saw it start with, so
-            // this is the question's alert.
-            if snapshot.trackedUserInputs?.isEmpty == false
+            // this is the question's alert: unless one of the session's is up, or
+            // the session's parent has every question it lists.
+            if questionNotifications[sessionId] == nil, !(session.parentHasForms && snapshot.asksOnlyParentForms),
+               snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sessionId)
             }

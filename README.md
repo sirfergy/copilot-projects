@@ -864,10 +864,10 @@ longer the child's parent. While that notification stands the question is yours:
 parent does brings no second one, though the parent can still answer first. A child that also
 waits on something a parent is not told of notifies you as it does without the setting, and
 a permission request that joins a question the parent has notifies as a permission request.
-A child that is waiting on you for a permission request, or for a question a parent is not
-told of, when its parent stops having the question does not notify again for the question
-then. Where the parent's turn had ended, it does when a later turn of that parent ends with
-the question still open.
+A child that is waiting on you for a permission request when its parent stops having the
+question notifies you of the question then. A child with a notification of another of its
+questions still up notifies you of this one once that notification is gone, if the question
+is still open and the parent does not have it then.
 While the app has no reading of the parent's tracker, nothing changes. An app that starts
 again notifies of nothing at its first reading. At the next it notifies of a question whose
 parent no longer has it, which can repeat, once for each start of the app, a notification
