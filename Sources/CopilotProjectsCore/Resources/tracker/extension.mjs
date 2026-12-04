@@ -4462,6 +4462,9 @@ if (validSessionId && socketPath) {
 
     function clearTranscriptEventIds() {
         transcriptEventIds.clear();
+        // A start that is still unread may never be read again, and waiting for
+        // it would withhold live text for the rest of that request.
+        liveRequestStartId = null;
     }
 
     function transcriptErrorFromEvent(event) {
@@ -4963,9 +4966,6 @@ if (validSessionId && socketPath) {
     }
 
     function resetDurableCursor(identity) {
-        // A journal read anew may never hold a start that was still unread, and
-        // waiting for it would withhold live text for the rest of that request.
-        liveRequestStartId = null;
         clearTimeout(transcriptPublishTimer);
         clearTimeout(transcriptDeltaPublishTimer);
         transcriptDeltaPublishTimer = null;
@@ -5418,7 +5418,6 @@ if (validSessionId && socketPath) {
         liveRequestOpen = null;
         liveTranscriptErrorScopes.clear();
         liveRequestOpeners.clear();
-        liveRequestStartId = null;
         closeActivityIdleBaseline = idleGeneration;
         closeActivityState = "pending";
         closeActivityPendingSince = Date.now();

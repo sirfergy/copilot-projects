@@ -3621,7 +3621,7 @@ async function journalTracker(t) {
     return event;
   };
   const turn = (id) => transcriptTurnsOf(runtime).find((entry) => entry.id === id);
-  // The tracker's first read of the journal is over, so no re-read of its own is still armed.
+  // The transcript holds the journal's turn, so the tracker's first read of the journal is over.
   await waitFor(() => turn("earlier"), "the journal was not read at the start", 4_000);
   const waitForRunningTimers = (predicate, ...rest) => waitFor(() => (runTimers(), predicate()), ...rest);
   return { runtime, emit, turn, armed, runTimers, waitFor: waitForRunningTimers };
