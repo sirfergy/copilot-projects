@@ -132,6 +132,20 @@ class FakeSession {
         cursorStatus: "ok",
       };
     };
+    // The newest page of the log as Copilot answers a backward read: the newest
+    // matching events, in order, and whether it looked at the log's first event.
+    this.eventLog = () => this.getEvents();
+    this.eventLogTailCalls = [];
+    this.eventLogTailHandler = async ({ max, types }) => {
+      const log = await this.eventLog();
+      const events = [];
+      let oldest = log.length;
+      while (oldest > 0 && events.length < max) {
+        oldest -= 1;
+        if (types.includes(log[oldest].type)) events.unshift(log[oldest]);
+      }
+      return { events, hasMore: oldest > 0 };
+    };
     this.processing = false;
     this.runtimeCalls = [];
     this.workflowCalls = [];
@@ -217,6 +231,10 @@ class FakeSession {
           return { sessionId: this.foregroundSessionId ?? this.sessionId };
         }
         if (method === "session.eventLog.read") {
+          if (params.direction === "backward") {
+            this.eventLogTailCalls.push(params);
+            return this.eventLogTailHandler(params);
+          }
           this.questionEventCalls.push(params);
           return this.questionEventHandler(params);
         }
@@ -2952,6 +2970,7 @@ test("polls without a durable journal keep SDK history, its model, and live turn
 
   await liveTurnsAcrossMissingJournalPolls(runtime, ["history-0", "history-1"]);
   assert.deepEqual(readSnapshot(runtime).model, { name: "fixture-model", reasoningEffort: "high" });
+  assert.equal(runtime.session.eventLogTailCalls.length, 0, "without a journal only the whole history is read");
 });
 
 test("polls without a durable journal keep a restored transcript and its dropped turns", {
@@ -3553,7 +3572,7 @@ test("a later request without a user turn neither clears nor inherits a failure"
     "the failure was not recorded", 4_000
   );
 
-  // A remote command is not a transcript boundary, but it is a new request.
+  // A remote command ends the turn before it and is a new request.
   await emit("user.message", { content: "remote", source: "command-1" });
   await emit("assistant.turn_start", { turnId: "0" });
   await emit("assistant.message", { messageId: "remote", content: "Remote reply." });
@@ -3777,6 +3796,22 @@ test("a remote command of one conversation does not withhold live text in the ne
   const started = await runtime.session.emit("assistant.turn_start", { turnId: "0" });
   fs.appendFileSync(journal, JSON.stringify(started) + "\n");
   await waitFor(() => shows("streamed")(turn("running")), "live text was withheld in the next conversation", 4_000);
+});
+
+test("without a journal a remote command's live reply is not withheld with the typed request before it", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (type, data) => runtime.session.emit(type, data);
+  const typed = await emit("user.message", { content: "typed" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await remoteCommand(emit);
+  await emit("assistant.turn_start", { turnId: "0" });
+  // The reply's first message opens its turn; the text that streams next is shown there.
+  await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+  await emit("assistant.message_delta", { messageId: "live", deltaContent: "streamed" });
+  await waitFor(() => transcriptTurnsOf(runtime).some((turn) => turn.id !== typed.id && shows("streamed")(turn)),
+    "the remote reply's live text was not shown in a turn of its own", 4_000);
 });
 
 test("background agents keep a failure quiet until the request ends", {
@@ -6938,6 +6973,10 @@ test("cold resume with unflushed in-memory session.resume clears durable ask_use
         data: { role: "system", content: "startup notice" },
       },
     ];
+    // With a journal the tracker reads the newest page of that log, which holds this resume,
+    // and never all of it.
+    session.eventLog = async () => session.history;
+    session.getEvents = async () => { throw new Error("the whole history was read"); };
   });
 
   await waitFor(
@@ -7340,4 +7379,245 @@ test("rotated /resume applies buffered lifecycle boundaries and newer in-memory 
       true
     );
   }
+});
+
+// With a journal the tracker reads only the end of Copilot's log at its start. These give it a
+// journal on disk and that log in memory: the journal's events, then those not yet written.
+function journalAndLog(session, fixture, written, unwritten = []) {
+  const journal = durableJournal(fixture);
+  realMkdirSync(join(journal, ".."), { recursive: true });
+  realWriteFileSync(journal, written.map((event) => JSON.stringify(event) + "\n").join(""));
+  session.history = [...written, ...unwritten];
+}
+let loggedAt = Date.parse("2026-09-01T04:00:00.000Z");
+const logged = (type, data = {}, extra = {}) =>
+  ({ id: uuid(), type, timestamp: new Date(loggedAt += 1_000).toISOString(), data, ...extra });
+const turnIds = (runtime) => transcriptTurnsOf(runtime).map((turn) => turn.id);
+const fillers = (count) => Array.from({ length: count }, () => logged("assistant.turn_end"));
+// What a close asks of Copilot, in order.
+function recordClose(session) {
+  const calls = [];
+  session.abortHandler = async () => {
+    calls.push("abort");
+    await session.emit("session.idle", { aborted: true });
+  };
+  session.enqueueHandler = async ({ command }) => (calls.push(`enqueue:${command}`), { queued: true });
+  return calls;
+}
+
+test("a resume's model is not overwritten by the journal's older one", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, [
+      logged("session.start", { selectedModel: "journal-model" }),
+      logged("user.message", { content: "work" }),
+      logged("assistant.turn_start", { turnId: "0" }),
+      logged("assistant.turn_end", { turnId: "0" }),
+    ], [logged("session.resume", { selectedModel: "resumed-model" })]);
+  });
+  await waitFor(() => runtime.durableReadsFinished > 0, "the journal was not read");
+  await waitFor(() => readSnapshot(runtime).model?.name === "resumed-model",
+    "the journal's older model replaced the resume's");
+});
+
+test("without a journal the history's models are each applied once", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session) => {
+    session.history = [
+      logged("session.start", { selectedModel: "first" }),
+      logged("session.model_change", { newModel: "second" }),
+    ];
+  });
+  const models = runtime.activityWrites.map((write) => write.model?.name);
+  assert.ok(models.includes("second") && models.lastIndexOf("first") < models.indexOf("second"),
+    `an older model was published again after a newer one: ${models}`);
+});
+
+test("close probes with an abort when the end of the log shows a turn that may be running", {
+  concurrency: false,
+}, async (t) => {
+  let calls;
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, [logged("assistant.turn_start", { turnId: "0" })]);
+    calls = recordClose(session);
+  });
+  requestClose(runtime);
+  await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued");
+  assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
+});
+
+for (const [name, answered] of Object.entries({
+  "is read": (answer) => answer(),
+  "is not answered in time": () => new Promise(() => {}),
+})) {
+  test(`the whole history rebuilds the transcript when the journal is lost while the end of the log ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const runtime = await createRuntime(t);
+    pinCopilotHome(t, runtime);
+    // The next conversation's log: a turn, more events than a page holds, and a turn that is running.
+    const next = { ...runtime, copilotSessionId: uuid() };
+    const log = [
+      logged("user.message", { content: "first" }, { id: "first" }),
+      ...fillers(250),
+      logged("user.message", { content: "last" }, { id: "last" }),
+      logged("assistant.turn_start", { turnId: "0" }),
+    ];
+    journalAndLog(runtime.session, next, log);
+    let wholeReads = 0;
+    runtime.session.getEvents = async () => (wholeReads += 1, log);
+    runtime.session.eventLog = async () => log;
+    const answer = runtime.session.eventLogTailHandler;
+    runtime.session.eventLogTailHandler = async (params) => {
+      // The journal goes, and a poll finds that out, before the page is answered.
+      realRmSync(durableJournal(next), { force: true });
+      const reads = runtime.durableReadsFinished;
+      runtime.intervalCallback();
+      await waitFor(() => runtime.durableReadsFinished > reads, "the journal's first read did not end");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return answered(() => answer(params));
+    };
+    runtime.session.sessionId = next.copilotSessionId;
+    await runtime.session.emit("session.start", { sessionId: next.copilotSessionId });
+    await waitFor(() => turnIds(runtime).join() === "first,last",
+      "the transcript was not rebuilt from the whole history", 8_000);
+    assert.equal(wholeReads, 1);
+  });
+}
+
+// A tracker started on a journal that ends in a running turn, and on a log that adds what Copilot
+// has not written: by default a resume. `page` answers the read of the end of the log, and
+// `counts.whole` is how often the whole log was read.
+async function startOnLogEnd(t, {
+  page = (answer) => answer(), written = () => [], unwritten = () => [logged("session.resume")],
+}) {
+  const counts = { whole: 0 };
+  const journal = [
+    logged("user.message", { content: "work" }, { id: "work" }),
+    logged("assistant.turn_start", { turnId: "0" }),
+    ...written(),
+  ];
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, journal, unwritten());
+    const answer = session.eventLogTailHandler;
+    session.eventLogTailHandler = (params) => page(() => answer(params), session);
+    session.eventLog = async () => session.history;
+    session.getEvents = async () => (counts.whole += 1, session.history);
+  });
+  await waitFor(() => turnIds(runtime)[0] === "work", "the journal was not read");
+  return { runtime, counts };
+}
+
+// The model shown tells which history the start took: the page's, or the whole log's.
+const fromPage = () => logged("session.model_change", { newModel: "page" });
+const rootTurnStart = () => logged("assistant.turn_start", { turnId: "1" });
+for (const [name, page, whole] of [
+  ["is the history's end when the log begins on it", () => ({ events: [fromPage()], hasMore: false }), 0],
+  ["is the history's end when it holds the root's turn start",
+    () => ({ events: [null, fromPage(), rootTurnStart()], hasMore: true }), 0],
+  ["is the history's end when it holds a resume that ended the root's turn",
+    () => ({ events: [fromPage(), logged("session.resume")], hasMore: true }), 0],
+  ["leaves the whole history to be read when it holds only a sub-agent's turn start",
+    () => ({ events: [fromPage(), { ...rootTurnStart(), agentId: "reviewer" }], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume of a session that was working",
+    () => ({ events: [fromPage(), logged("session.resume", { sessionWasActive: true })], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume that goes on with the turn",
+    () => ({ events: [fromPage(), logged("session.resume", { continuePendingWork: true })], hasMore: true }), 1],
+  ["leaves the whole history to be read when it does not say that the log begins on it",
+    () => ({ events: [fromPage()] }), 1],
+  ["leaves the whole history to be read when the answer has no list of events", () => ({ hasMore: false }), 1],
+  ["leaves the whole history to be read when it is refused", () => { throw new Error("Method not found"); }, 1],
+]) {
+  test(`the newest page of the log ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const { runtime, counts } = await startOnLogEnd(t, {
+      page, unwritten: () => [logged("session.model_change", { newModel: "whole" })],
+    });
+    await waitFor(() => readSnapshot(runtime).model?.name === (whole ? "whole" : "page"),
+      "the start took the other history");
+    assert.equal(counts.whole, whole);
+  });
+}
+
+test("an end of the log that is not answered in time leaves the history unread", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, counts } = await startOnLogEnd(t, { page: () => new Promise(() => {}) });
+  const calls = recordClose(runtime.session);
+  requestClose(runtime);
+  // Without a history the close cannot tell that the resume ended the turn.
+  await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued", 8_000);
+  assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
+  assert.equal(counts.whole, 0, "the whole history is not read in its place");
+});
+
+test("a start that the next conversation overtakes does not go on to read the whole history", {
+  concurrency: false,
+}, async (t) => {
+  const next = uuid();
+  const { runtime, counts } = await startOnLogEnd(t, { page: async (answer, session) => {
+    session.sessionId = next;
+    await session.emit("session.start", { sessionId: next });
+    return answer();
+  } });
+  assert.deepEqual(runtime.session.eventLogTailCalls.map(({ sessionId }) => sessionId),
+    [runtime.copilotSessionId]);
+  assert.equal(counts.whole, 1, "the next conversation has no journal, and reads its whole history once");
+});
+
+// Why each of these types is read from the end of the log: an event of it that Copilot has not
+// written changes what the start may take from an unwritten resume, or from the journal.
+for (const [type, data] of Object.entries({
+  "user.message": { content: "next" },
+  "assistant.turn_start": { turnId: "1" },
+  "assistant.turn_end": { turnId: "0" },
+  "assistant.message": { messageId: "reply", content: "text" },
+  "tool.execution_start": { toolName: "view", toolCallId: "call", arguments: {} },
+  "tool.execution_complete": { toolCallId: "call", success: true },
+  "hook.start": { hookType: "userPromptTransformed" },
+  "session.start": {},
+  "session.error": queryFailure,
+  "session.task_complete": { summary: "done" },
+})) {
+  test(`work after an unwritten resume keeps it from ending the turn: ${type}`, {
+    concurrency: false,
+  }, async (t) => {
+    const { runtime } = await startOnLogEnd(t, {
+      unwritten: () => [logged("session.resume"), logged(type, data)],
+    });
+    assert.deepEqual(turnIds(runtime), ["work"]);
+  });
+}
+
+test("an unwritten shutdown ends the turn that was running", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime } = await startOnLogEnd(t, { unwritten: () => [logged("session.shutdown")] });
+  assert.equal(transcriptTurnsOf(runtime)[0].isAborted, true);
+});
+
+test("unwritten permission requests and answers are counted with the journal's", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, counts } = await startOnLogEnd(t, {
+    // More than a page of events follows the journal's two requests, so they lie behind the page.
+    // Less than a page, and more than half of one, follows the root's turn start.
+    written: () => [
+      logged("permission.requested", { requestId: "answered" }),
+      logged("permission.requested", { requestId: "kept" }),
+      ...fillers(200),
+      rootTurnStart(),
+      ...fillers(150),
+    ],
+    unwritten: () => [
+      logged("permission.completed", { requestId: "answered" }),
+      logged("permission.requested", { requestId: "asked" }),
+    ],
+  });
+  await waitFor(() => readSnapshot(runtime).pendingPermissionRequestIds.sort().join() === "asked,kept",
+    "the pending permission requests are not the two unanswered ones");
+  assert.equal(counts.whole, 0);
 });

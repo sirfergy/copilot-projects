@@ -567,6 +567,17 @@ if (validSessionId && socketPath) {
         "tool.execution_complete",
     ]);
     const MAX_DURABLE_EVENT_BYTES = 4 * 1_024 * 1_024;
+    // Every type that the readers of the history's end test, in
+    // bootstrapConversation and the functions it hands the history to, but
+    // session.idle, which Copilot's log never holds.
+    const HISTORY_TAIL_EVENT_TYPES = [
+        "user.message", "assistant.turn_start", "assistant.turn_end", "assistant.message",
+        "tool.execution_start", "tool.execution_complete", "hook.start",
+        "session.start", "session.resume", "session.shutdown", "session.error",
+        "session.task_complete", "session.model_change", "subagent.started",
+        "permission.requested", "permission.completed",
+    ];
+    const HISTORY_TAIL_PAGE_SIZE = 200;
     const HISTORY_REPLAY_TIMEOUT_MS = 5_000;
     const PENDING_QUESTIONS_TIMEOUT_MS = 2_000;
     const QUESTION_EVENT_TYPES = [
@@ -2943,8 +2954,9 @@ if (validSessionId && socketPath) {
             const id = boundedMetadataText(event.data.messageId);
             // The open turn is this request's own once the transcript has read the
             // request's start. With no journal it reads live events at once. While a
-            // journal is lost it reads no start from before the loss, and the text is
-            // shown in the open turn rather than withheld for good.
+            // journal is lost it reads no start from before the loss, so text that
+            // arrives then is shown in the open turn. Text kept before the loss is
+            // shown only with its message's next piece.
             const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
             const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
             // Text that has no turn yet is kept, unshown, so that a message still
@@ -4943,9 +4955,9 @@ if (validSessionId && socketPath) {
         }
     }
 
-    async function sdkHistoryWithTimeout() {
+    async function sdkHistoryWithTimeout(read = () => session.getEvents()) {
         let timeout;
-        const historyPromise = Promise.resolve().then(() => session.getEvents());
+        const historyPromise = Promise.resolve().then(read);
         historyPromise.catch(() => {});
         try {
             return await Promise.race([
@@ -4960,6 +4972,30 @@ if (validSessionId && socketPath) {
         } finally {
             clearTimeout(timeout);
         }
+    }
+
+    // With a journal on disk the transcript is read from the journal, and the
+    // history adds only what Copilot has not written there yet: the end of its
+    // log. This reads the newest page of that log. The page is that end when
+    // the log begins on it, or when it holds a root turn start or an event
+    // that ended the root's turn: no reader of the history's end looks behind
+    // those for the open turn, the idle time or an unwritten resume, and older
+    // model and permission events are in the journal once Copilot has written
+    // them. For any other answer, and where Copilot offers no such read, it
+    // answers null.
+    async function sdkHistoryTail() {
+        let result;
+        try {
+            result = await session.connection.sendRequest("session.eventLog.read", {
+                sessionId: copilotSessionId, types: HISTORY_TAIL_EVENT_TYPES,
+                direction: "backward", max: HISTORY_TAIL_PAGE_SIZE,
+            });
+        } catch {}
+        const events = result?.events;
+        return Array.isArray(events) && (result.hasMore === false || events.some((event) =>
+                (event?.type === "assistant.turn_start" && !event.agentId)
+                || isInterruptingLifecycleBoundary(event)))
+            ? events : null;
     }
 
     function durableEventsPath() {
@@ -5288,8 +5324,22 @@ if (validSessionId && socketPath) {
             ? reconcileDurableHistory()
             : null;
         let historyLoaded = false;
+        let unappliedModelEvents = [];
         try {
-            history = await sdkHistoryWithTimeout();
+            // With a journal the history's end is enough. All of it is read
+            // where the newest page is not that end, and where the journal
+            // was lost meanwhile: the transcript is then rebuilt from it below.
+            let tail = null;
+            try {
+                if (durableTranscriptAuthoritative) {
+                    tail = await sdkHistoryWithTimeout(sdkHistoryTail);
+                }
+            } catch (error) {
+                if (durableTranscriptAuthoritative) throw error;
+            }
+            if (stale()) return;
+            history = tail !== null && durableTranscriptAuthoritative
+                ? tail : await sdkHistoryWithTimeout();
             if (stale()) return;
             if (durableTranscriptAuthoritative) {
                 for (const event of history) {
@@ -5299,9 +5349,9 @@ if (validSessionId && socketPath) {
                     }
                     try {
                         applyPermissionEvent(event, false);
-                        applyModelFromEvent(event);
                     } catch {}
                 }
+                unappliedModelEvents = history;
                 for (const event of trailingRootLifecycleEvents(history)) {
                     stagePendingDurableLifecycleEvent(event);
                 }
@@ -5364,6 +5414,13 @@ if (validSessionId && socketPath) {
                 await reconcileDurableHistory();
             } catch {}
             if (stale()) return;
+        }
+        // The journal's replay applies its own, older model events as it reads
+        // them, so the history's go after the journal's first read.
+        for (const event of unappliedModelEvents) {
+            try {
+                applyModelFromEvent(event);
+            } catch {}
         }
         transcriptInitialized = true;
         for (const event of queuedTranscriptEvents) {
