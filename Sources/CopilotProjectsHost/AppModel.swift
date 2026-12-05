@@ -19,6 +19,7 @@ struct RecentlyClosedSession: Equatable, Sendable {
     var hostId: String?
     var pullRequestKeys: [String]?
     var pullRequestsAreSet = false
+    var answersChildQuestions: Bool
     var parentSessionId: String?
     var copilotSessionId: String?
     var startingPrompt: String? = nil
@@ -2232,6 +2233,7 @@ final class AppModel: ObservableObject {
             hostId: session.hostId,
             pullRequestKeys: session.pullRequestKeys,
             pullRequestsAreSet: session.pullRequestsAreSet,
+            answersChildQuestions: session.answersChildQuestions,
             parentSessionId: session.parentSessionId,
             copilotSessionId: resolvedCopilotSessionId(for: session),
             startingPrompt: resolvedStartingPrompt
@@ -2337,6 +2339,7 @@ final class AppModel: ObservableObject {
             startingPrompt: entry.startingPrompt
         )
         session.pullRequestsAreSet = entry.pullRequestsAreSet
+        session.answersChildQuestions = entry.answersChildQuestions
         let previousSessionId = globalSelectedSessionId
         let insertIndex = min(max(0, entry.sessionIndex), projects[pi].sessions.count)
         projects[pi].sessions.insert(session, at: insertIndex)

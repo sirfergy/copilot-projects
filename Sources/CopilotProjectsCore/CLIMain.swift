@@ -455,7 +455,7 @@ public enum CLIMain {
     // MARK: - questions (automation)
 
     /// `questions` lists what a session asks, `answer-question` answers a form among them, and
-    /// `answer-child-questions` has a session answer the questions of its child sessions.
+    /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
     private static func questionCommand(
         _ command: String, _ args: [String], environment: [String: String]
     ) -> Int32 {
@@ -890,7 +890,7 @@ public enum CLIMain {
               --session ID [--project ID] [--request-id ID]
           copilot-projects answer-question         Answer a form among them, and wait for the result
               --session ID [--project ID] --request-id ID (--values-file PATH | --decline)
-          copilot-projects answer-child-questions  Have a session answer the questions of its child sessions
+          copilot-projects answer-child-questions  Have a session answer its child sessions' questions, or stop with --off
               --session ID [--project ID] [--off]
           copilot-projects set-parent-session      Group a session under a parent or ungroup it
               --session ID [--parent-session ID | --no-parent] [--project ID]
