@@ -392,7 +392,7 @@ private struct TranscriptToolsSection<ImageContent: View>: View {
                         if let name = row.name {
                             Text(name)
                                 .fontWeight(.light)
-                                .foregroundStyle(StudioStyle.secondaryText.opacity(0.75))
+                                .foregroundStyle(StudioStyle.secondaryText)
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         }
