@@ -311,6 +311,7 @@ final class AppModel: ObservableObject {
             )
         },
         listHosts: { [unowned self] in self.renderHosts() },
+        listStatusJSON: { [unowned self] in self.listStatusJSON() },
         setDefaultHost: { [unowned self] request in
             guard let pid = self.resolveProject(request) else { return .failure("no project") }
             guard self.projectIndex(pid) != nil else {
