@@ -106,6 +106,7 @@ final class AppModelTests: XCTestCase {
             }
             model.projects[0].sessions[1].agentActivity = activity
             model.projects[0].sessions[1].pullRequestsAreSet = true
+            model.projects[0].sessions[1].answersChildQuestions = false
 
             XCTAssertFalse(model.canReopenClosedSession)
             XCTAssertTrue(model.destroySession(projectId: project.id, sessionId: middle.id))
@@ -128,6 +129,7 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(reopened.hostId, "woodhaven")
             XCTAssertEqual(reopened.pullRequestKeys, ["github/copilot-projects#42"])
             XCTAssertTrue(reopened.pullRequestsAreSet, "A session whose pull requests were set stays so")
+            XCTAssertFalse(reopened.answersChildQuestions, "A session that was turned off stays off")
             XCTAssertEqual(reopened.parentSessionId, parent.id)
             XCTAssertEqual(
                 reopened.creationFingerprint,

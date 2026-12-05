@@ -890,7 +890,7 @@ public enum CLIMain {
               --session ID [--project ID] [--request-id ID]
           copilot-projects answer-question         Answer a form among them, and wait for the result
               --session ID [--project ID] --request-id ID (--values-file PATH | --decline)
-          copilot-projects answer-child-questions  Stop a session answering its child sessions' questions, or resume it
+          copilot-projects answer-child-questions  Have a session answer its child sessions' questions, or stop with --off
               --session ID [--project ID] [--off]
           copilot-projects set-parent-session      Group a session under a parent or ungroup it
               --session ID [--parent-session ID | --no-parent] [--project ID]

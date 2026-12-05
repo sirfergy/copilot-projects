@@ -830,7 +830,7 @@ final class SessionQuestionsTests: XCTestCase {
         let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
         try startApp(parents + children)
         for parent in parents {
-                try publish(parent)
+            try publish(parent)
         }
         // Another prompt lies in the parent's file, so the form waits behind it.
         try Data("{}".utf8).write(to: file(parents[0], "session-send"))
@@ -868,7 +868,7 @@ final class SessionQuestionsTests: XCTestCase {
         try startApp(parents + children)
         let first = form("first"), second = form("second"), choice = question("consent")
         for (parent, child) in zip(parents, children) {
-                try publish(parent)
+            try publish(parent)
             try publish(child, forms: [first])
         }
         // The parent has a form of a session that also waits on the user for a permission request. A second
@@ -924,7 +924,7 @@ final class SessionQuestionsTests: XCTestCase {
         try startApp(parents + children + [other])
         let asked = form("asked")
         for (parent, child) in zip(parents, children) {
-                try publish(parent)
+            try publish(parent)
             try publish(child, forms: [asked])
             try takePrompt(parent)
         }
@@ -1230,6 +1230,14 @@ final class SessionQuestionsTests: XCTestCase {
             return try XCTUnwrap(sessions).compactMap { $0["answersChildQuestions"] as? Bool }
         }
         XCTAssertEqual(try saved(), [false])
+        // An app that starts again reads it: the session is still off. It is shown so, and is sent nothing.
+        try startApp([parent, child, stepparent])
+        _ = model.setParentSession(projectId: nil, sessionId: child.id, parentSessionId: parent.id)
+        try publish(parent)
+        let shown = await model.questionCommand(command("questions", session: parent.id))
+        XCTAssertEqual(shown.text, #"{"answersChildQuestions":false,"forms":[],"questions":[]}"#)
+        try publish(child, forms: [form("after-the-start")])
+        XCTAssertFalse(hasPrompt(parent))
         let on = await model.questionCommand(command("answer-child-questions", session: parent.id))
         XCTAssertEqual(on.code, "on")
         XCTAssertEqual(try saved(), [])
