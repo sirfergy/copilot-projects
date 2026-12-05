@@ -207,7 +207,10 @@ public enum CLIMain {
                     + "usage: copilot-projects session-host [--session ID]")
                 return 2
             }
-        case "focus", "list-projects", "list-hosts", "list-status", "ping":
+        case "list-status":
+            // An app from before `--json` ignores the action and answers the table.
+            if parsed.flags["json"] != nil { req.action = "json" }
+        case "focus", "list-projects", "list-hosts", "ping":
             break
         default:
             fail("unknown command: \(command)")
@@ -872,7 +875,8 @@ public enum CLIMain {
               [--session ID]
           copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
               [--add] [URL | OWNER/REPO#N ...] [--session ID]
-          copilot-projects list-status (ls)        List per-session status + ids
+          copilot-projects list-status (ls)        List per-session status + ids, or each session's facts as JSON
+              [--json]
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]
           copilot-projects new-session             Add a session to a project [--cwd DIR] [--project ID] [--host HOST]

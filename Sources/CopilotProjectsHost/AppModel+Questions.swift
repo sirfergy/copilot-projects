@@ -46,7 +46,7 @@ extension AppModel {
         guard request.command == "answer-question" else {
             // A parent reads a child's question by its id. That reply holds no setting: it would be the child's.
             let only = request.requestId
-            return Self.questionJSON(PendingQuestions(
+            return Self.sortedJSON(PendingQuestions(
                 questions: questions.filter { only == nil || $0.requestId == only },
                 forms: forms.filter { only == nil || $0.requestId == only },
                 answersChildQuestions: only != nil ? nil : projects.flatMap(\.sessions).contains {
@@ -181,7 +181,8 @@ extension AppModel {
         return held
     }
 
-    private nonisolated static func questionJSON(_ value: some Encodable) -> String? {
+    /// One line of JSON with its keys in order, as the commands that answer a script print it.
+    nonisolated static func sortedJSON(_ value: some Encodable) -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) }

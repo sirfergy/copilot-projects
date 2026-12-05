@@ -1,0 +1,203 @@
+import AppKit
+import XCTest
+import CopilotProjectsCore
+import CopilotProjectsProtocol
+@testable import CopilotProjectsHost
+
+/// `list-status --json`: each session's facts as one JSON document, beside the table.
+@MainActor
+final class ListStatusJSONTests: XCTestCase {
+    private var root: URL!
+    private var model: AppModel!
+
+    private let earlier = "2026-12-05T21:02:11.000Z"
+    private let later = "2026-12-05T21:03:00.000Z"
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func owner(_ number: Int) -> String { "aaaaaaaa-0000-4000-8000-00000000000\(number)" }
+
+    private func request(_ command: String, action: String? = nil, session: String? = nil, text: String? = nil)
+        -> ControlRequest {
+        var request = ControlRequest(command: command)
+        request.action = action
+        request.sessionId = session
+        request.text = text
+        return request
+    }
+
+    /// What a tracker lists between turns, or in a turn when `turn` is true, with the `capabilities` of its workflow.
+    private func reading(_ owner: String, turn: Bool = false, capabilities: [String], age: TimeInterval = 1)
+        -> AgentActivitySnapshot {
+        var snapshot = AgentActivitySnapshot.tracker(processing: turn, age: age, owner: owner)
+        snapshot.workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64((Date().timeIntervalSince1970 - 1) * 1_000),
+            capabilities: capabilities, sendReady: !turn)
+        return snapshot
+    }
+
+    /// Two projects whose sessions differ in every fact the document reports.
+    private func startFleet() throws {
+        func session(_ id: String, _ title: String, host: String? = nil, parent: String? = nil) -> Session {
+            Session(id: id, title: title, cwd: root.path, hostId: host, parentSessionId: parent)
+        }
+        let fleet = [
+            session("lead", "Lead"), session("child", "Child", parent: "lead"), session("older", "Older tracker"),
+            session("parked", "Parked"), session("gone", "Gone"),
+        ]
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [
+            Project(id: "fleet", name: "Fleet", cwd: root.path, sessions: fleet),
+            Project(
+                id: "ops", name: "Ops", cwd: root.path, sessions: [session("remote", "Remote", host: "build-host")]),
+        ], selectedProjectId: nil))
+        model = AppModel(
+            stateRepository: repository, isAppActive: { false },
+            agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
+            sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")))
+        model.setLiveAgentSessionsForTesting(["lead", "child", "older", "parked"])
+
+        // In a turn in autopilot, with a subagent, a schedule, a known context and one prompt in its queue.
+        var lead = reading(owner(1), turn: true, capabilities: [RemotePendingMessage.capability])
+        lead.mode = "autopilot"
+        lead.activeSubagents = [TrackedSubagent(id: "agent", name: "explore", description: "Search", model: nil)]
+        lead.schedules = [TrackedSchedule(
+            id: 1, intervalMs: 900_000, cron: nil, tz: nil, at: nil, prompt: "Look again", recurring: true,
+            displayPrompt: nil, nextRunAt: later)]
+        lead.workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64((Date().timeIntervalSince1970 - 1) * 1_000),
+            capabilities: [RemotePendingMessage.capability], sendReady: false,
+            contextTokens: 81_234, contextTokenLimit: 200_000,
+            pendingMessages: [RemotePendingMessage(messageId: "m1", text: "Next", mode: .enqueue)])
+        try model.publishTracker(lead, sessionId: "lead")
+        XCTAssertTrue(model.handle(request("set-pull-requests", session: "lead", text: "owner/repo#12")).ok)
+        model.projects[0].sessions[0].markedUnread = true
+
+        // Waits on a question, a form asked before it and a permission request, which the app alerts the user of and
+        // so marks unread; its queue is listed and empty.
+        var child = reading(owner(2), turn: true, capabilities: [RemotePendingMessage.capability])
+        child.mode = "interactive"
+        child.trackedUserInputs = [TrackedUserInput(
+            requestId: "question", question: "Which?", choices: [], allowFreeform: true, requestedAt: later)]
+        child.trackedElicitations = [TrackedElicitation(
+            requestId: "form", message: "Which one?", mode: nil, url: nil, schema: nil, elicitationSource: nil,
+            requestedAt: earlier, toolCallId: "call")]
+        child.pendingPermissionRequestIds = ["permission"]
+        try model.publishTracker(child, sessionId: "child")
+
+        // A tracker that names no mode, lists no question, permission request or queue, and knows no context size.
+        var older = reading(owner(3), capabilities: [RemoteSessionActionKind.send.rawValue])
+        (older.trackedUserInputs, older.trackedElicitations, older.pendingPermissionRequestIds) = (nil, nil, nil)
+        try model.publishTracker(older, sessionId: "older")
+
+        // Parked while the app still holds its tracker's last reading.
+        try model.publishTracker(
+            reading(owner(4), capabilities: [RemotePendingMessage.capability]), sessionId: "parked")
+        model.projects[0].sessions[3].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
+
+        // Its Copilot is gone: the heartbeat is too old to be a reading. Its saved parent is no session of its project.
+        try model.publishTracker(
+            reading(owner(5), capabilities: [RemotePendingMessage.capability], age: 60), sessionId: "gone")
+        model.projects[0].sessions[4].parentSessionId = "remote"
+
+        // Never ran Copilot: its marker names none.
+        try Data("\n".utf8).write(to: root.appendingPathComponent("remote.copilot-session"))
+    }
+
+    func testTheDocumentHoldsEachSessionsFactsAndLeavesOutWhatTheAppDoesNotKnow() throws {
+        try startFleet()
+
+        let response = model.handle(request("list-status", action: "json"))
+        XCTAssertTrue(response.ok)
+        let text = try XCTUnwrap(response.text)
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(Array(document.keys), ["sessions"])
+        let sessions = try XCTUnwrap(document["sessions"] as? [[String: Any]])
+        XCTAssertEqual(
+            sessions.map { $0["id"] as? String }, ["lead", "child", "older", "parked", "gone", "remote"])
+        func facts(_ id: String) -> NSDictionary {
+            (sessions.first { $0["id"] as? String == id } ?? [:]) as NSDictionary
+        }
+        let fleet = ["id": "fleet", "name": "Fleet"]
+
+        XCTAssertEqual(facts("lead"), [
+            "id": "lead", "title": "Lead", "project": fleet, "host": "local", "status": "running", "unread": true,
+            "pullRequests": ["owner/repo#12"], "copilotSessionId": owner(1),
+            "mode": "autopilot", "turnActive": true, "activeSubagentCount": 1, "scheduleCount": 1,
+            "openQuestionCount": 0, "openPermissionCount": 0, "queuedPromptCount": 1,
+            "contextTokens": 81_234, "contextTokenLimit": 200_000,
+        ] as NSDictionary)
+        XCTAssertEqual(facts("child"), [
+            "id": "child", "title": "Child", "project": fleet, "parentSessionId": "lead", "host": "local",
+            "status": "waiting", "unread": true, "pullRequests": [String](), "copilotSessionId": owner(2),
+            "mode": "interactive", "turnActive": true, "activeSubagentCount": 0, "scheduleCount": 0,
+            "openQuestionCount": 2, "openPermissionCount": 1, "oldestQuestionAt": earlier, "queuedPromptCount": 0,
+        ] as NSDictionary)
+        XCTAssertEqual(facts("older"), [
+            "id": "older", "title": "Older tracker", "project": fleet, "host": "local", "status": "idle",
+            "unread": false, "pullRequests": [String](), "copilotSessionId": owner(3),
+            "turnActive": false, "activeSubagentCount": 0, "scheduleCount": 0,
+            "openQuestionCount": 0, "openPermissionCount": 0,
+        ] as NSDictionary)
+        // A parked session, and one whose Copilot is gone, carry nothing a tracker says.
+        XCTAssertEqual(facts("parked"), [
+            "id": "parked", "title": "Parked", "project": fleet, "host": "local", "status": "idle",
+            "parked": "parked", "unread": false, "pullRequests": [String](), "copilotSessionId": owner(4),
+        ] as NSDictionary)
+        XCTAssertEqual(facts("gone"), [
+            "id": "gone", "title": "Gone", "project": fleet, "host": "local", "status": "idle",
+            "unread": false, "pullRequests": [String](), "copilotSessionId": owner(5),
+        ] as NSDictionary)
+
+        // One line, keys in order, slashes as they are.
+        XCTAssertFalse(text.contains("\n"))
+        XCTAssertTrue(text.contains(#""pullRequests":["owner/repo#12"]"#), text)
+        XCTAssertTrue(text.hasSuffix(
+            #"{"host":"build-host","id":"remote","project":{"id":"ops","name":"Ops"},"#
+                + #""pullRequests":[],"status":"idle","title":"Remote","unread":false}]}"#), text)
+    }
+
+    func testWithoutTheActionTheTableIsWhatItWas() throws {
+        try startFleet()
+
+        XCTAssertEqual(model.handle(request("list-status")).text, """
+            Fleet/Lead  running [unread]  lead
+            Fleet/Child  waiting [unread]  child
+            Fleet/Older tracker  idle  older
+            Fleet/Parked  idle — Parked  parked
+            Fleet/Gone  idle  gone
+            Ops/Remote  idle  remote
+            """)
+    }
+
+    func testCLIAsksForTheDocumentOnlyWithTheFlag() throws {
+        let socketPath = root.appendingPathComponent("control.sock").path
+        var received: [ControlRequest] = []
+        let server = ControlServer(socketPath: socketPath) { request in
+            received.append(request)
+            return .success()
+        }
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+        var environment = ProcessInfo.processInfo.environment
+        environment["COPILOT_PROJECTS_SOCKET"] = socketPath
+
+        let cases: [([String], String?)] = [
+            (["list-status"], nil), (["list-status", "--json"], "json"), (["ls", "--json"], "json"),
+        ]
+        for (arguments, action) in cases {
+            XCTAssertEqual(CLIMain.run(arguments, environment: environment), 0)
+            XCTAssertEqual(received.last?.command, "list-status")
+            XCTAssertEqual(received.last?.action, action, arguments.joined(separator: " "))
+        }
+        XCTAssertEqual(received.count, 3)
+    }
+}

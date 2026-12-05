@@ -475,6 +475,7 @@ copilot-projects list-hosts                       # list This Mac + ~/.ssh/confi
 copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
 copilot-projects list-status
+copilot-projects list-status --json               # every session's facts as one line of JSON, for a script
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
 copilot-projects set-default-host woodhaven --project <id>
 copilot-projects new-session --project <id> --cwd /tmp --host woodhaven
@@ -489,6 +490,10 @@ copilot-projects help
 ```
 
 Targeting flags (`--project`, `--session`) override the environment defaults.
+
+`list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
+session and none for what it does not know. [The README](../README.md#command-line-access)
+lists the keys and when each is absent; keys may be added later, and none is removed.
 
 `copilot-projects install-cli [--dir DIRECTORY]` installs a launcher pointing to the real
 running executable (default: `~/.local/bin`). It is safe to repeat through that launcher;
