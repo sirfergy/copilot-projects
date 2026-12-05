@@ -462,12 +462,14 @@ final class WorkspaceLayoutTests: XCTestCase {
             let terminalX = terminalView.convert(terminalView.bounds, to: nil).minX
             let panes = "Projects \(projectsSplit.subviews[0].frame.width) wide, terminal from x \(terminalX)"
 
-            // The terminal shows an OSC 8 link and a bare URL on its top row, and a link over its
-            // bottom quarter, where the drawer's controls cover it.
+            // The terminal shows an OSC 8 link, a bare URL and a path that does not exist (a link
+            // that a click does not open) on its top row, and a link over its bottom quarter, where
+            // the drawer's controls cover it.
             let grid = terminalView.terminalDimensions
             let gridSize = terminalView.getOptimalFrameSize().size
             let coveredRows = grid.rows / 4
-            terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07} https://example.org/x"
+            terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07}"
+                + " https://example.org/x /no-such-directory/file.txt"
                 + "\u{1b}[\(grid.rows - coveredRows + 1);1H\u{1b}]8;;https://example.net/\u{07}"
                 + String(repeating: "x", count: grid.cols * coveredRows - 1) + "\u{1b}]8;;\u{07}")
             @MainActor func topRowPoint(column: CGFloat) -> NSPoint {
@@ -483,6 +485,7 @@ final class WorkspaceLayoutTests: XCTestCase {
                 ("terminal-uncovered", NSPoint(x: 420, y: 300), .iBeam),
                 ("terminal-explicit-link", topRowPoint(column: 1), .pointingHand),
                 ("terminal-bare-url", topRowPoint(column: 8), .pointingHand),
+                ("terminal-blocked-link", topRowPoint(column: 30), .iBeam),
                 ("markdown-text", markdownPoint, .iBeam),
                 ("markdown-link", markdownLinkPoint, .pointingHand),
                 ("prompt-textfield", promptPoint, .iBeam),
