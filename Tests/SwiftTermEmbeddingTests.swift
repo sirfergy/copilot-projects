@@ -980,6 +980,19 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertEqual(view.getSelection(), "atu")
         view.selectNone()
 
+        // A drag of two points across a cell's edge is below the app's own drag threshold, but
+        // SwiftTerm selects at once: over an ordinary link the hand becomes the I-beam then.
+        view.feed(text: " https://example.org/x")
+        let edgeDragStart = NSPoint(x: 17 * cellW - 1, y: view.bounds.height - 0.5 * cellH)
+        let edgeDragEnd = NSPoint(x: 17 * cellW + 1, y: view.bounds.height - 0.5 * cellH)
+        NSCursor.pointingHand.set()
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: edgeDragStart, in: view))
+        view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: edgeDragEnd, in: view))
+        XCTAssertTrue(view.selectionActive)
+        XCTAssertEqual(NSCursor.current, .iBeam)
+        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: edgeDragEnd, in: view))
+        view.selectNone()
+
         // 5. Displaced mouseUp without an intervening mouseDragged neither routes a link
         // under the release point nor forwards a PTY click.
         view.mouseDown(with: try mouseEvent(.leftMouseDown, at: linkPoint, in: view))
