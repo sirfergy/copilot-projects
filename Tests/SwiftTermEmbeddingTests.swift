@@ -866,6 +866,14 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         await model.detachAllClientsAndDrain()
     }
 
+    /// SwiftTerm's own answer for these links is the pointing hand.
+    @MainActor
+    func testNoLinkAsksForThePointingHand() {
+        let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        XCTAssertFalse(view.pointerShowsHand(overLink: "https://example.com/", isExplicit: true))
+        XCTAssertFalse(view.pointerShowsHand(overLink: "https://example.com/", isExplicit: false))
+    }
+
     @MainActor
     func testOsc8AppDeepLinkClicksRouteInProcessWithoutPTYMouseOrAlert() async throws {
         let (view, window) = focusedInputTerminal()

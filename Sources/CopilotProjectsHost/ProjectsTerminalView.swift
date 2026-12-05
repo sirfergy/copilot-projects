@@ -558,6 +558,17 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
+    /// Without this, SwiftTerm shows the pointing hand over a link in the
+    /// terminal. It chooses the hand after it has asked `pointerCursor(modifiers:)`,
+    /// so that override alone does not prevent it.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool { false }
+
+    /// Without this, SwiftTerm sets its own pointer on every mouse move inside
+    /// the terminal's bounds, also where another view covers the terminal, and
+    /// in the focused terminal it does so after the container's monitor.
+    /// Given the pointer that is already set, it sets none.
+    override func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor { NSCursor.current }
+
     private func enterCoreGraphicsFallback() {
         rendererMode = .coreGraphicsFallback
         applyCoreGraphicsRenderer(name: "coregraphics-fallback")
