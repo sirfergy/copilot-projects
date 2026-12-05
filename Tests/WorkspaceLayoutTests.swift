@@ -425,7 +425,8 @@ final class WorkspaceLayoutTests: XCTestCase {
                 XCTAssertEqual(md.visibleRect, md.bounds)
             }
 
-            @MainActor func movePointer(to point: NSPoint, in targetWindow: NSWindow = window) {
+            @MainActor @discardableResult
+            func movePointer(to point: NSPoint, in targetWindow: NSWindow = window) -> NSEvent? {
                 guard let event = NSEvent.mouseEvent(
                     with: .mouseMoved,
                     location: point,
@@ -438,9 +439,10 @@ final class WorkspaceLayoutTests: XCTestCase {
                     pressure: 0
                 ) else {
                     XCTFail("Could not construct mouseMoved event")
-                    return
+                    return nil
                 }
                 NSApp.sendEvent(event)
+                return event
             }
 
             let promptPoint = try XCTUnwrap(textFields.first(where: { $0.isEditable })).convert(NSPoint(x: 20, y: 10), to: nil)
@@ -460,8 +462,27 @@ final class WorkspaceLayoutTests: XCTestCase {
             let terminalX = terminalView.convert(terminalView.bounds, to: nil).minX
             let panes = "Projects \(projectsSplit.subviews[0].frame.width) wide, terminal from x \(terminalX)"
 
+            // The terminal shows an OSC 8 link and a bare URL on its top row, and a link over its
+            // bottom quarter, where the drawer's controls cover it.
+            let grid = terminalView.terminalDimensions
+            let gridSize = terminalView.getOptimalFrameSize().size
+            let coveredRows = grid.rows / 4
+            terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07} https://example.org/x"
+                + "\u{1b}[\(grid.rows - coveredRows + 1);1H\u{1b}]8;;https://example.net/\u{07}"
+                + String(repeating: "x", count: grid.cols * coveredRows - 1) + "\u{1b}]8;;\u{07}")
+            @MainActor func topRowPoint(column: CGFloat) -> NSPoint {
+                terminalView.convert(NSPoint(
+                    x: (column + 0.5) * gridSize.width / CGFloat(grid.cols),
+                    y: terminalView.bounds.maxY - gridSize.height / CGFloat(grid.rows) / 2), to: nil)
+            }
+            // Asked without regard to what covers it, the terminal finds the link under the chip.
+            let overChip = try XCTUnwrap(movePointer(to: NSPoint(x: 900, y: 102)))
+            XCTAssertTrue(terminalView.hasLink(at: overChip), panes)
+
             let points: [(String, NSPoint, NSCursor)] = [
                 ("terminal-uncovered", NSPoint(x: 420, y: 300), .iBeam),
+                ("terminal-explicit-link", topRowPoint(column: 1), .pointingHand),
+                ("terminal-bare-url", topRowPoint(column: 8), .pointingHand),
                 ("markdown-text", markdownPoint, .iBeam),
                 ("markdown-link", markdownLinkPoint, .pointingHand),
                 ("prompt-textfield", promptPoint, .iBeam),
