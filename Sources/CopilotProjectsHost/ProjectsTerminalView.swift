@@ -558,10 +558,24 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
-    /// Without this, SwiftTerm shows the pointing hand over a link in the
-    /// terminal. It chooses the hand after it has asked `pointerCursor(modifiers:)`,
-    /// so that override alone does not prevent it.
-    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool { false }
+    private var sawLinkUnderPointer = false
+
+    /// Whether a click at this event's place opens a link in the terminal. SwiftTerm
+    /// has no public query: it answers through `pointerShowsHand` when asked to look.
+    /// The look also moves the hover underline, and reports nothing to the program.
+    func hasLink(at event: NSEvent) -> Bool {
+        sawLinkUnderPointer = false
+        cursorUpdate(with: event)
+        return sawLinkUnderPointer
+    }
+
+    /// False, so that SwiftTerm sets no hand itself: it would also set it over a
+    /// view of ours that covers a link, and it chooses the hand after it has asked
+    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        sawLinkUnderPointer = true
+        return false
+    }
 
     /// Without this, SwiftTerm sets its own pointer on every mouse move inside
     /// the terminal's bounds, also where another view covers the terminal, and
