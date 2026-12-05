@@ -154,9 +154,11 @@ final class SessionQuestionsTests: XCTestCase {
         FileManager.default.fileExists(atPath: file(session, "session-send").path)
     }
 
-    /// The session's tracker takes the prompt handed to it and lists its receipt.
+    /// The session's tracker takes the prompt handed to it and lists its receipt, in a turn unless `turn` is false.
     @discardableResult
-    private func takePrompt(_ session: Session, _ state: RemoteOperationState = .applied) throws -> SendHandoff {
+    private func takePrompt(
+        _ session: Session, _ state: RemoteOperationState = .applied, turn: Bool = true
+    ) throws -> SendHandoff {
         let url = file(session, "session-send")
         let handed = try JSONDecoder().decode(SendHandoff.self, from: Data(contentsOf: url))
         try FileManager.default.removeItem(at: url)
@@ -166,7 +168,7 @@ final class SessionQuestionsTests: XCTestCase {
             updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
             errorCode: state == .rejected ? "target-unavailable" : nil,
             payloadFingerprint: handed.payloadFingerprint))
-        try publish(session)
+        try publish(session, turn: turn)
         return handed
     }
 
@@ -633,7 +635,7 @@ final class SessionQuestionsTests: XCTestCase {
         notifies(workers[1])
 
         // While the app has no reading of the parent, the last answer stands. For a wait that begins then
-        // the answer is that the parent has nothing, whatever it had of an earlier wait.
+        // with another question the answer is that the parent has nothing, whatever it had of an earlier wait.
         try ask(workers[2])
         try ask(workers[3])
         try publish(workers[3])
@@ -642,6 +644,11 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.count, 2)
         try publish(workers[3], forms: [form("again")])
         notifies(workers[3])
+        // A wait that was interrupted and resumes with the same question is not one that begins: with no
+        // reading of the parent, that question stays with the parent.
+        try publish(workers[2])
+        try publish(workers[2], forms: [form(workers[2].id)])
+        XCTAssertEqual(asks.count, 3)
         // A parent whose Copilot is gone has no question.
         model.setLiveAgentSessionsForTesting(Set(workers.map(\.id)))
         model.reconcileStatus(now: Date())
@@ -714,9 +721,10 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation, .elicitation])
 
         // Once the permission request is answered the parent has all that the session waits on again. So it
-        // has once the user has answered the question that was the user's: the third worker's next heartbeat
-        // lists the form alone. Each of the three notifies of its question when the parent's turn ends. The
-        // fourth worker's notification of a question still stands, and it does not notify again.
+        // has once the user has answered a question with choices that was the user's: the third worker's next
+        // heartbeat lists the form alone. Each of the three notifies of its question when the parent's turn
+        // ends. The fourth worker's notification names the form the parent has, the older of its two, so it
+        // still stands, and the worker does not notify again.
         try publish(workers[1], forms: [forms[1]])
         try model.publishTracker(snapshot(workers[2], forms: [forms[2]], age: 0), sessionId: workers[2].id)
         try publish(parent, turn: false, transition: Date().addingTimeInterval(1))
@@ -749,6 +757,290 @@ final class SessionQuestionsTests: XCTestCase {
         await fulfillment(of: [posted], timeout: 5)
         XCTAssertEqual(asks.compactMap(\.sessionId), [child.id, parent.id])
         XCTAssertEqual(asks.map(\.kind), [.elicitation, .permission])
+    }
+
+    func testAChildNotifiesOfAQuestionItsParentGivesUpWhileItWaitsOnTheUserForSomethingElse() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let workers = (0..<4).map { Session(title: "Worker \($0)", cwd: root.path, parentSessionId: parent.id) }
+        let busy = Session(title: "Busy orchestrator", cwd: root.path)
+        let late = Session(title: "Late worker", cwd: root.path, parentSessionId: busy.id)
+        let told = Session(title: "Told worker", cwd: root.path, parentSessionId: busy.id)
+        try startApp([parent] + workers + [busy, late, told])
+        for answering in [parent, busy] {
+            _ = await model.questionCommand(command("answer-child-questions", session: answering.id))
+        }
+        try publish(parent)
+        let forms = workers.map { form($0.id) }
+        let choice = question("consent")
+        // The third worker asks a question with choices first, which is the user's and notifies. The parent is
+        // then handed each worker's form.
+        try publish(workers[2], questions: [choice])
+        for (worker, form) in zip(workers, forms) {
+            try publish(worker, questions: worker.id == workers[2].id ? [choice] : [], forms: [form])
+            try takePrompt(parent)
+        }
+        // The first and the fourth worker go on to ask for a permission, and the second asks a question with
+        // choices, which notifies.
+        try publish(workers[0], forms: [forms[0]], permissions: ["asked"])
+        try publish(workers[1], questions: [choice], forms: [forms[1]])
+        try publish(workers[3], forms: [forms[3]], permissions: ["asked"])
+        XCTAssertEqual(asks.compactMap(\.sessionId), [workers[2].id, workers[1].id])
+
+        // The fourth worker's permission request is answered while the app has no reading of the parent: the
+        // parent still has that worker's form, as far as the app can tell.
+        try model.publishTracker(snapshot(parent, age: 20), sessionId: parent.id)
+        try publish(workers[3], forms: [forms[3]])
+        XCTAssertEqual(asks.count, 2)
+        // The reading returns, and the parent's turn has ended. The first worker notifies of its question
+        // though it still waits on the user for a permission, and so does the fourth. The other two each have
+        // a notification of a question up, so the user is asked already.
+        try publish(parent, turn: false, transition: Date().addingTimeInterval(1))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [2, 1, 0, 3].map { workers[$0].id })
+        // Once the user has answered a worker's question with choices, the worker's next heartbeat lists the
+        // form alone, which the parent has given up: the worker notifies of it.
+        for worker in [1, 2] {
+            try model.publishTracker(
+                snapshot(workers[worker], forms: [forms[worker]], age: 0), sessionId: workers[worker].id)
+        }
+        XCTAssertEqual(asks.compactMap(\.sessionId), [2, 1, 0, 3, 1, 2].map { workers[$0].id })
+        XCTAssertEqual(asks.map(\.kind), Array(repeating: StatusNotificationKind.elicitation, count: 6))
+
+        // A form that joins a wait which has asked the user posts nothing, as without the setting, when its
+        // parent cannot be handed it: the parent never had it. Another worker's form that the parent cannot
+        // be handed notifies, as the first prompt of its wait.
+        try publish(busy, permissions: ["own"])
+        try publish(late, permissions: ["asked"])
+        try publish(late, forms: [form("late")], permissions: ["asked"])
+        try publish(told, forms: [form("told")])
+        XCTAssertFalse(hasPrompt(busy))
+        XCTAssertEqual(asks.compactMap(\.sessionId).dropFirst(6), [told.id])
+        // The parent takes both forms once it can. It then answers the one that joined the permission request,
+        // while that worker asks a question with choices: the form is not given up, and the question is one
+        // more prompt of a wait that has asked the user. So is a question that the other worker goes on to
+        // ask: its notification of the form still stands, though the parent has the form now.
+        try publish(busy)
+        try takePrompt(busy)
+        try takePrompt(busy)
+        try publish(late, questions: [choice], permissions: ["asked"])
+        try publish(told, questions: [choice], forms: [form("told")])
+        XCTAssertEqual(asks.count, 7)
+    }
+
+    func testAParentThatLeavesItsTurnUnheardNoLongerHasTheQuestion() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        let earlier = Date().addingTimeInterval(-60)
+        try publish(parent, transition: earlier)
+        try publish(child, forms: [form("asked")])
+        try takePrompt(parent)
+        XCTAssertTrue(asks.isEmpty)
+        // A tracker that hears no event of the turn ends it at its second idle reading running, and leaves the
+        // time of the last transition as it was: here from before the prompt.
+        try publish(parent, turn: false, transition: earlier)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+    }
+
+    func testAPromptHandedOverAsTheParentsTurnEndsStaysWithTheParent() async throws {
+        let parents = (0..<2).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+        let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
+        try startApp(parents + children)
+        for parent in parents {
+            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+            try publish(parent)
+        }
+        // Another prompt lies in the parent's file, so the form waits behind it.
+        try Data("{}".utf8).write(to: file(parents[0], "session-send"))
+        try publish(children[0], forms: [form("asked")])
+        // That prompt goes and the parent's turn ends. No scan has read either when a status pass hands the
+        // form over: the app's reading still shows the parent in its turn.
+        try FileManager.default.removeItem(at: file(parents[0], "session-send"))
+        try JSONEncoder().encode(snapshot(parents[0], turn: false))
+            .write(to: file(parents[0], "agent-activity"), options: .atomic)
+        model.reconcileStatus(now: Date())
+        XCTAssertTrue(hasPrompt(parents[0]))
+        // A pass with no scan before it still holds that reading. The next scan reads the idle parent. No
+        // reading showed it in a turn with the prompt applied, so it has not begun the turn the prompt
+        // starts, and it has the question.
+        model.reconcileStatus(now: Date())
+        try model.publishTracker(snapshot(parents[0], turn: false, age: 0), sessionId: parents[0].id)
+        XCTAssertTrue(asks.isEmpty)
+        // Its tracker applies the prompt and has not heard the turn begin yet: the parent still has it.
+        try takePrompt(parents[0], turn: false)
+        XCTAssertTrue(asks.isEmpty)
+
+        // The other parent's tracker has heard no event of its turn's end. It accepts the prompt, and a
+        // heartbeat written after the hand-over still shows the turn. The next ends it, and the parent has
+        // the question in the same way.
+        try publish(children[1], forms: [form("asked")])
+        try takePrompt(parents[1], .accepted)
+        try model.publishTracker(snapshot(parents[1], age: 0), sessionId: parents[1].id)
+        try model.publishTracker(snapshot(parents[1], turn: false, age: 0), sessionId: parents[1].id)
+        XCTAssertTrue(asks.isEmpty)
+    }
+
+    func testAFormTheParentGivesUpIsToldFromTheSessionsOtherForms() async throws {
+        let parents = (0..<3).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+        let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
+        try startApp(parents + children)
+        let first = form("first"), second = form("second"), choice = question("consent")
+        for (parent, child) in zip(parents, children) {
+            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+            try publish(parent)
+            try publish(child, forms: [first])
+        }
+        // The parent has a form of a session that also waits on the user for a permission request. A second
+        // form joins, which the parent cannot be handed: it waits itself by then. The parent still has the
+        // first, wherever the tracker lists it, so none is given up, and the second is one more prompt of a
+        // wait that has asked the user.
+        try takePrompt(parents[0])
+        try publish(children[0], forms: [first], permissions: ["asked"])
+        try publish(parents[0], permissions: ["own"])
+        try publish(children[0], forms: [second, first], permissions: ["asked"])
+        XCTAssertTrue(asks.isEmpty)
+
+        // The parent answers its form while a notification of a question with choices is up, and a form
+        // joins that it cannot be handed. Once the user has answered the question with choices no form is
+        // given up: the parent never had the one that is left.
+        try takePrompt(parents[1])
+        try publish(children[1], questions: [choice], forms: [first])
+        try publish(children[1], questions: [choice])
+        try publish(parents[1], permissions: ["own"])
+        try publish(children[1], questions: [choice], forms: [second])
+        try model.publishTracker(snapshot(children[1], forms: [second], age: 0), sessionId: children[1].id)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id])
+
+        // The parent's tracker refuses the prompt for one form, which notifies. The parent is handed a second
+        // form and ends its turn. Once the user has answered the first form, the session notifies of the
+        // second, which the parent has given up.
+        try takePrompt(parents[2], .rejected)
+        try publish(children[2], forms: [first, second])
+        try takePrompt(parents[2])
+        try publish(parents[2], turn: false, transition: Date().addingTimeInterval(1))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id, children[2].id])
+        try model.publishTracker(snapshot(children[2], forms: [second], age: 0), sessionId: children[2].id)
+        XCTAssertEqual(asks.compactMap(\.sessionId), [children[1].id, children[2].id, children[2].id])
+    }
+
+    func testAQuestionWhosePromptTheAppCannotRecordIsTheUsers() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
+        try startApp([parent, child])
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        // The app cannot read its ledger, so it sends nothing: it could not tell a prompt it had sent before.
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("ledger.json"), withIntermediateDirectories: false)
+        try publish(child, forms: [form("asked")])
+        XCTAssertFalse(hasPrompt(parent))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [child.id])
+    }
+
+    func testAPermissionRequestsTimerPostsNoNotificationOfAQuestionTheParentHas() async throws {
+        let parents = (0..<3).map { Session(title: "Orchestrator \($0)", cwd: root.path) }
+        let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
+        let other = Session(title: "Other", cwd: root.path)
+        try startApp(parents + children + [other])
+        let asked = form("asked")
+        for (parent, child) in zip(parents, children) {
+            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+            try publish(parent)
+            try publish(child, forms: [asked])
+            try takePrompt(parent)
+        }
+        /// The child's permission request leaves its tracker's file, or `permissions` join it there, and no scan
+        /// reads that before the timer of the child's earlier request. The test waits for the alert of a
+        /// request of another session. The child's delay began before that one's, and nothing orders the two
+        /// timers: a notification the child posted later would go unseen here.
+        func permissionGoesUnscanned(_ child: Session, permissions: [String] = []) async throws {
+            let posted = expectation(description: "the other session's permission alert")
+            alerts.onPost = { if $0.kind == .permission, $0.sessionId == other.id { posted.fulfill() } }
+            try publish(other)
+            try publish(other, permissions: ["asked"])
+            try JSONEncoder().encode(snapshot(child, forms: [asked], permissions: permissions))
+                .write(to: file(child, "agent-activity"), options: .atomic)
+            await fulfillment(of: [posted], timeout: 5)
+        }
+
+        // The parent has the question, so the timer of a request that went posts nothing for it. The session
+        // notifies when the parent's turn ends.
+        try publish(children[0], forms: [asked], permissions: ["approved"])
+        try await permissionGoesUnscanned(children[0])
+        XCTAssertEqual(asks.compactMap(\.sessionId), [other.id])
+        try publish(parents[0], turn: false, transition: Date().addingTimeInterval(1))
+        XCTAssertEqual(asks.compactMap(\.sessionId), [other.id, children[0].id])
+        XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation])
+
+        // A question with choices that joined as the request went is the user's, whatever the parent has: the
+        // request's timer posts the notification of it, as it does without the setting.
+        try publish(children[1], forms: [asked], permissions: ["approved"])
+        let notified = expectation(description: "the notification of the question with choices")
+        alerts.onPost = { if $0.kind == .elicitation, $0.sessionId == children[1].id { notified.fulfill() } }
+        try JSONEncoder().encode(snapshot(children[1], questions: [question("consent")], forms: [asked]))
+            .write(to: file(children[1], "agent-activity"), options: .atomic)
+        await fulfillment(of: [notified], timeout: 5)
+
+        // A request that went leaves the parent with all the session asks, and what was scheduled for the
+        // request goes with it. So its timer posts nothing for a second request that no scan has read yet.
+        try publish(children[2], forms: [asked], permissions: ["approved"])
+        try publish(children[2], forms: [asked])
+        let posted = asks.count
+        try await permissionGoesUnscanned(children[2], permissions: ["second"])
+        XCTAssertEqual(asks.compactMap(\.sessionId).dropFirst(posted), [other.id])
+    }
+
+    func testAPermissionRequestsTimerNotifiesOfAQuestionThoughAnOlderNotificationStands() async throws {
+        let alone = Session(title: "Worker", cwd: root.path)
+        try startApp([alone])
+        // The session notifies of a question that its tracker lists under an id it cannot follow. The app's
+        // record of that notification stands until the turn ends, also once the question is answered.
+        try publish(alone, questions: [question(NotificationReplyResolver.syntheticRequestPrefix + "call")])
+        try publish(alone)
+        XCTAssertEqual(asks.map(\.kind), [.elicitation])
+        // Later in that turn a permission request comes and goes within its delay, and a question joins, with
+        // no scan between. The request's timer posts the question's notification all the same.
+        try publish(alone, permissions: ["approved"])
+        let notified = expectation(description: "the notification of the question that joined")
+        alerts.onPost = { if $0.kind == .elicitation { notified.fulfill() } }
+        try JSONEncoder().encode(snapshot(alone, questions: [question("consent")]))
+            .write(to: file(alone, "agent-activity"), options: .atomic)
+        await fulfillment(of: [notified], timeout: 5)
+    }
+
+    func testWhatJoinsAWaitOnABudgetDecisionIsOneMorePromptOfThatWait() async throws {
+        let parent = Session(title: "Orchestrator", cwd: root.path)
+        let alone = Session(title: "Alone", cwd: root.path)
+        let waits = [alone, Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)]
+        let other = Session(title: "Other", cwd: root.path)
+        try startApp([parent, other] + waits)
+        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        try publish(parent)
+        /// The session waits on a budget decision, and on what joins it.
+        func decides(_ session: Session, questions: [TrackedUserInput] = [], permissions: [String] = []) throws {
+            var waiting = snapshot(session, questions: questions, permissions: permissions)
+            waiting.workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000), capabilities: [], sendReady: false,
+                budgetRequest: RemoteBudgetRequest(requestId: "budget", maxAiCredits: 30, usedAiCredits: 31))
+            try model.publishTracker(waiting, sessionId: session.id)
+        }
+        // A wait on a budget decision has asked the user, with the notification of the budget. It lists no form,
+        // so no parent has anything of it, with the setting or without. A question that joins it is one more
+        // prompt of that wait, and so is a permission request.
+        for session in waits {
+            try decides(session)
+            try decides(session, questions: [question("consent")])
+            try decides(session)
+            try decides(session, permissions: ["asked"])
+        }
+        // The test waits for the alert of a request of another session. The delay of each request above began
+        // before that one's, and nothing orders the timers: a notification posted later would go unseen here.
+        let posted = expectation(description: "the other session's permission alert")
+        alerts.onPost = { if $0.kind == .permission, $0.sessionId == other.id { posted.fulfill() } }
+        try publish(other)
+        try publish(other, permissions: ["asked"])
+        await fulfillment(of: [posted], timeout: 5)
+        XCTAssertEqual(asks.compactMap(\.sessionId), waits.map(\.id) + [other.id])
     }
 
     func testAQuestionItsParentHadWhenTheAppQuitNotifiesOnceTheParentNoLongerHasIt() async throws {
@@ -825,8 +1117,8 @@ final class SessionQuestionsTests: XCTestCase {
         try startAgain()
         XCTAssertTrue(alerts.events.isEmpty)
         // An app that quit after it saved the prompt's record and before it handed the prompt over left the
-        // record pending. The record of a prompt the tracker rejected says so, also when the tracker no longer
-        // lists the receipt. The parent has neither question.
+        // record pending. A record that an earlier start of the app saved as rejected says so, also when the
+        // tracker no longer lists the receipt. The parent has neither question.
         receipts[parent.id] = []
         for state in ["pending", "rejected"] {
             try queued.replacingOccurrences(of: "\"queued\"", with: "\"\(state)\"")

@@ -866,14 +866,21 @@ longer the child's parent. While that notification stands the question is yours:
 parent does brings no second one, though the parent can still answer first. A child that also
 waits on something a parent is not told of notifies you as it does without the setting, and
 a permission request that joins a question the parent has notifies as a permission request.
-A child that is waiting on you for a permission request, or for a question a parent is not
-told of, when its parent stops having the question does not notify again for the question
-then. Where the parent's turn had ended, it does when a later turn of that parent ends with
-the question still open.
-While the app has no reading of the parent's tracker, nothing changes. An app that starts
-again notifies of nothing at its first reading. At the next it notifies of a question whose
-parent no longer has it, which can repeat, once for each start of the app, a notification
-from before it quit.
+A child that is waiting on you for a permission request when its parent stops having the
+question notifies you of the question then. A child that had already notified you of another
+of its questions, which is still open, notifies you of this one once that other question is
+answered, if this one is still open and the parent does not have it then. A parent that is in
+a later turn by then has the question again, and the child notifies you when that turn ends.
+The app cannot tell that the other question is answered when its tracker lists it under no
+request id the app can follow: that notification stands until the child's turn ends, and this
+one is not posted. Questions that the parent stops having at the same time get one
+notification between them. A notification names the child's oldest open question, whoever has
+it, one that Copilot asks with choices or for a typed answer before any form.
+While the app has no reading of the parent's tracker, nothing changes, also for a child whose
+own wait was interrupted and resumes with the same question. An app that starts again
+notifies of nothing at its first reading. At the next it notifies of a question that
+its first reading took for the parent's and whose parent no longer has it, which can repeat,
+once for each start of the app, a notification from before it quit.
 
 A conversation of the parent is told of a question once, for as long as the app remembers
 the prompt (about a week): a parent that starts a new conversation, or whose Copilot is
