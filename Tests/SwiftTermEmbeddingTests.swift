@@ -964,11 +964,14 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertTrue(routed.isEmpty)
         XCTAssertTrue(delegate.writes.isEmpty)
 
-        // 4. Dragging across the link selects text instead of routing the deep link.
+        // 4. Dragging across the link selects text instead of routing the deep link, and the
+        // pointing hand that the pointer had over the link becomes the I-beam.
         routed.removeAll()
         let dragEndPoint = point(col: 5)
+        NSCursor.pointingHand.set()
         view.mouseDown(with: try mouseEvent(.leftMouseDown, at: linkPoint, in: view))
         view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: dragEndPoint, in: view))
+        XCTAssertEqual(NSCursor.current, .iBeam)
         XCTAssertTrue(view.selectionActive)
         XCTAssertTrue(view.shouldSuppressAgentClickForwarding(for: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view)))
         view.mouseUp(with: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view))

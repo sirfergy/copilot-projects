@@ -560,7 +560,8 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     private var sawLinkUnderPointer = false
 
-    /// Whether a click at this event's place opens a link in the terminal. SwiftTerm
+    /// Whether the terminal has, at this event's place, a link that a click opens. It
+    /// does not look at what covers the terminal there: the caller does. SwiftTerm
     /// has no public query: it answers through `pointerShowsHand` when asked to look.
     /// The look also moves the hover underline, and reports nothing to the program.
     func hasLink(at event: NSEvent) -> Bool {
@@ -571,9 +572,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     /// False, so that SwiftTerm sets no hand itself: it would also set it over a
     /// view of ours that covers a link, and it chooses the hand after it has asked
-    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand.
+    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand, where
+    /// SwiftTerm's own rule would: not over a link that its opening policy blocks.
     override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
-        sawLinkUnderPointer = true
+        sawLinkUnderPointer = super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
         return false
     }
 
@@ -831,6 +833,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
             if isDragFromActivePress(to: point, press: press) {
                 press.didDrag = true
                 activePointerPress = press
+                // The one place besides the container's monitor where the terminal sets
+                // a pointer: the monitor sees mouse moves only, and SwiftTerm's own
+                // I-beam for a drag is off, so a drag from a link would keep the hand.
+                if NSCursor.current == .pointingHand { NSCursor.iBeam.set() }
             }
             if press.deepLink != nil {
                 guard press.didDrag else { return }
