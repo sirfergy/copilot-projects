@@ -51,7 +51,8 @@ final class ListStatusJSONTests: XCTestCase {
         }
         let fleet = [
             session("lead", "Lead"), session("child", "Child", parent: "lead"), session("older", "Older tracker"),
-            session("parked", "Parked"), session("gone", "Gone"),
+            session("parked", "Parked"), session("gone", "Gone"), session("deaf", "Lost tracker"),
+            session("nested", "Other Copilot"),
         ]
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         try repository.save(PersistedState(projects: [
@@ -63,7 +64,7 @@ final class ListStatusJSONTests: XCTestCase {
             stateRepository: repository, isAppActive: { false },
             agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")))
-        model.setLiveAgentSessionsForTesting(["lead", "child", "older", "parked"])
+        model.setLiveAgentSessionsForTesting(["lead", "child", "older", "parked", "deaf", "nested"])
 
         // In a turn in autopilot, with a subagent, a schedule, a known context and one prompt in its queue.
         var lead = reading(owner(1), turn: true, capabilities: [RemotePendingMessage.capability])
@@ -108,6 +109,18 @@ final class ListStatusJSONTests: XCTestCase {
             reading(owner(5), capabilities: [RemotePendingMessage.capability], age: 60), sessionId: "gone")
         model.projects[0].sessions[4].parentSessionId = "remote"
 
+        // Its tracker lost its connection to Copilot and goes on publishing the turn and the question it last saw.
+        var deaf = reading(owner(6), turn: true, capabilities: [RemotePendingMessage.capability])
+        deaf.error = "Connection is closed."
+        deaf.trackedUserInputs = [TrackedUserInput(
+            requestId: "last", question: "Deploy?", choices: [], allowFreeform: true, requestedAt: earlier)]
+        try model.publishTracker(deaf, sessionId: "deaf")
+
+        // Its tracker file is written by another Copilot than the one the session's marker names.
+        try model.publishTracker(
+            reading(owner(7), turn: true, capabilities: [RemotePendingMessage.capability]), sessionId: "nested",
+            tabOwner: owner(8))
+
         // Never ran Copilot: its marker names none.
         try Data("\n".utf8).write(to: root.appendingPathComponent("remote.copilot-session"))
     }
@@ -122,7 +135,8 @@ final class ListStatusJSONTests: XCTestCase {
         XCTAssertEqual(Array(document.keys), ["sessions"])
         let sessions = try XCTUnwrap(document["sessions"] as? [[String: Any]])
         XCTAssertEqual(
-            sessions.map { $0["id"] as? String }, ["lead", "child", "older", "parked", "gone", "remote"])
+            sessions.map { $0["id"] as? String },
+            ["lead", "child", "older", "parked", "gone", "deaf", "nested", "remote"])
         func facts(_ id: String) -> NSDictionary {
             (sessions.first { $0["id"] as? String == id } ?? [:]) as NSDictionary
         }
@@ -156,6 +170,25 @@ final class ListStatusJSONTests: XCTestCase {
             "id": "gone", "title": "Gone", "project": fleet, "host": "local", "status": "idle",
             "unread": false, "pullRequests": [String](), "copilotSessionId": owner(5),
         ] as NSDictionary)
+        // Nor does one whose tracker no longer hears its Copilot, or whose file another Copilot writes.
+        XCTAssertEqual(facts("deaf"), [
+            "id": "deaf", "title": "Lost tracker", "project": fleet, "host": "local", "status": "idle",
+            "unread": false, "pullRequests": [String](), "copilotSessionId": owner(6),
+        ] as NSDictionary)
+        XCTAssertEqual(facts("nested"), [
+            "id": "nested", "title": "Other Copilot", "project": fleet, "host": "local", "status": "idle",
+            "unread": false, "pullRequests": [String](), "copilotSessionId": owner(8),
+        ] as NSDictionary)
+
+        // Asked once every reading is over 15 seconds old, the document carries nothing a tracker says.
+        let later = try XCTUnwrap(model.listStatusJSON(now: Date().addingTimeInterval(16)).text)
+        for key in [
+            "mode", "turnActive", "activeSubagentCount", "scheduleCount", "openQuestionCount", "openPermissionCount",
+            "oldestQuestionAt", "queuedPromptCount", "contextTokens", "contextTokenLimit",
+        ] {
+            XCTAssertTrue(text.contains("\"\(key)\":"), key)
+            XCTAssertFalse(later.contains("\"\(key)\":"), key)
+        }
 
         // One line, keys in order, slashes as they are.
         XCTAssertFalse(text.contains("\n"))
@@ -174,6 +207,8 @@ final class ListStatusJSONTests: XCTestCase {
             Fleet/Older tracker  idle  older
             Fleet/Parked  idle — Parked  parked
             Fleet/Gone  idle  gone
+            Fleet/Lost tracker  idle  deaf
+            Fleet/Other Copilot  idle  nested
             Ops/Remote  idle  remote
             """)
     }

@@ -567,7 +567,7 @@ holds of each:
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
-| `copilotSessionId` | The Copilot session last seen in it | none was |
+| `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot never ran in it, or was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `turnActive` | Whether Copilot is in a foreground turn | no reading |
 | `activeSubagentCount` | How many subagents it is running | no reading |
@@ -579,13 +579,14 @@ holds of each:
 | `contextTokens`, `contextTokenLimit` | The tokens in Copilot's context, and the size of that context | no reading, or Copilot has not reported them |
 
 "No reading" means the app holds nothing fresh from the session's tracker: the session is
-parked, runs no Copilot, or its Copilot has stopped reporting. What comes from the tracker
-is then left out, and never printed as `0` or `false`, so a script can tell "none" from "not
-known". A key with no value is always left out; none is `null`. A session that reads `idle`
-may not be done: `turnActive` and `activeSubagentCount` say whether a turn is still open or
-subagents are running. Keys may be added later; none is removed or changes its meaning, so
-ignore the ones you do not know. An app left running from before it learned `--json` prints
-the table instead, so check that the output parses.
+parked, runs no Copilot, its Copilot has stopped reporting, or its tracker has lost its
+connection to Copilot. What comes from the tracker is then left out, and never printed as
+`0` or `false`, so a script can tell "none" from "not known". A key with no value is always
+left out; none is `null`. A session that reads `idle` may not be done: `turnActive` and
+`activeSubagentCount` say whether a turn is still open or subagents are running. Keys may be
+added later; none is removed or changes its meaning, so ignore the ones you do not know. An
+app left running from before it learned `--json` prints the table instead, so check that the
+output parses.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

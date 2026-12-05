@@ -34,13 +34,17 @@ extension AppModel {
         let contextTokenLimit: Int?
     }
 
-    /// `list-status --json`: every session in the table's order, with the facts the app holds of it.
-    func listStatusJSON() -> ControlResponse {
+    /// `list-status --json`: every session in the table's order, with the facts the app holds of it at `now`.
+    func listStatusJSON(now: Date = Date()) -> ControlResponse {
         let sessions = projects.flatMap { project in
             let parents = project.effectiveParentSessionIdsBySessionId()
             return project.sessions.map { session in
-                // A parked session's Copilot is stopped, so what its tracker said last is no reading.
-                let reading = session.parked == nil ? session.agentActivity : nil
+                // The reading the status rule trusts: the session's own Copilot's, fresh now, from a tracker that
+                // still hears it. A session with a park record has none: its Copilot is being stopped, is stopped
+                // or is being started again.
+                let reading = session.parked == nil ? ownedActivity(session).flatMap {
+                    $0.isFresh(at: now) && !$0.reportsTerminalDisconnect ? $0 : nil
+                } : nil
                 let questions = reading.map {
                     ($0.trackedUserInputs ?? []).map(\.requestedAt) + ($0.trackedElicitations ?? []).map(\.requestedAt)
                 }
