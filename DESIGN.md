@@ -224,7 +224,8 @@ capsules, window buttons, menus, and drag indicators keep their own geometry.
 Waiting for input, Request failed, Finished, or Idle states. A failed latest
 request shows a native red exclamation in the state slot (its help names the
 CLI's message), and the transcript drawer marks that turn with a red **Failed**
-capsule and a closing **Request failed** note. Selected rows use steel fill and
+capsule and a closing **Request failed** note in a red-tinted box, whose menu
+copies the CLI's message. Selected rows use steel fill and
 edge; raised hover applies only when inactive. Titles retain native primary ink.
 Single-click selects; double-click on the selector ends that session through
 the existing active-work confirmation. The dedicated End control and separate
@@ -244,7 +245,9 @@ drop requires Projects to be shown. New Project remains a borderless native
 button; session creation stays in the Sessions header's trailing split control.
 
 **Transcript and details:** user text receives the message fill; assistant text
-uses the drawer surface. Turns are separated rather than enclosed in nested
+uses the drawer surface. A prompt that a schedule sent is collapsed behind a
+**Scheduled prompt** line and opens on the raised fill. Turns are separated
+rather than enclosed in nested
 cards. Native Markdown selection, tool disclosure, and workflow controls remain.
 Retained terminal images follow their associated turn, fit the drawer width
 without changing aspect ratio, and cap inline height at 280pt. Loading reserves

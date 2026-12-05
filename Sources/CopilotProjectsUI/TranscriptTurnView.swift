@@ -80,13 +80,17 @@ public struct TranscriptTurnView<ImageContent: View>: View {
         }
 
         if !turn.userContent.isEmpty {
-            transcriptText(turn.userContent)
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(StudioStyle.message)
-                )
-                .id(pendingMode != nil ? TranscriptMessageID.pending(message: turn.id) : .user(turn: turn.id))
+            if turn.kind == "scheduled" {
+                foldedPrompt
+            } else {
+                transcriptText(turn.userContent)
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(StudioStyle.message)
+                    )
+                    .id(pendingMode != nil ? TranscriptMessageID.pending(message: turn.id) : .user(turn: turn.id))
+            }
         }
 
         ForEach(turn.images?.filter { $0.isPromptAttachment == true } ?? [], id: \.placeID) { ref in
@@ -129,6 +133,22 @@ public struct TranscriptTurnView<ImageContent: View>: View {
         }
         if let error = turn.error {
             TranscriptTurnFailure(error: error)
+        }
+    }
+
+    /// A prompt that a schedule sent, not the reader: folded until asked for.
+    private var foldedPrompt: some View {
+        TranscriptDisclosureSection(
+            icon: "text.bubble",
+            title: "Scheduled prompt",
+            subtitle: nil,
+            accessibilityLabel: "Scheduled prompt",
+            accessibilityIdentifier: "transcript-prompt-toggle"
+        ) {
+            EmptyView()
+        } content: {
+            transcriptText(turn.userContent)
+                .id(TranscriptMessageID.user(turn: turn.id))
         }
     }
 
@@ -238,13 +258,14 @@ private struct TranscriptReasoningView: View {
     }
 }
 
-/// The CLI's own failure text, kept selectable so its request ID can be copied.
+/// The CLI's own failure text. It can be copied whole from the box's menu, so its request ID
+/// can be shared.
 private struct TranscriptTurnFailure: View {
     let error: TranscriptTurnError
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: "exclamationmark.circle.fill")
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.octagon.fill")
                 .foregroundStyle(.red)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -253,11 +274,20 @@ private struct TranscriptTurnFailure: View {
                 Text(error.message)
                     .font(.callout)
                     .foregroundStyle(StudioStyle.secondaryText)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                MarkdownText.copyToPasteboard(error.message)
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("transcript-failure")
     }

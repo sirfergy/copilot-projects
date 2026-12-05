@@ -37,9 +37,11 @@ session the first time you select it, and **Full-Width Transcript View** in the 
 menu sets whether it opens expanded.
 
 Each turn shows the prompt and its images, Copilot's replies, and collapsed
-**Thinking** and **Tools** sections for its reasoning steps and tool calls. The running
-turn is included, followed by a line that shows Copilot is working and any messages
-Copilot has not taken yet. In the view you can:
+**Thinking** and **Tools** sections for its reasoning steps and tool calls. A prompt
+that a schedule sent is collapsed too, behind a line.
+A turn whose request failed ends with the CLI's message in a red box; right-click the
+box to copy the message. The running turn is included, followed by a line that shows
+Copilot is working and any messages Copilot has not taken yet. In the view you can:
 
 - **Answer a question** by its choices, a text field, or a form. When Copilot's
   `ask_user` question is answered, the answer becomes the next turn.
