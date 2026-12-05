@@ -456,6 +456,12 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(shown.text, #"{"answersChildQuestions":true,"forms":[],"questions":[]}"#)
         XCTAssertFalse(try String(contentsOf: root.appendingPathComponent("state.json"), encoding: .utf8)
             .contains("answersChildQuestions"))
+        // A session that an earlier version saved as answering still answers, and is saved with nothing of it.
+        let earlier = try JSONDecoder().decode(
+            Session.self, from: Data(#"{"id":"s","title":"t","cwd":"/tmp","answersChildQuestions":true}"#.utf8))
+        XCTAssertTrue(earlier.answersChildQuestions)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(earlier), as: UTF8.self)
+            .contains("answersChildQuestions"))
 
         // What Copilot asks with choices or for a typed answer, as it can for a consent of its own, stays
         // with the user. So does a form that names a source, as one that a tool such as an MCP server asks
