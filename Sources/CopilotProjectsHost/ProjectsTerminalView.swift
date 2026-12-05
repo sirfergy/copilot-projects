@@ -569,6 +569,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
     /// Given the pointer that is already set, it sets none.
     override func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor { NSCursor.current }
 
+    /// Without this, a program that asks (OSC 22) is told that every pointer
+    /// shape can be shown, and the override above shows none.
+    nonisolated override func supportsMousePointerShape(source: Terminal, shape: MousePointerShape) -> Bool { false }
+
     private func enterCoreGraphicsFallback() {
         rendererMode = .coreGraphicsFallback
         applyCoreGraphicsRenderer(name: "coregraphics-fallback")

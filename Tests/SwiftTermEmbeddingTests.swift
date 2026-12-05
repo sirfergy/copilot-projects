@@ -866,12 +866,34 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         await model.detachAllClientsAndDrain()
     }
 
-    /// SwiftTerm's own answer for these links is the pointing hand.
+    /// SwiftTerm's own pointer here is the hand over the two links and the I-beam over the text.
     @MainActor
-    func testNoLinkAsksForThePointingHand() {
+    func testAMouseMoveInTheTerminalLeavesThePointerAsItWas() throws {
+        let (view, window) = focusedInputTerminal()
+        defer { window.contentView = nil }
+        view.linkHighlightMode = .hover
+        view.feed(text: "\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07} https://example.org/x plain")
+        let dimensions = view.terminalDimensions
+        let rendered = view.getOptimalFrameSize()
+        let cellW = rendered.width / CGFloat(dimensions.cols)
+        let cellH = rendered.height / CGFloat(dimensions.rows)
+        XCTAssertEqual(view.explicitLink(atCol: 1, row: 0), "https://example.com/")
+        for column in [1, 8, 29] {
+            NSCursor.arrow.set()
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * cellW, y: view.bounds.height - 0.5 * cellH)
+            view.mouseMoved(with: try mouseEvent(.mouseMoved, at: point, in: view))
+            XCTAssertEqual(NSCursor.current, .arrow, "column \(column)")
+        }
+    }
+
+    @MainActor
+    func testAProgramIsToldThatNoPointerShapeIsSupported() async throws {
         let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
-        XCTAssertFalse(view.pointerShowsHand(overLink: "https://example.com/", isExplicit: true))
-        XCTAssertFalse(view.pointerShowsHand(overLink: "https://example.com/", isExplicit: false))
+        let delegate = MouseDelegate()
+        view.terminalDelegate = delegate
+        view.feed(text: "\u{1b}]22;?none,text\u{07}")
+        try await waitUntil { !delegate.writes.isEmpty }
+        XCTAssertEqual(delegate.writes.map { String(decoding: $0, as: UTF8.self) }, ["\u{1b}]22;0,0\u{07}"])
     }
 
     @MainActor
