@@ -866,6 +866,26 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         await model.detachAllClientsAndDrain()
     }
 
+    /// SwiftTerm's own pointer here is the hand over the two links and the I-beam over the text.
+    @MainActor
+    func testAMouseMoveInTheTerminalLeavesThePointerAsItWas() throws {
+        let (view, window) = focusedInputTerminal()
+        defer { window.contentView = nil }
+        view.linkHighlightMode = .hover
+        view.feed(text: "\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07} https://example.org/x plain")
+        let dimensions = view.terminalDimensions
+        let rendered = view.getOptimalFrameSize()
+        let cellW = rendered.width / CGFloat(dimensions.cols)
+        let cellH = rendered.height / CGFloat(dimensions.rows)
+        XCTAssertEqual(view.explicitLink(atCol: 1, row: 0), "https://example.com/")
+        for column in [1, 8, 29] {
+            NSCursor.arrow.set()
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * cellW, y: view.bounds.height - 0.5 * cellH)
+            view.mouseMoved(with: try mouseEvent(.mouseMoved, at: point, in: view))
+            XCTAssertEqual(NSCursor.current, .arrow, "column \(column)")
+        }
+    }
+
     @MainActor
     func testAProgramIsToldThatNoPointerShapeIsSupported() async throws {
         let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
@@ -964,33 +984,17 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertTrue(routed.isEmpty)
         XCTAssertTrue(delegate.writes.isEmpty)
 
-        // 4. Dragging across the link selects text instead of routing the deep link, and the
-        // pointing hand that the pointer had over the link becomes the I-beam.
+        // 4. Dragging across the link selects text instead of routing the deep link.
         routed.removeAll()
         let dragEndPoint = point(col: 5)
-        NSCursor.pointingHand.set()
         view.mouseDown(with: try mouseEvent(.leftMouseDown, at: linkPoint, in: view))
         view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: dragEndPoint, in: view))
-        XCTAssertEqual(NSCursor.current, .iBeam)
         XCTAssertTrue(view.selectionActive)
         XCTAssertTrue(view.shouldSuppressAgentClickForwarding(for: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view)))
         view.mouseUp(with: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view))
         XCTAssertTrue(routed.isEmpty)
         XCTAssertTrue(delegate.writes.isEmpty)
         XCTAssertEqual(view.getSelection(), "atu")
-        view.selectNone()
-
-        // A drag of two points across a cell's edge is below the app's own drag threshold, but
-        // SwiftTerm selects at once: over an ordinary link the hand becomes the I-beam then.
-        view.feed(text: " https://example.org/x")
-        let edgeDragStart = NSPoint(x: 17 * cellW - 1, y: view.bounds.height - 0.5 * cellH)
-        let edgeDragEnd = NSPoint(x: 17 * cellW + 1, y: view.bounds.height - 0.5 * cellH)
-        NSCursor.pointingHand.set()
-        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: edgeDragStart, in: view))
-        view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: edgeDragEnd, in: view))
-        XCTAssertTrue(view.selectionActive)
-        XCTAssertEqual(NSCursor.current, .iBeam)
-        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: edgeDragEnd, in: view))
         view.selectNone()
 
         // 5. Displaced mouseUp without an intervening mouseDragged neither routes a link

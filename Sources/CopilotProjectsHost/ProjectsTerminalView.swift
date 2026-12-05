@@ -558,26 +558,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
-    private var linkUnderPointerOpens = false
-
-    /// Whether the terminal has, at this event's place, a link that a click opens. It
-    /// does not look at what covers the terminal there: the caller does. SwiftTerm
-    /// has no public query: it answers through `pointerShowsHand` when asked to look.
-    /// The look also moves the hover underline, and reports nothing to the program.
-    func hasLink(at event: NSEvent) -> Bool {
-        linkUnderPointerOpens = false
-        cursorUpdate(with: event)
-        return linkUnderPointerOpens
-    }
-
-    /// False, so that SwiftTerm sets no hand itself: it would also set it over a
-    /// view of ours that covers a link, and it chooses the hand after it has asked
-    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand, where
-    /// SwiftTerm's own rule would: not over a link that its opening policy blocks.
-    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
-        linkUnderPointerOpens = super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
-        return false
-    }
+    /// Without this, SwiftTerm shows the pointing hand over a link in the
+    /// terminal. It chooses the hand after it has asked `pointerCursor(modifiers:)`,
+    /// so that override alone does not prevent it.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool { false }
 
     /// Without this, SwiftTerm sets its own pointer on every mouse move inside
     /// the terminal's bounds, also where another view covers the terminal, and
@@ -828,9 +812,6 @@ final class ProjectsTerminalView: ProcessTerminalView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        // The container's monitor sees mouse moves only, and SwiftTerm's own I-beam for
-        // a drag is off, so a selection dragged from a link would keep the hand.
-        defer { if NSCursor.current == .pointingHand, selectionActive { NSCursor.iBeam.set() } }
         if var press = activePointerPress {
             let point = convert(event.locationInWindow, from: nil)
             if isDragFromActivePress(to: point, press: press) {
