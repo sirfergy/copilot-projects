@@ -7224,7 +7224,7 @@ let loggedAt = Date.parse("2026-09-01T04:00:00.000Z");
 const logged = (type, data = {}, extra = {}) =>
   ({ id: uuid(), type, timestamp: new Date(loggedAt += 1_000).toISOString(), data, ...extra });
 const turnIds = (runtime) => transcriptTurnsOf(runtime).map((turn) => turn.id);
-const fillers = (count, type, extra) => Array.from({ length: count }, () => logged(type, {}, extra));
+const fillers = (count) => Array.from({ length: count }, () => logged("assistant.turn_end"));
 // What a close asks of Copilot, in order.
 function recordClose(session) {
   const calls = [];
@@ -7292,7 +7292,7 @@ for (const [name, answered] of Object.entries({
     const next = { ...runtime, copilotSessionId: uuid() };
     const log = [
       logged("user.message", { content: "first" }, { id: "first" }),
-      ...fillers(250, "assistant.turn_end"),
+      ...fillers(250),
       logged("user.message", { content: "last" }, { id: "last" }),
       logged("assistant.turn_start", { turnId: "0" }),
     ];
@@ -7322,8 +7322,8 @@ for (const [name, answered] of Object.entries({
 // has not written: by default a resume. `page` answers the read of the end of the log, and
 // `counts.whole` is how often the whole log was read.
 async function startOnLogEnd(t, {
-  page = (_, answer) => answer(), written = () => [], unwritten = () => [logged("session.resume")],
-} = {}) {
+  page = (answer) => answer(), written = () => [], unwritten = () => [logged("session.resume")],
+}) {
   const counts = { whole: 0 };
   const journal = [
     logged("user.message", { content: "work" }, { id: "work" }),
@@ -7333,7 +7333,7 @@ async function startOnLogEnd(t, {
   const runtime = await createRuntime(t, (session, fixture) => {
     journalAndLog(session, fixture, journal, unwritten());
     const answer = session.eventLogTailHandler;
-    session.eventLogTailHandler = (params) => page(params, () => answer(params), session);
+    session.eventLogTailHandler = (params) => page(() => answer(params), session);
     session.eventLog = async () => session.history;
     session.getEvents = async () => (counts.whole += 1, session.history);
   });
@@ -7389,7 +7389,7 @@ test("a start that the next conversation overtakes does not go on to read the wh
   concurrency: false,
 }, async (t) => {
   const next = uuid();
-  const { runtime, counts } = await startOnLogEnd(t, { page: async (_, answer, session) => {
+  const { runtime, counts } = await startOnLogEnd(t, { page: async (answer, session) => {
     session.sessionId = next;
     await session.emit("session.start", { sessionId: next });
     return answer();
@@ -7434,14 +7434,14 @@ test("unwritten permission requests and answers are counted with the journal's",
   concurrency: false,
 }, async (t) => {
   const { runtime, counts } = await startOnLogEnd(t, {
-    // The journal's two requests lie behind the page. The root's turn start after them is on a
-    // page of 200 events, and would not be on one of 100.
+    // More than a page of events follows the journal's two requests, so they lie behind the page.
+    // Less than a page, and more than half of one, follows the root's turn start.
     written: () => [
       logged("permission.requested", { requestId: "answered" }),
       logged("permission.requested", { requestId: "kept" }),
-      ...fillers(200, "assistant.turn_end"),
+      ...fillers(200),
       rootTurnStart(),
-      ...fillers(150, "assistant.turn_end"),
+      ...fillers(150),
     ],
     unwritten: () => [
       logged("permission.completed", { requestId: "answered" }),
