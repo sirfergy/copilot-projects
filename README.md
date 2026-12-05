@@ -798,9 +798,9 @@ copilot-projects answer-question --session <id> --request-id <requestId> --value
 copilot-projects answer-question --session <id> --request-id <requestId> --decline
 ```
 
-`questions` prints `{"questions": […], "forms": […], "answersChildQuestions": false}`: the
-first two as the session's tracker lists them, and `answersChildQuestions` is true for a
-session that answers the questions of its child sessions, as described below.
+`questions` prints `{"questions": […], "forms": […], "answersChildQuestions": true}`: the
+first two as the session's tracker lists them, and `answersChildQuestions` is false for a
+session that was told not to answer the questions of its child sessions, as described below.
 With `--request-id` it prints the two lists and nothing else:
 they hold only the entry of that id, and are empty for an id that
 the session does not list. A form has `requestId` and `message`, and a `schema` when it
@@ -829,13 +829,14 @@ it, and when the outcome is unknown. Both commands exit 9 for a parked session. 
 when the session's tracker is not ready: try again. Their other exit codes are those of
 `close-session`.
 
-A session can be told of the questions its child sessions ask, to answer them:
+A session is told of the questions its child sessions ask, to answer them, unless you turn
+that off for it:
 
 ```bash
-copilot-projects answer-child-questions --session <parent-id>          # --off turns it off
+copilot-projects answer-child-questions --session <parent-id> --off    # without --off: on again
 ```
 
-While it is on, the parent is told of each question a child's Copilot asks: it is sent a
+Unless it is off, the parent is told of each question a child's Copilot asks: it is sent a
 steer that says which child asks and waits, and holds the `questions` command that reads
 that question alone, by its request id, and the `answer-question` command for it. The steer
 holds no text of the question, so that text reaches the parent's Copilot as a command's
@@ -858,13 +859,13 @@ prompt for it to the parent's tracker, or while the question waits behind anothe
 that parent. It has it until its turn ends: the turn the prompt joined, or the turn the
 prompt started in an idle parent. A parent that goes from that turn straight into its next
 request, with no idle reading between them, has the question until it is idle.
-The child notifies you, as it does without the setting,
+The child notifies you, as it does with the setting off,
 when a question is open and the parent no longer has it: the parent's turn ended, its tracker
 refused the prompt or does not know what became of it, its Copilot exited or its tracker is
 gone, it was parked or closed, it no longer answers its children's questions, or it is no
 longer the child's parent. While that notification stands the question is yours: what the
 parent does brings no second one, though the parent can still answer first. A child that also
-waits on something a parent is not told of notifies you as it does without the setting, and
+waits on something a parent is not told of notifies you as it does with the setting off, and
 a permission request that joins a question the parent has notifies as a permission request.
 A child that is waiting on you for a permission request when its parent stops having the
 question notifies you of the question then. A child that had already notified you of another
@@ -889,9 +890,10 @@ sees cannot take a prompt at that moment is tried again while the question is op
 whose tracker never offers a send, such as one whose Copilot is on a remote runtime, is
 never told: its children's questions stay with you. A prompt the app has handed to the
 parent's tracker is not sent again in that conversation, also when the tracker then refuses
-it. A parked parent is not woken, and is sent nothing while it is parked. The setting is
-saved with the parent session. When the workspace cannot be saved, `answer-child-questions`
-exits 5 and leaves the setting as it was.
+it. A parked parent is not woken, and is sent nothing while it is parked. Only off is saved
+with the parent session. A session that an earlier version turned on and then off has nothing
+saved, so it is told again: turn it off once more. When the workspace cannot be saved,
+`answer-child-questions` exits 5 and leaves the setting as it was.
 
 To see the models a session's Copilot can use, and to switch it to one, use
 `list-session-models` and `set-session-model`:

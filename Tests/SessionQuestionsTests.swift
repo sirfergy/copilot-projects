@@ -450,22 +450,12 @@ final class SessionQuestionsTests: XCTestCase {
         let pick = form("pick"), other = form("other")
         try publish(parent)
 
-        // A parent that does not answer for its children is sent nothing.
-        try publish(child, forms: [first])
-        XCTAssertEqual(status(child), .waiting)
-        XCTAssertFalse(hasPrompt(parent))
-        try publish(child)
-        alerts.events.removeAll()
-
-        // The parent's setting is shown with its questions. It is saved with the session, and only while it is set.
-        let on = await model.questionCommand(command("answer-child-questions", session: parent.id))
-        XCTAssertEqual(on.code, "on")
+        // A parent answers for its children unless that was turned off. The setting is shown with its
+        // questions, and nothing of it is saved with a session that answers.
         let shown = await model.questionCommand(command("questions", session: parent.id))
         XCTAssertEqual(shown.text, #"{"answersChildQuestions":true,"forms":[],"questions":[]}"#)
-        let state = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: root.appendingPathComponent("state.json"))) as? [String: Any]
-        let saved = try XCTUnwrap((state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]])
-        XCTAssertEqual(saved.map { $0["answersChildQuestions"] as? Bool }, [true, nil, nil])
+        XCTAssertFalse(try String(contentsOf: root.appendingPathComponent("state.json"), encoding: .utf8)
+            .contains("answersChildQuestions"))
 
         // What Copilot asks with choices or for a typed answer, as it can for a consent of its own, stays
         // with the user. So does a form that names a source, as one that a tool such as an MCP server asks
@@ -588,7 +578,6 @@ final class SessionQuestionsTests: XCTestCase {
         // A worker for each case, so that a notification of one case does not count in the next.
         let workers = (0..<8).map { Session(title: "Worker \($0)", cwd: root.path, parentSessionId: parent.id) }
         try startApp([parent] + workers)
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         /// The worker asks a question and the parent's tracker takes the prompt for it.
         func ask(_ worker: Session) throws {
             try publish(worker, forms: [form(worker.id)])
@@ -689,7 +678,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let workers = (0..<4).map { Session(title: "Worker \($0)", cwd: root.path, parentSessionId: parent.id) }
         try startApp([parent] + workers)
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         // Each worker asks a question that the parent has.
         let forms = workers.map { form($0.id) }
@@ -736,7 +724,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         let asked = form("asked")
         try publish(child, forms: [asked])
@@ -766,9 +753,6 @@ final class SessionQuestionsTests: XCTestCase {
         let late = Session(title: "Late worker", cwd: root.path, parentSessionId: busy.id)
         let told = Session(title: "Told worker", cwd: root.path, parentSessionId: busy.id)
         try startApp([parent] + workers + [busy, late, told])
-        for answering in [parent, busy] {
-            _ = await model.questionCommand(command("answer-child-questions", session: answering.id))
-        }
         try publish(parent)
         let forms = workers.map { form($0.id) }
         let choice = question("consent")
@@ -805,7 +789,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.compactMap(\.sessionId), [2, 1, 0, 3, 1, 2].map { workers[$0].id })
         XCTAssertEqual(asks.map(\.kind), Array(repeating: StatusNotificationKind.elicitation, count: 6))
 
-        // A form that joins a wait which has asked the user posts nothing, as without the setting, when its
+        // A form that joins a wait which has asked the user posts nothing, as with the setting off, when its
         // parent cannot be handed it: the parent never had it. Another worker's form that the parent cannot
         // be handed notifies, as the first prompt of its wait.
         try publish(busy, permissions: ["own"])
@@ -830,7 +814,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         let earlier = Date().addingTimeInterval(-60)
         try publish(parent, transition: earlier)
         try publish(child, forms: [form("asked")])
@@ -847,8 +830,7 @@ final class SessionQuestionsTests: XCTestCase {
         let children = parents.map { Session(title: "Worker", cwd: root.path, parentSessionId: $0.id) }
         try startApp(parents + children)
         for parent in parents {
-            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-            try publish(parent)
+                try publish(parent)
         }
         // Another prompt lies in the parent's file, so the form waits behind it.
         try Data("{}".utf8).write(to: file(parents[0], "session-send"))
@@ -886,8 +868,7 @@ final class SessionQuestionsTests: XCTestCase {
         try startApp(parents + children)
         let first = form("first"), second = form("second"), choice = question("consent")
         for (parent, child) in zip(parents, children) {
-            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-            try publish(parent)
+                try publish(parent)
             try publish(child, forms: [first])
         }
         // The parent has a form of a session that also waits on the user for a permission request. A second
@@ -927,7 +908,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         // The app cannot read its ledger, so it sends nothing: it could not tell a prompt it had sent before.
         try FileManager.default.createDirectory(
@@ -944,8 +924,7 @@ final class SessionQuestionsTests: XCTestCase {
         try startApp(parents + children + [other])
         let asked = form("asked")
         for (parent, child) in zip(parents, children) {
-            _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
-            try publish(parent)
+                try publish(parent)
             try publish(child, forms: [asked])
             try takePrompt(parent)
         }
@@ -973,7 +952,7 @@ final class SessionQuestionsTests: XCTestCase {
         XCTAssertEqual(asks.map(\.kind), [.permission, .elicitation])
 
         // A question with choices that joined as the request went is the user's, whatever the parent has: the
-        // request's timer posts the notification of it, as it does without the setting.
+        // request's timer posts the notification of it, as it does with the setting off.
         try publish(children[1], forms: [asked], permissions: ["approved"])
         let notified = expectation(description: "the notification of the question with choices")
         alerts.onPost = { if $0.kind == .elicitation, $0.sessionId == children[1].id { notified.fulfill() } }
@@ -1014,7 +993,6 @@ final class SessionQuestionsTests: XCTestCase {
         let waits = [alone, Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)]
         let other = Session(title: "Other", cwd: root.path)
         try startApp([parent, other] + waits)
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         /// The session waits on a budget decision, and on what joins it.
         func decides(_ session: Session, questions: [TrackedUserInput] = [], permissions: [String] = []) throws {
@@ -1025,7 +1003,7 @@ final class SessionQuestionsTests: XCTestCase {
             try model.publishTracker(waiting, sessionId: session.id)
         }
         // A wait on a budget decision has asked the user, with the notification of the budget. It lists no form,
-        // so no parent has anything of it, with the setting or without. A question that joins it is one more
+        // so no parent has anything of it, whatever its setting. A question that joins it is one more
         // prompt of that wait, and so is a permission request.
         for session in waits {
             try decides(session)
@@ -1049,7 +1027,6 @@ final class SessionQuestionsTests: XCTestCase {
         let second = Session(title: "Second worker", cwd: root.path, parentSessionId: parent.id)
         let third = Session(title: "Third worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child, second, third])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         // The parent has the first worker's question. Its tracker refused the prompt for the second
         // worker's and does not know the outcome of the third worker's, and those two notified the user.
@@ -1098,7 +1075,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         try publish(child, forms: [form("asked")])
         let ledger = root.appendingPathComponent("ledger.json")
@@ -1132,7 +1108,6 @@ final class SessionQuestionsTests: XCTestCase {
         let parent = Session(title: "Orchestrator", cwd: root.path)
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         try startApp([parent, child])
-        _ = await model.questionCommand(command("answer-child-questions", session: parent.id))
         try publish(parent)
         // The parent's Copilot takes the prompt for one form and the app starts again. It then holds that
         // prompt only in its ledger, and asking the send for it writes the ledger.
@@ -1167,11 +1142,12 @@ final class SessionQuestionsTests: XCTestCase {
         let state = root.appendingPathComponent("state.json")
         try FileManager.default.removeItem(at: state)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
-        let unsaved = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        let unsaved = await model.questionCommand(
+            command("answer-child-questions", session: parent.id, action: "off"))
         XCTAssertEqual(unsaved.code, "persistence-unavailable")
         XCTAssertEqual(unsaved.error, "The workspace could not be saved, so the setting is as it was.")
         let shown = await model.questionCommand(command("questions", session: parent.id))
-        XCTAssertEqual(shown.text, #"{"answersChildQuestions":false,"forms":[],"questions":[]}"#)
+        XCTAssertEqual(shown.text, #"{"answersChildQuestions":true,"forms":[],"questions":[]}"#)
     }
 
     func testAParentIsSentAQuestionWhenItCanTakeIt() async throws {
@@ -1179,9 +1155,6 @@ final class SessionQuestionsTests: XCTestCase {
         let child = Session(title: "Worker", cwd: root.path, parentSessionId: parent.id)
         let stepparent = Session(title: "Second orchestrator", cwd: root.path)
         try startApp([parent, child, stepparent])
-        for session in [parent, stepparent] {
-            _ = await model.questionCommand(command("answer-child-questions", session: session.id))
-        }
         let asking = form("asking")
 
         // A parent with no Copilot running takes no prompt. Neither does one whose reading takes no send
@@ -1249,9 +1222,16 @@ final class SessionQuestionsTests: XCTestCase {
         try publish(child, forms: [asking])
         XCTAssertTrue(try XCTUnwrap(takePrompt(stepparent).action.prompt).contains("--request-id='asking'"))
 
-        // The setting is not saved once it is off.
-        _ = await model.questionCommand(command("answer-child-questions", session: stepparent.id, action: "off"))
-        XCTAssertFalse(try String(contentsOf: root.appendingPathComponent("state.json"), encoding: .utf8)
-            .contains("answersChildQuestions"))
+        // Only off is saved with a session: one that is turned on again has nothing saved.
+        func saved() throws -> [Bool] {
+            let state = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: root.appendingPathComponent("state.json"))) as? [String: Any]
+            let sessions = (state?["projects"] as? [[String: Any]])?.first?["sessions"] as? [[String: Any]]
+            return try XCTUnwrap(sessions).compactMap { $0["answersChildQuestions"] as? Bool }
+        }
+        XCTAssertEqual(try saved(), [false])
+        let on = await model.questionCommand(command("answer-child-questions", session: parent.id))
+        XCTAssertEqual(on.code, "on")
+        XCTAssertEqual(try saved(), [])
     }
 }

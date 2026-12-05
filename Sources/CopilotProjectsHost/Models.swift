@@ -21,8 +21,8 @@ struct Session: Identifiable, Codable, Equatable {
     var pullRequestsAreSet = false
     var parentSessionId: String?
     /// This session is told of what its child sessions ask as a form, to answer it.
-    /// Persisted only while set.
-    var answersChildQuestions = false
+    /// Persisted only while off.
+    var answersChildQuestions = true
     var startingPrompt: String? = nil
     /// Set while Copilot is stopped to free memory, or is being stopped or started
     /// again. Persisted only while set, so other sessions keep their saved shape.
@@ -367,7 +367,7 @@ struct Session: Identifiable, Codable, Equatable {
             try container.decodeIfPresent([String].self, forKey: .pendingLedgerPullRequestKeys)
         )
         self.parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
-        self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? false
+        self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? true
         self.pullRequestsAreSet = try container.decodeIfPresent(Bool.self, forKey: .pullRequestsAreSet) ?? false
         if let rawPrompt = try container.decodeIfPresent(String.self, forKey: .startingPrompt) {
             if rawPrompt.hasPrefix(Self.encodedStartingPromptPrefix),
@@ -398,7 +398,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(verifiedPullRequestKeys, forKey: .verifiedPullRequestKeys)
         try container.encodeIfPresent(pendingLedgerPullRequestKeys, forKey: .pendingLedgerPullRequestKeys)
         try container.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
-        if answersChildQuestions { try container.encode(true, forKey: .answersChildQuestions) }
+        if !answersChildQuestions { try container.encode(false, forKey: .answersChildQuestions) }
         if pullRequestsAreSet { try container.encode(true, forKey: .pullRequestsAreSet) }
         if let startingPrompt, !startingPrompt.isEmpty {
             let encoded = Self.encodedStartingPromptPrefix + Data(startingPrompt.utf8).base64EncodedString()
