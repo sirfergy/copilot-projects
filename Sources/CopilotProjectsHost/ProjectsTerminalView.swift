@@ -558,6 +558,35 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
+    private var sawLinkUnderPointer = false
+
+    /// Whether a click at this event's place opens a link in the terminal. SwiftTerm
+    /// has no public query: it answers through `pointerShowsHand` when asked to look.
+    /// The look also moves the hover underline, and reports nothing to the program.
+    func hasLink(at event: NSEvent) -> Bool {
+        sawLinkUnderPointer = false
+        cursorUpdate(with: event)
+        return sawLinkUnderPointer
+    }
+
+    /// False, so that SwiftTerm sets no hand itself: it would also set it over a
+    /// view of ours that covers a link, and it chooses the hand after it has asked
+    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        sawLinkUnderPointer = true
+        return false
+    }
+
+    /// Without this, SwiftTerm sets its own pointer on every mouse move inside
+    /// the terminal's bounds, also where another view covers the terminal, and
+    /// in the focused terminal it does so after the container's monitor.
+    /// Given the pointer that is already set, it sets none.
+    override func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor { NSCursor.current }
+
+    /// Without this, a program that asks (OSC 22) is told that every pointer
+    /// shape can be shown, and the override above shows none.
+    nonisolated override func supportsMousePointerShape(source: Terminal, shape: MousePointerShape) -> Bool { false }
+
     private func enterCoreGraphicsFallback() {
         rendererMode = .coreGraphicsFallback
         applyCoreGraphicsRenderer(name: "coregraphics-fallback")

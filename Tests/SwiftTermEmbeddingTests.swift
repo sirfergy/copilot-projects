@@ -867,6 +867,16 @@ final class SwiftTermEmbeddingTests: XCTestCase {
     }
 
     @MainActor
+    func testAProgramIsToldThatNoPointerShapeIsSupported() async throws {
+        let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        let delegate = MouseDelegate()
+        view.terminalDelegate = delegate
+        view.feed(text: "\u{1b}]22;?none,text\u{07}")
+        try await waitUntil { !delegate.writes.isEmpty }
+        XCTAssertEqual(delegate.writes.map { String(decoding: $0, as: UTF8.self) }, ["\u{1b}]22;0,0\u{07}"])
+    }
+
+    @MainActor
     func testOsc8AppDeepLinkClicksRouteInProcessWithoutPTYMouseOrAlert() async throws {
         let (view, window) = focusedInputTerminal()
         defer { window.contentView = nil }
