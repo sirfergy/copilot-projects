@@ -24,6 +24,7 @@ extension AppModel {
         // What the session's tracker says: all absent while the app holds no reading of it.
         let mode: String?
         let turnActive: Bool?
+        let scheduledTurnActive: Bool?
         let activeSubagentCount: Int?
         let scheduleCount: Int?
         let openQuestionCount: Int?
@@ -39,16 +40,23 @@ extension AppModel {
         let sessions = projects.flatMap { project in
             let parents = project.effectiveParentSessionIdsBySessionId()
             return project.sessions.map { session in
-                // The reading the status rule trusts: the session's own Copilot's, fresh now, from a tracker that
-                // still hears it. A session with a park record has none: its Copilot is being stopped, is stopped
-                // or is being started again.
-                let reading = session.parked == nil ? ownedActivity(session).flatMap {
-                    $0.isFresh(at: now) && !$0.reportsTerminalDisconnect ? $0 : nil
-                } : nil
-                let questions = reading.map {
-                    ($0.trackedUserInputs ?? []).map(\.requestedAt) + ($0.trackedElicitations ?? []).map(\.requestedAt)
-                }
                 let marker = resumeMarkerValue(sessionId: session.id, suffix: "copilot-session")
+                // The reading of the Copilot the session's marker names now, fresh now, from a tracker that still
+                // hears it, so the tracker's keys are the facts of the `copilotSessionId` beside them. A reading
+                // that names no Copilot is kept. A session with a park record has none: its Copilot is being
+                // stopped, is stopped or is being started again.
+                let reading = session.parked == nil ? session.agentActivity.flatMap { reading in
+                    let owner = reading.copilotSessionId?.lowercased()
+                    return reading.isFresh(at: now) && !reading.reportsTerminalDisconnect
+                        && (owner == nil || owner == marker?.lowercased()) ? reading : nil
+                } : nil
+                // A tracker that lists no questions, or no forms, does not say that none is open.
+                let questions: [String]? = reading.flatMap { reading in
+                    guard let inputs = reading.trackedUserInputs, let forms = reading.trackedElicitations else {
+                        return nil
+                    }
+                    return inputs.map(\.requestedAt) + forms.map(\.requestedAt)
+                }
                 return SessionFacts(
                     id: session.id,
                     title: session.title,
@@ -62,10 +70,11 @@ extension AppModel {
                     copilotSessionId: marker?.isEmpty == false ? marker : nil,
                     mode: reading?.mode,
                     turnActive: reading?.foregroundTurnActive,
+                    scheduledTurnActive: reading?.scheduledTurnActive,
                     activeSubagentCount: reading?.activeSubagents.count,
                     scheduleCount: reading?.schedules.count,
                     openQuestionCount: questions?.count,
-                    openPermissionCount: reading.map { $0.pendingPermissionRequestIds?.count ?? 0 },
+                    openPermissionCount: reading?.pendingPermissionRequestIds?.count,
                     // The tracker writes every time in one form, so the earliest is the least.
                     oldestQuestionAt: questions?.min(),
                     // A tracker that cannot see Copilot's queue offers no list, which is not an empty queue.

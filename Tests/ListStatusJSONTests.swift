@@ -34,14 +34,25 @@ final class ListStatusJSONTests: XCTestCase {
         return request
     }
 
-    /// What a tracker lists between turns, or in a turn when `turn` is true, with the `capabilities` of its workflow.
-    private func reading(_ owner: String, turn: Bool = false, capabilities: [String], age: TimeInterval = 1)
-        -> AgentActivitySnapshot {
-        var snapshot = AgentActivitySnapshot.tracker(processing: turn, age: age, owner: owner)
+    /// What a tracker lists between turns, in a turn when `turn` is true, or in a scheduled prompt's turn when
+    /// `scheduled` is, with the `capabilities` of its workflow.
+    private func reading(
+        _ owner: String, turn: Bool = false, scheduled: Bool = false, capabilities: [String], age: TimeInterval = 1
+    ) -> AgentActivitySnapshot {
+        var snapshot = AgentActivitySnapshot.tracker(
+            processing: turn || scheduled, scheduled: scheduled, age: age, owner: owner)
         snapshot.workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64((Date().timeIntervalSince1970 - 1) * 1_000),
             capabilities: capabilities, sendReady: !turn)
         return snapshot
+    }
+
+    /// The sessions of a document, by id.
+    private func sessions(in response: ControlResponse) throws -> [String: NSDictionary] {
+        let text = try XCTUnwrap(response.text)
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let sessions = try XCTUnwrap(document["sessions"] as? [[String: Any]])
+        return Dictionary(uniqueKeysWithValues: sessions.map { ($0["id"] as? String ?? "", $0 as NSDictionary) })
     }
 
     /// Two projects whose sessions differ in every fact the document reports.
@@ -94,10 +105,11 @@ final class ListStatusJSONTests: XCTestCase {
         child.pendingPermissionRequestIds = ["permission"]
         try model.publishTracker(child, sessionId: "child")
 
-        // A tracker that names no mode, lists no question, permission request or queue, and knows no context size.
-        var older = reading(owner(3), capabilities: [RemoteSessionActionKind.send.rawValue])
-        (older.trackedUserInputs, older.trackedElicitations, older.pendingPermissionRequestIds) = (nil, nil, nil)
-        try model.publishTracker(older, sessionId: "older")
+        // In a scheduled prompt's turn. Its tracker names neither its Copilot nor a mode, lists questions but
+        // neither forms nor permission requests nor a queue, and knows no context size.
+        var older = reading(owner(3), scheduled: true, capabilities: [RemoteSessionActionKind.send.rawValue])
+        (older.copilotSessionId, older.trackedElicitations, older.pendingPermissionRequestIds) = (nil, nil, nil)
+        try model.publishTracker(older, sessionId: "older", tabOwner: owner(3))
 
         // Parked while the app still holds its tracker's last reading.
         try model.publishTracker(
@@ -145,21 +157,22 @@ final class ListStatusJSONTests: XCTestCase {
         XCTAssertEqual(facts("lead"), [
             "id": "lead", "title": "Lead", "project": fleet, "host": "local", "status": "running", "unread": true,
             "pullRequests": ["owner/repo#12"], "copilotSessionId": owner(1),
-            "mode": "autopilot", "turnActive": true, "activeSubagentCount": 1, "scheduleCount": 1,
-            "openQuestionCount": 0, "openPermissionCount": 0, "queuedPromptCount": 1,
+            "mode": "autopilot", "turnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 1,
+            "scheduleCount": 1, "openQuestionCount": 0, "openPermissionCount": 0, "queuedPromptCount": 1,
             "contextTokens": 81_234, "contextTokenLimit": 200_000,
         ] as NSDictionary)
         XCTAssertEqual(facts("child"), [
             "id": "child", "title": "Child", "project": fleet, "parentSessionId": "lead", "host": "local",
             "status": "waiting", "unread": true, "pullRequests": [String](), "copilotSessionId": owner(2),
-            "mode": "interactive", "turnActive": true, "activeSubagentCount": 0, "scheduleCount": 0,
-            "openQuestionCount": 2, "openPermissionCount": 1, "oldestQuestionAt": earlier, "queuedPromptCount": 0,
+            "mode": "interactive", "turnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 0,
+            "scheduleCount": 0, "openQuestionCount": 2, "openPermissionCount": 1, "oldestQuestionAt": earlier,
+            "queuedPromptCount": 0,
         ] as NSDictionary)
+        // A count is absent, not 0, where the tracker does not list what it counts.
         XCTAssertEqual(facts("older"), [
             "id": "older", "title": "Older tracker", "project": fleet, "host": "local", "status": "idle",
             "unread": false, "pullRequests": [String](), "copilotSessionId": owner(3),
-            "turnActive": false, "activeSubagentCount": 0, "scheduleCount": 0,
-            "openQuestionCount": 0, "openPermissionCount": 0,
+            "turnActive": false, "scheduledTurnActive": true, "activeSubagentCount": 0, "scheduleCount": 0,
         ] as NSDictionary)
         // A parked session, and one whose Copilot is gone, carry nothing a tracker says.
         XCTAssertEqual(facts("parked"), [
@@ -180,14 +193,14 @@ final class ListStatusJSONTests: XCTestCase {
             "unread": false, "pullRequests": [String](), "copilotSessionId": owner(8),
         ] as NSDictionary)
 
-        // Asked once every reading is over 15 seconds old, the document carries nothing a tracker says.
-        let later = try XCTUnwrap(model.listStatusJSON(now: Date().addingTimeInterval(16)).text)
+        // Asked once every reading has gone stale, the document carries nothing a tracker says.
+        let stale = try XCTUnwrap(model.listStatusJSON(now: Date().addingTimeInterval(16)).text)
         for key in [
-            "mode", "turnActive", "activeSubagentCount", "scheduleCount", "openQuestionCount", "openPermissionCount",
-            "oldestQuestionAt", "queuedPromptCount", "contextTokens", "contextTokenLimit",
+            "mode", "turnActive", "scheduledTurnActive", "activeSubagentCount", "scheduleCount", "openQuestionCount",
+            "openPermissionCount", "oldestQuestionAt", "queuedPromptCount", "contextTokens", "contextTokenLimit",
         ] {
             XCTAssertTrue(text.contains("\"\(key)\":"), key)
-            XCTAssertFalse(later.contains("\"\(key)\":"), key)
+            XCTAssertFalse(stale.contains("\"\(key)\":"), key)
         }
 
         // One line, keys in order, slashes as they are.
@@ -196,6 +209,26 @@ final class ListStatusJSONTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix(
             #"{"host":"build-host","id":"remote","project":{"id":"ops","name":"Ops"},"#
                 + #""pullRequests":[],"status":"idle","title":"Remote","unread":false}]}"#), text)
+    }
+
+    func testAReadingIsOfTheCopilotTheSessionsMarkerNamesWhenTheAnswerIsAsked() throws {
+        try startFleet()
+        let fleet = ["id": "fleet", "name": "Fleet"]
+
+        // Copilot is exited in one session and another Copilot takes a second one over. The app has not scanned
+        // since, so it still holds what each session's tracker said last.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("lead.copilot-session"))
+        try Data(owner(9).utf8).write(to: root.appendingPathComponent("child.copilot-session"))
+
+        let sessions = try sessions(in: model.listStatusJSON())
+        XCTAssertEqual(sessions["lead"], [
+            "id": "lead", "title": "Lead", "project": fleet, "host": "local", "status": "running", "unread": true,
+            "pullRequests": ["owner/repo#12"],
+        ] as NSDictionary)
+        XCTAssertEqual(sessions["child"], [
+            "id": "child", "title": "Child", "project": fleet, "parentSessionId": "lead", "host": "local",
+            "status": "waiting", "unread": true, "pullRequests": [String](), "copilotSessionId": owner(9),
+        ] as NSDictionary)
     }
 
     func testWithoutTheActionTheTableIsWhatItWas() throws {
