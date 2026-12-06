@@ -154,8 +154,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
   reclaim space; background sessions keep running.
 - **Attention at a glance.** Running and waiting indicators (including a live
   turn elapsed timer while running and clickable `#PR` pills when linked to pull
-  requests), unread markers, failed-request markers, and native notifications help
-  you find the session that needs you. Pending
+  requests), unread markers, failed-request markers, a line a session leaves you with
+  `ask-user`, and native notifications help you find the session that needs you. Pending
   questions keep the waiting indicator visible even while other activity continues.
 - **Session details.** Read each turn as Markdown in the
   [transcript view](#transcript-view), and see usage, background agents, and
@@ -514,8 +514,10 @@ Add that directory to your `PATH` if needed.
 copilot-projects ping
 copilot-projects list-projects
 copilot-projects list-hosts
+copilot-projects list-hosts --json
 copilot-projects session-host
 copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
+copilot-projects ask-user "Pick the rollout: a flag or a ramp"
 copilot-projects list-status
 copilot-projects list-status --json
 copilot-projects new-project myapp --default-host woodhaven
@@ -548,6 +550,45 @@ nothing collected is added. A pull request opened through a script is not collec
 script, or Copilot after it, runs the command. A name is one argument, and the command
 prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
+A session can leave you one line to decide on without stopping for it:
+`copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
+asks with its own question tool, it does not hold the turn: the session goes on, and its
+scheduled prompts and queued messages keep arriving. The line shows under the session's name
+in the sidebar (hover it for **Asks you** and the whole line), the status bar and the
+project column count the session, and **Next Session Needing Attention** visits it after
+sessions that wait for input, beside failed requests, whether the session is running, idle
+or parked. A child session's line is on the child's own row, which shows under a collapsed
+parent. `list-status` prints it after the status, as `idle — Asks you: <line>`, and as
+`idle — Parked; asks you: <line>` for a parked session; `list-status --json` has it as
+`ask`. The app keeps one line of at most 200 characters: line breaks, control characters
+and runs of blanks become single spaces, and a longer text is cut. The command prints the
+line it kept, and the line is saved with the session, so it is there after the app
+restarts. A new line (one where none stood, or one that differs from the line that stands)
+posts a notification titled **Asks you**, under the rule every notification of a session
+follows: no Mac banner while that session is on screen. The same line again posts nothing.
+
+The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
+again (the new line replaces it), until you send the session a message from the transcript
+composer, or until the session is ended. A quick reply sent from the composer counts as
+your message. The line goes when you send: a message that Copilot then does not take leaves
+it cleared. Nothing else clears it. A message typed into the session's terminal does not:
+the app cannot tell it from a prompt another session or a script sent. A message from a
+client connected through remote access does not either: the session clears the line when it
+has its answer. Neither do the buttons under **Usage and background work** that send a
+fixed prompt (**Run Now** and **Stop** on a schedule, **Stop & Poke**), a scheduled prompt,
+a prompt sent with `send-session-prompt`, parking, or restarting or quitting Copilot in the
+tab. To take a line back yourself, run `copilot-projects ask-user --clear --session <id>`
+in any terminal (`list-status` prints the id). Give the line as one quoted argument that
+does not begin with two dashes. The command takes a line or `--clear`, not both, and
+`--session <id>` for another session; any other argument that begins with two dashes is
+taken as a flag and refused.
+
+The mark shows only what sessions run, so a session's instructions should say when: run
+`copilot-projects ask-user` when a turn ends with a decision left for the user; run
+`copilot-projects ask-user --clear` when it is answered or the session has decided it; a
+step that is the user's by rule, such as a merge the user keeps, is not an ask. A session
+that follows this runs the command again when your message was not the answer.
+
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
 same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with what the app
@@ -565,6 +606,7 @@ holds of each:
 | `host` | The id of the host it runs on, as `session-host` prints it: `local` is this Mac | never |
 | `status` | `idle`, `running` or `waiting`, the word the table prints | never |
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
+| `ask` | The line it left you with `ask-user` | it asks nothing |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
@@ -611,6 +653,56 @@ there are no sessions.
 Keys may be added later; none is removed or changes its meaning, so ignore the ones you do
 not know. An app left running from before it learned `--json` prints the table instead, so
 check that the output parses.
+
+`list-hosts` prints one line for each host a session can run on: its id, whether it is this
+Mac or reached over ssh, and its name. For a script, or a session that decides where to
+start others, `list-hosts --json` prints the same hosts in the same order as one line of
+JSON, `{"hosts":[…]}`, with the health the app holds of each and the sessions it carries:
+
+```json
+{"hosts":[{"health":{"cpuUsagePercent":41,"diskAvailableBytes":212300000000,"diskTotalBytes":994600000000,"level":"healthy","measuredAt":"2026-12-05T21:02:11.000Z","memoryUsagePercent":63,"reachable":true},"id":"local","loadAverage":[7.8740234375,6.44140625,5.98046875],"local":true,"name":"This Mac","parkedSessionCount":3,"sessionCount":14,"swapUsedBytes":18446811914},{"health":{"cpuUsagePercent":12,"diskAvailableBytes":55100000000,"diskTotalBytes":105000000000,"latencyMilliseconds":45,"level":"healthy","measuredAt":"2026-12-05T21:02:11.000Z","memoryUsagePercent":38,"reachable":true},"id":"build-host","local":false,"name":"Build","parkedSessionCount":0,"sessionCount":2}]}
+```
+
+| Key | Value | Absent when |
+|---|---|---|
+| `id` | The host's id, which `--host` takes and `list-status --json` prints as `host`: `local` is this Mac | never |
+| `name` | Its name as the app shows it | never |
+| `local` | Whether it is this Mac, the one the app runs on | never |
+| `sessionCount` | How many sessions `list-status --json` prints this id as the `host` of, parked ones included | never |
+| `parkedSessionCount` | How many of those it prints a `parked` key for, whatever its value | never |
+| `health` | What the app last measured of the host, the keys below | the app holds no measurement of it |
+| `health.measuredAt` | When the pass that measured it began, an ISO 8601 time in UTC | never |
+| `health.reachable` | Whether the host answered; always `true` for this Mac | never |
+| `health.level` | `healthy`, `warning` or `critical`: the color of the host's dot in the app's Host Health popover, whose pill shows the worst level of all hosts | never |
+| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's last reading of it, or since the host started when the app has no earlier reading to compare with, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
+| `health.memoryUsagePercent` | The share of its memory in use, from 0 to 100 | the same |
+| `health.diskAvailableBytes`, `health.diskTotalBytes` | The available bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB. On this Mac the available bytes include space the system can free on demand, so they can be more than `df` reports | the same |
+| `health.latencyMilliseconds` | The round trip of one line over ssh, or the time the whole command took when that could not be timed, in steps of 5 ms | this Mac; it did not answer |
+| `loadAverage` | This Mac's load averages over 1, 5 and 15 minutes, as the system reports them | another host; the number could not be read |
+| `swapUsedBytes` | The swap this Mac uses, in bytes | the same |
+
+The two counts are made when the document is asked for, from the `host` and the `parked`
+that `list-status --json` prints for each session, so the two documents agree. A session
+whose saved host matches none in the list keeps the id saved for it as its `host`. That is
+no listed host's id, so the session is counted under no host, and the counts can add up to
+fewer than there are sessions.
+
+`health` is as old as its `measuredAt` says. The app measures every host in one pass, this
+Mac at once and each other host by one command over ssh, about every 30 seconds, and
+`measuredAt` is when the pass began: every host was asked at or after it. That is
+normally well under a minute ago. It is longer when the app's timer is late, as after the
+Mac slept, and the app does not expire a measurement: read the time and judge. A host has
+no `health` until a pass that began with it in the list has ended. One that did not answer
+has a `health` with `reachable` as `false`, `level` as `critical` and no number. The
+thresholds behind `level` are the app's and may change.
+
+`loadAverage` and `swapUsedBytes` are read at the moment of the answer, so `measuredAt`
+dates only `health`. The app does not measure them on another host.
+
+As with `list-status --json`: a key with no value is left out and none is `null`; keys may
+be added later and none is removed or changes its meaning; if the app's saved workspace
+state is unavailable, the command prints no document and exits non-zero, since its counts
+could not be trusted; and an app from before it learned the flag prints the list instead.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to

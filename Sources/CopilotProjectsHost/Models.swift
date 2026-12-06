@@ -27,6 +27,8 @@ struct Session: Identifiable, Codable, Equatable {
     /// Set while Copilot is stopped to free memory, or is being stopped or started
     /// again. Persisted only while set, so other sessions keep their saved shape.
     var parked: ParkedSession?
+    /// The one line the session left the user with `ask-user`. Persisted only while set.
+    var ask: String?
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
 
@@ -304,6 +306,7 @@ struct Session: Identifiable, Codable, Equatable {
         switch attention {
         case .waiting: return "Waiting for input"
         case .failed: return "Request failed"
+        case .asks: return status == .running ? "Running" : "Asks you"
         case .ready: return "Finished"
         case .unread, nil: return status == .running ? "Running" : "Idle"
         }
@@ -314,13 +317,14 @@ struct Session: Identifiable, Codable, Equatable {
     var attention: RemoteSessionAttention.Kind? {
         if status == .waiting { return .waiting }
         if failedRequest != nil { return .failed }
+        if ask != nil { return .asks }
         if status == .idle && finishedUnseen { return .ready }
         return isUnread ? .unread : nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
-        case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked
+        case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked, ask
         case answersChildQuestions, pullRequestsAreSet
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
@@ -383,6 +387,7 @@ struct Session: Identifiable, Codable, Equatable {
         self.manuallyMarkedUnread = try container.decodeIfPresent(Bool.self, forKey: .manuallyMarkedUnread)
         // An unreadable record leaves an ordinary tab, which resumes when shown.
         self.parked = try? container.decodeIfPresent(ParkedSession.self, forKey: .parked)
+        self.ask = try container.decodeIfPresent(String.self, forKey: .ask)
         self.runningStartedAtMilliseconds = try container.decodeIfPresent(Int64.self, forKey: .runningStartedAtMilliseconds)
         self.runningRequestIdentity = try container.decodeIfPresent(String.self, forKey: .runningRequestIdentity)
     }
@@ -406,6 +411,7 @@ struct Session: Identifiable, Codable, Equatable {
         }
         try container.encodeIfPresent(manuallyMarkedUnread, forKey: .manuallyMarkedUnread)
         try container.encodeIfPresent(parked, forKey: .parked)
+        try container.encodeIfPresent(ask, forKey: .ask)
         try container.encodeIfPresent(runningStartedAtMilliseconds, forKey: .runningStartedAtMilliseconds)
         try container.encodeIfPresent(runningRequestIdentity, forKey: .runningRequestIdentity)
     }
@@ -529,6 +535,7 @@ extension Project {
     var backgroundWorkCount: Int { sessions.filter(\.hasBackgroundWork).count }
     var scheduledCount: Int { sessions.filter { !$0.schedules.isEmpty }.count }
     var failedCount: Int { sessions.filter { $0.failedRequest != nil }.count }
+    var askingCount: Int { sessions.filter { $0.ask != nil }.count }
     var parkedCount: Int { sessions.filter { $0.parked?.state == .parked }.count }
     var hasUnread: Bool { sessions.contains { $0.isUnread } }
     var hasBackgroundWork: Bool { backgroundWorkCount > 0 }
@@ -639,12 +646,12 @@ extension Project {
 
     /// Whether a child session should auto-peek while its parent is collapsed.
     func shouldAutoPeekChild(_ child: Session) -> Bool {
-        child.id == selectedSessionId || child.status == .waiting
+        child.id == selectedSessionId || child.status == .waiting || child.ask != nil
     }
 
     /// Ordered rows to render in `SessionList`: top-level sessions in project order,
     /// each immediately followed by all of its children when expanded or its
-    /// auto-peeked children (selected or waiting) when collapsed.
+    /// auto-peeked children when collapsed.
     func sessionDisplayItems(expandedParentIds: Set<String>) -> [SessionDisplayItem] {
         let effectiveParents = effectiveParentSessionIdsBySessionId()
         var childrenByParentId: [String: [Session]] = [:]
@@ -703,6 +710,7 @@ enum FleetActivityKind: String, CaseIterable, Equatable, Sendable {
     case scheduled
     case waiting
     case failed
+    case asks
     case ready
 
     func matches(_ session: Session) -> Bool {
@@ -712,6 +720,7 @@ enum FleetActivityKind: String, CaseIterable, Equatable, Sendable {
         case .scheduled: return !session.schedules.isEmpty
         case .waiting: return session.status == .waiting
         case .failed: return session.failedRequest != nil
+        case .asks: return session.ask != nil
         case .ready: return session.finishedUnseen
         }
     }

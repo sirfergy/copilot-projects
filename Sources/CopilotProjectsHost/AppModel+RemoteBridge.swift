@@ -921,6 +921,7 @@ extension AppModel {
                             unreadMarker: session.offersMarkAsRead ? session.unreadMarker : nil,
                             // What the Mac's own sidebar, ⇧⌘A and End Session use.
                             attention: session.attention.map(RemoteSessionAttention.init),
+                            ask: session.ask,
                             needsEndConfirmation: session.requiresEndConfirmation,
                             hostId: remoteHost?.id,
                             hostDisplayName: remoteHost?.displayName,
@@ -1816,11 +1817,17 @@ extension AppModel {
         )
     }
 
+    /// The transcript composer's own actions: the Mac's send path, with a message marked as the user's.
+    func performComposerAction(sessionId: String, action: RemoteSessionAction, expectedConversationEpoch: String?) async -> RemoteWorkflowActionResult {
+        await performLocalSessionAction(sessionId: sessionId, action: action, expectedConversationEpoch: expectedConversationEpoch, fromUser: true)
+    }
+
     func performLocalSessionAction(
         sessionId: String,
         action: RemoteSessionAction,
         expectedConversationEpoch: String? = nil,
-        pollInterval: Duration = .milliseconds(500)
+        pollInterval: Duration = .milliseconds(500),
+        fromUser: Bool = false
     ) async -> RemoteWorkflowActionResult {
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
@@ -1840,6 +1847,8 @@ extension AppModel {
         guard performSessionAction(sessionId: sessionId, action: action, operation: operation) == .accepted else {
             return RemoteWorkflowActionResult(state: .rejected, message: "The session action was not accepted.")
         }
+        // A message the user sends from the transcript composer counts as the answer.
+        if fromUser, action.kind == .send { setAsk(nil, sessionId: sessionId) }
         guard let receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: action.kind.rawValue,
             pollInterval: pollInterval, adapter: adapter

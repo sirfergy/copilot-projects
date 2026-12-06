@@ -83,6 +83,9 @@ final class AppModel: ObservableObject {
     private var defaultViewAppliedSessions: Set<String> = []
     @Published private(set) var recentlyClosedSessions: [RecentlyClosedSession] = [] { didSet { syncMenuState() } }
     @Published private(set) var hostHealth: [RemoteHostHealth] = []
+    /// When the pass that measured `hostHealth` began: the model's creation until one has. `hostHealth` is assigned
+    /// only when it changes, so this is the only record of how old a measurement is, which `list-hosts --json` prints.
+    private(set) var hostHealthMeasuredAt = Date()
     let menuState = WorkspaceMenuState()
     var requestMainWindow: (() -> Void)?
 
@@ -312,6 +315,7 @@ final class AppModel: ObservableObject {
             )
         },
         listHosts: { [unowned self] in self.renderHosts() },
+        listHostsJSON: { [unowned self] in self.listHostsJSON() },
         listStatusJSON: { [unowned self] in self.listStatusJSON() },
         setDefaultHost: { [unowned self] request in
             guard let pid = self.resolveProject(request) else { return .failure("no project") }
@@ -332,7 +336,7 @@ final class AppModel: ObservableObject {
             }
             let project = self.projects[loc.p]
             // The host its terminal is launched on: a session keeps it when its project's default changes.
-            let host = self.resolvedRemoteHost(for: project.sessions[loc.s])?.id ?? RemoteHostInfo.localId
+            let host = self.placement(of: project.sessions[loc.s], in: self.availableHosts).host
             let saved = self.effectiveHostId(forProjectId: project.id)
             return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
         },
@@ -359,6 +363,17 @@ final class AppModel: ObservableObject {
             self.projects[loc.p].sessions[loc.s].pullRequestsAreSet = true
             self.save()
             return .success(keys.joined(separator: "\n"))
+        },
+        askUser: { [unowned self] request in
+            guard let sessionId = request.sessionId, self.locateIndex(sessionId) != nil else { return .failure("no target session") }
+            // One line of at most 200 characters, whatever was sent: a control character is a blank too.
+            let line = request.action == "clear" ? nil : String((request.text ?? "")
+                .split { $0.isWhitespace || $0.unicodeScalars.contains { $0.properties.generalCategory == .control } }
+                .joined(separator: " ").prefix(200))
+                .trimmingCharacters(in: .whitespaces)
+            guard line?.isEmpty != true else { return .failure("ask-user takes one line, or --clear", code: "bad-request") }
+            self.setAsk(line, sessionId: sessionId)
+            return .success(line)
         },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
@@ -2611,7 +2626,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealth() {
+    func refreshHostHealth(now: Date = Date()) {
         guard !isTerminating else { return }
         if let sessionMemoryProvider {
             applySessionMemoryUsage(sessionMemoryProvider())
@@ -2621,10 +2636,7 @@ final class AppModel: ObservableObject {
             hostHealthRefreshQueued = false
             hostHealthRefreshTask?.cancel()
             hostHealthRefreshTask = nil
-            let next = hostHealthProvider()
-            if hostHealth != next {
-                hostHealth = next
-            }
+            takeHostHealth(hostHealthProvider(), measuredAt: now)
             return
         }
         guard hostHealthRefreshTask == nil else {
@@ -2662,9 +2674,7 @@ final class AppModel: ObservableObject {
                   self.hostHealthGeneration == generation else {
                 return
             }
-            if self.hostHealth != sampled {
-                self.hostHealth = sampled
-            }
+            self.takeHostHealth(sampled, measuredAt: now)
             if let sampledMemory, self.sessionMemoryProvider == nil {
                 let localSessionIds = Set(self.projects.flatMap(\.sessions)
                     .filter { self.resolvedRemoteHost(for: $0) == nil }
@@ -2680,9 +2690,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealthNow() async {
+    /// Takes what the pass that began at `measuredAt` measured: the time moves when the measurement is the same.
+    private func takeHostHealth(_ measured: [RemoteHostHealth], measuredAt: Date) {
+        if hostHealth != measured { hostHealth = measured }
+        hostHealthMeasuredAt = measuredAt
+    }
+
+    func refreshHostHealthNow(now: Date = Date()) async {
         guard !isTerminating else { return }
-        refreshHostHealth()
+        refreshHostHealth(now: now)
         while let task = hostHealthRefreshTask {
             await task.value
         }
@@ -2701,6 +2717,8 @@ final class AppModel: ObservableObject {
     var totalReady: Int {
         projects.reduce(0) { $0 + $1.sessions.filter { $0.finishedUnseen }.count }
     }
+
+    var totalAsks: Int { projects.reduce(0) { $0 + $1.askingCount } }
 
     var hasAttentionSessions: Bool {
         projects.contains { $0.sessions.contains { $0.attention != nil } }
@@ -3157,6 +3175,15 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(
             at: resumeMarkerDirectory.appendingPathComponent("\(sessionId).copilot-session")
         )
+    }
+
+    /// Sets, replaces or clears the line a session asks the user with `ask-user`. A line that
+    /// was not standing alerts as `notify` does; the same line again, or a clear, posts nothing.
+    func setAsk(_ line: String?, sessionId: String) {
+        guard let loc = locateIndex(sessionId), projects[loc.p].sessions[loc.s].ask != line else { return }
+        projects[loc.p].sessions[loc.s].ask = line
+        save()
+        if let line { postNotification(projectId: projects[loc.p].id, sessionId: sessionId, title: "Asks you", body: line) }
     }
 
     /// Posts a permission alert once the prompt has stayed up for the delay: one
@@ -3688,7 +3715,8 @@ final class AppModel: ObservableObject {
         var lines: [String] = []
         for p in projects {
             for s in p.sessions {
-                let extra = s.parked.map { " — \($0.label)" } ?? ""
+                let asks = s.ask.map { "\(s.parked == nil ? "Asks" : "; asks") you: \($0)" } ?? ""
+                let extra = s.parked == nil && s.ask == nil ? "" : " — \(s.parked?.label ?? "")\(asks)"
                 let unread = s.isUnread ? " [unread]" : ""
                 lines.append("\(p.name)/\(s.title)  \(s.status.rawValue)\(unread)\(extra)  \(s.id)")
             }

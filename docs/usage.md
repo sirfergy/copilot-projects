@@ -96,11 +96,13 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   while you were away, and a red exclamation with **Request failed** marks a session whose latest
   request ended in a Copilot error (hover it for the CLI's message); the project column counts
   those sessions behind the same red exclamation. The failure clears when the
-  next request starts. Clicking any active count in the top-right fleet status bar
-  (`waiting`, `failed`, `ready`, `running`, `background`, `scheduled`) jumps to the
-  next session in that state across all projects, and **Session ▸ Next Session Needing
-  Attention** (`⇧⌘A`) cycles across projects in urgency order (`waiting` → `failed` →
-  `unread` / `finished`). Within one urgency it goes in workspace order (projects in
+  next request starts. A session that left you a line with `copilot-projects ask-user`
+  shows it under its name until the line is cleared, and the project column counts it; see
+  [the README](../README.md#command-line-access). Clicking any active count in the top-right
+  fleet status bar (`waiting`, `failed`, `asks`, `ready`, `running`, `background`,
+  `scheduled`) jumps to the next session in that state across all projects, and
+  **Session ▸ Next Session Needing Attention** (`⇧⌘A`) cycles across projects in urgency
+  order (`waiting` → `failed` / `asks` → `unread` / `finished`). Within one urgency it goes in workspace order (projects in
   order, then each project's sessions in order), starting after the current session and
   wrapping around. When the session it went to no longer needs you, it carries
   on from there instead of starting over. The session's tracker (below) drives this automatically.
@@ -472,8 +474,10 @@ Inside a copilot-projects terminal, `COPILOT_PROJECTS_PROJECT` / `COPILOT_PROJEC
 copilot-projects notify "Build finished" "All tests green"
 copilot-projects list-projects
 copilot-projects list-hosts                       # list This Mac + ~/.ssh/config hosts
+copilot-projects list-hosts --json                # every host's health and sessions as one line of JSON, for a script
 copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
+copilot-projects ask-user "<one line>"            # leave the user a line on this session's row; --clear takes it back
 copilot-projects list-status
 copilot-projects list-status --json               # every session's facts as one line of JSON, for a script
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
@@ -497,8 +501,10 @@ time. [The README](../README.md#command-line-access) gives the line's form and w
 goes without it. The line is no proof of who sent a prompt.
 
 `list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
-session and none for what it does not know. [The README](../README.md#command-line-access)
-lists the keys and when each is absent; keys may be added later, and none is removed.
+session and none for what it does not know. `list-hosts --json` prints `{"hosts":[…]}` the
+same way: each host's health as the app last measured it, with the time of that
+measurement, and how many sessions it carries. [The README](../README.md#command-line-access)
+lists the keys of both and when each is absent; keys may be added later, and none is removed.
 
 `copilot-projects install-cli [--dir DIRECTORY]` installs a launcher pointing to the real
 running executable (default: `~/.local/bin`). It is safe to repeat through that launcher;
@@ -621,7 +627,9 @@ and each completed turn, post a native macOS banner. The banner includes the pro
 name, and clicking it focuses the originating session. A question's banner posts as soon as the
 tracker lists it. A permission prompt's banner posts once the prompt has stayed up for a second,
 so one that is approved automatically posts nothing. Further prompts within the same wait post
-nothing, and neither does an aborted turn. Unless its request failed, a turn that ends while the
+nothing, and neither does an aborted turn. A new line a session leaves you with
+`copilot-projects ask-user` posts a banner as well, titled **Asks you**; the same line again
+posts none. Unless its request failed, a turn that ends while the
 session has a scheduled prompt armed posts no banner either, however far off the schedule's next
 run is, because the session will run again by itself. Such a turn still gets the
 Finished/blue-dot indicator, and nothing is posted later for it. The app reads the schedule list

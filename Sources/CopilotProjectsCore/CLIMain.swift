@@ -15,6 +15,7 @@ public enum CLIMain {
         "set-default-host",
         "session-host",
         "set-pull-requests",
+        "ask-user",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -187,6 +188,19 @@ public enum CLIMain {
             }
             req.action = rest.contains("--add") ? "add" : nil
             req.text = named.positionals.joined(separator: " ")
+        case "ask-user":
+            // `--clear` is a switch here: as a flag it would take the word after it as its value.
+            let named = parseFlags(rest.filter { $0 != "--clear" })
+            let clear = rest.contains("--clear")
+            // Any other flag would take a word of the line as its value, and a clear takes no line.
+            let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+            guard extras.isEmpty, clear == named.positionals.isEmpty else {
+                fail("ask-user: \(extras.isEmpty ? "give one line, or --clear" : "unexpected " + extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects ask-user \"<one line>\" | --clear [--session ID]")
+                return 2
+            }
+            req.action = clear ? "clear" : nil
+            req.text = named.positionals.joined(separator: " ")
         case "rename-project":
             req.name = parsed.flags["name"] ?? parsed.positionals.first
             if req.name == nil {
@@ -207,10 +221,10 @@ public enum CLIMain {
                     + "usage: copilot-projects session-host [--session ID]")
                 return 2
             }
-        case "list-status":
-            // An app from before `--json` ignores the action and answers the table.
+        case "list-status", "list-hosts":
+            // An app from before a command's `--json` ignores the action and answers its text.
             if parsed.flags["json"] != nil { req.action = "json" }
-        case "focus", "list-projects", "list-hosts", "ping":
+        case "focus", "list-projects", "ping":
             break
         default:
             fail("unknown command: \(command)")
@@ -871,11 +885,14 @@ public enum CLIMain {
           copilot-projects notify <title> [body]   Post a macOS notification
               [--title T] [--body B] [--session ID] [--project ID]
           copilot-projects list-projects           List projects and their status
-          copilot-projects list-hosts              List available execution hosts
+          copilot-projects list-hosts              List available execution hosts, or each host's health and sessions as JSON
+              [--json]
           copilot-projects session-host            Print the host a session runs on and its project's default host
               [--session ID]
           copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
               [--add] [URL | OWNER/REPO#N ...] [--session ID]
+          copilot-projects ask-user "<one line>"   Leave the user a line on a session's row, or take it back
+              | --clear   [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids, or each session's facts as JSON
               [--json]
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)

@@ -174,6 +174,26 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaises(coordinator.CoordinatorError):
             coordinator.filter_status(entries, "Automations", dup_projects)
 
+    def test_parse_status_reads_a_session_that_asks_the_user(self) -> None:
+        # What `list-status` prints for sessions that left the user a line with `ask-user`.
+        entries = coordinator.parse_status(
+            "Alpha/Asking  idle — Asks you: Pick the rollout: a flag or a ramp  01A944E8-3ADB-587C-B96C-2A3D3B75E5B2\n"
+            "Alpha/Unread and asking  idle [unread] — Asks you: Merge now or after the release  87CEFCB8-0B63-5803-A339-34D751C5DCC2\n"
+            "Alpha/Parked and asking  idle — Parked; asks you: Which name  99999999-9999-9999-9999-999999999999\n"
+            "Alpha/Parked  idle — Parked  11111111-1111-1111-1111-111111111111\n"
+            "Alpha/Quiet  idle  22222222-2222-2222-2222-222222222222\n"
+        )
+        self.assertEqual(
+            [(e.title, e.status, e.unread, e.status_text, e.id[:8]) for e in entries],
+            [
+                ("Asking", "idle", False, "Asks you: Pick the rollout: a flag or a ramp", "01A944E8"),
+                ("Unread and asking", "idle", True, "Asks you: Merge now or after the release", "87CEFCB8"),
+                ("Parked and asking", "idle", False, "Parked; asks you: Which name", "99999999"),
+                ("Parked", "idle", False, "Parked", "11111111"),
+                ("Quiet", "idle", False, None, "22222222"),
+            ],
+        )
+
     def test_launch_batch_staggers_until_each_session_is_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p1 = Path(tmp) / "p1.md"
