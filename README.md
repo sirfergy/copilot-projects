@@ -155,7 +155,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
 - **Attention at a glance.** Running and waiting indicators (including a live
   turn elapsed timer while running and clickable `#PR` pills when linked to pull
   requests), unread markers, failed-request markers, a line a session leaves you with
-  `ask-user`, and native notifications help you find the session that needs you. Pending
+  `ask-user`, a line that says how many prompts are queued for a session, and native
+  notifications help you find the session that needs you. Pending
   questions keep the waiting indicator visible even while other activity continues.
 - **Session details.** Read each turn as Markdown in the
   [transcript view](#transcript-view), and see usage, background agents, and
@@ -998,6 +999,14 @@ queued in it.
 The list is what the session's tracker last read from Copilot's queue. For a moment after
 the tracker starts or the conversation changes, or while it cannot read the queue, the list
 can be empty or out of date.
+
+While that list holds a prompt whose `mode` is `enqueue`, the session's row in the sidebar
+says how many it holds on a line under the session's name, `3 queued`, and the line goes
+when it holds none. A steer that Copilot has not yet put into the running turn (`immediate`)
+is not counted, so the row's number can be less than `queuedPromptCount` of
+`list-status --json`, which counts both. VoiceOver says the number with the session's
+status. A child session's line is on the child's own row, so it does not show while that
+row is hidden under a collapsed parent.
 
 Three limits. `text` is cut at 8,192 characters, so a longer prompt typed in the terminal is
 listed, and comes back to the message field, without its end. A prompt's attachments are

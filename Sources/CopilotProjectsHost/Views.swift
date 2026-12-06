@@ -1888,6 +1888,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.hasBackgroundWork == rhs.session.hasBackgroundWork
             && lhs.session.schedules == rhs.session.schedules
             && lhs.session.inAutopilot == rhs.session.inAutopilot
+            && lhs.session.enqueuedPromptCount == rhs.session.enqueuedPromptCount
             && lhs.session.ask == rhs.session.ask
     }
 
@@ -1898,6 +1899,11 @@ struct SessionRow: View, Equatable {
         // a manual unread mark, or a failure indicator applies.
         return session.isUnread && (showNumber || session.status != .idle
             || !session.finishedUnseen || session.failedRequest != nil || session.markedUnread)
+    }
+
+    /// The line the row draws under the name while prompts are queued for the session.
+    var queuedLine: String? {
+        session.enqueuedPromptCount > 0 ? "\(session.enqueuedPromptCount) queued" : nil
     }
 
     /// The pull requests the row draws a pill for.
@@ -1928,6 +1934,8 @@ struct SessionRow: View, Equatable {
         if session.hasBackgroundWork { states.append("Background work active") }
         if !session.schedules.isEmpty { states.append("Scheduled work") }
         if session.inAutopilot { states.append("Autopilot") }
+        let queued = session.enqueuedPromptCount
+        if queued > 0 { states.append("\(queued) prompt\(queued == 1 ? "" : "s") queued") }
         // Only of the pull requests the row draws.
         for key in drawnPullRequestKeys {
             if let state = pullRequestStates[key] { states.append("Pull request \(key) \(state.rawValue)") }
@@ -1981,6 +1989,11 @@ struct SessionRow: View, Equatable {
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                                 .help("Asks you: \(ask)")
+                        }
+                        if let queuedLine {
+                            Label(queuedLine, systemImage: "tray.full")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(StudioStyle.secondaryText)
                         }
                         let showsRunningElapsed = session.status == .running
                             && session.effectiveRunningStartedAtMilliseconds != nil

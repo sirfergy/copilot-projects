@@ -99,6 +99,11 @@ struct Session: Identifiable, Codable, Equatable {
     var activeSubagentCount: Int { agentActivity?.activeSubagents.count ?? 0 }
     var schedules: [TrackedSchedule] { agentActivity?.schedules ?? [] }
     var inAutopilot: Bool { agentActivity?.mode == "autopilot" }
+    /// How many prompts wait in Copilot's queue until the session's turn, agents and shells end. A steer on its
+    /// way into the turn is not one of them.
+    var enqueuedPromptCount: Int {
+        agentActivity?.workflow?.queuedPrompts?.filter { $0.mode == .enqueue }.count ?? 0
+    }
     var hasBackgroundWork: Bool {
         backgroundAgentsActive || scheduledTurnActive || activeSubagentCount > 0
     }
