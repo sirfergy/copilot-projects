@@ -165,7 +165,7 @@ public enum RemoteSessionCloseResult: Equatable, Sendable {
 
 /// Outcome of `close-session`, mapped onto the CLI's stable response codes.
 public enum AutomationSessionCloseResult: Equatable, Sendable {
-    case closed, gone, conflict, busy, unavailable
+    case closed, gone, conflict, busy, asks, unavailable
 }
 
 extension AppModel {
@@ -715,7 +715,8 @@ extension AppModel {
     /// a session that has reported work, one a park is still asking Copilot about (a
     /// parking record with no process yet), or the selected tab of the selected project
     /// (what the window shows, even while another app is in front). `projectId` refuses
-    /// a session the user has since moved elsewhere.
+    /// a session the user has since moved elsewhere. A session whose line to the user
+    /// (`ask-user`) stands is left alone too: ending it would drop the line.
     func automationCloseRefusal(sessionId: String, projectId: String?) -> AutomationSessionCloseResult? {
         // A failed startup load leaves the in-memory workspace empty, so an absent
         // session is not evidence that it ended.
@@ -730,7 +731,7 @@ extension AppModel {
             || (selectedProjectId == project.id && project.selectedSessionId == sessionId) {
             return .busy
         }
-        return nil
+        return project.sessions[location.s].ask == nil ? nil : .asks
     }
 
     func closeAutomationSession(
@@ -845,6 +846,10 @@ extension AppModel {
         case .busy:
             return .failure("the session is the selected tab, has active or pending work, or is being parked; "
                 + "retry later", code: "busy")
+        case .asks:
+            return .failure("the session asks the user, and closing it would drop the line; when the line is "
+                + "answered or no longer needed, take it back with copilot-projects ask-user --clear --session <id>, "
+                + "or end the session in the app", code: "busy")
         case .unavailable:
             return .failure("the workspace state is unavailable; retry later", code: "unavailable")
         }

@@ -186,7 +186,14 @@ final class SessionEndingTests: XCTestCase {
         XCTAssertEqual(f.model.closeAutomationSession(sessionId: second, projectId: f.project.id), .busy)
         XCTAssertTrue(f.calls.batches.isEmpty)
 
+        // A line it left the user with `ask-user` stands: busy comes first, and idle it is still left alone.
+        f.model.setAsk("Pick the rollout", sessionId: second)
+        XCTAssertEqual(f.model.closeAutomationSession(sessionId: second, projectId: f.project.id), .busy)
         f.model.setStatus(.idle, sessionId: second)
+        XCTAssertEqual(f.model.closeAutomationSession(sessionId: second, projectId: f.project.id), .asks)
+        XCTAssertTrue(f.calls.batches.isEmpty)
+
+        f.model.setAsk(nil, sessionId: second)
         XCTAssertEqual(f.model.closeAutomationSession(sessionId: second, projectId: f.project.id), .closed)
         f.model.selectProject(f.other.id)
         XCTAssertEqual(f.model.closeAutomationSession(sessionId: first, projectId: f.project.id), .closed)
@@ -225,13 +232,19 @@ final class SessionEndingTests: XCTestCase {
     func testScriptedCloseResponseCodes() {
         let expected: [(AutomationSessionCloseResult, Bool, String)] = [
             (.closed, true, "closed"), (.gone, false, "gone"), (.conflict, false, "conflict"),
-            (.busy, false, "busy"), (.unavailable, false, "unavailable"),
+            (.busy, false, "busy"), (.asks, false, "busy"), (.unavailable, false, "unavailable"),
         ]
         for (outcome, ok, code) in expected {
             let response = AppModel.controlResponse(for: outcome)
             XCTAssertEqual(response.ok, ok, code)
             XCTAssertEqual(response.code, code)
         }
+        // A session that asks is left alone like a busy one, and the answer says when and how to end it.
+        XCTAssertEqual(
+            AppModel.controlResponse(for: .asks).error?.contains(
+                "when the line is answered or no longer needed, take it back with copilot-projects ask-user --clear "
+                    + "--session <id>"),
+            true)
     }
 }
 
