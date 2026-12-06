@@ -21,7 +21,7 @@ python3 "$SKILL_DIR/scripts/coordinator.py" send \
   --prompt "Inspect the merge-base diff, remove the redundant fallback in foo.ts, re-run tests, and push."
 ```
 
-The app names the sender and the time in a line it puts before each prompt one session sends another (`[from your parent, session <id> at <time>: <title>]`), so write neither into a prompt. That line is no proof of who sent a prompt: any program can write one like it.
+The app names the sender and the time in a line it puts before a prompt one session sends another (`[from your parent, session <id> at <time>: <title>]`), so write neither into a prompt. That line is no proof of who sent a prompt: any program can write one like it. An app left running from before it learned to write the line sends the prompt without it, and a prompt of over 8,000 bytes can go without it too.
 
 Never perform those edits or test runs in the coordinator session. `send-session-prompt` **queues**: the child takes the prompt only once it is fully idle (no turn, background agent or background shell) — which can be long after `list-status` shows `idle`, because a child waiting on background work still reads `idle` — so it may arrive stale. Before sending, read the child's `<SESSION_ID>.agent-activity.json` in the `sessions/` folder of the app's state directory (on the Mac that runs the app, in `$COPILOT_PROJECTS_STATE_DIR`, default `~/.local/state/copilot-projects`) for `foregroundTurnActive`, `activeSubagents`, and `workflow.pendingMessages`: send only what stays correct if delivered late, and never re-send while a message is pending. Per **Hard Rule #5**, keep a 15m recurring `manage_schedule` active while any child session is active.
 

@@ -836,11 +836,13 @@ stands before `session` when the sender is the receiver's parent or its child, a
 nothing otherwise. The time is the Mac's clock when the app hands the prompt to the
 receiver's tracker, as local time with its offset from UTC. The title is the
 sender's as `list-status` prints it, with control characters and line breaks made
-spaces, and cut to 80 bytes with `…` after it when it is longer. The line and the
+spaces and each run of spaces one, and cut to 80 bytes with `…` after it when it is
+longer. The line and the
 prompt share the 8,192 bytes a prompt may have, and a prompt that leaves the line no
 room is sent without it: with the app's own session ids the line has at most 178
 bytes, so a prompt of up to 8,000 bytes always has room. Replaying a `--request-id`
-adds no second line.
+adds no second line. An app left running from before it learned to write the line
+sends the prompt without it, so restart the app after updating.
 
 The sender is the session that `COPILOT_PROJECTS_SESSION` names, which the app sets
 in each session's terminal. A session that sends itself a prompt is named as any
@@ -850,6 +852,12 @@ session, or under a value the app has no session for, gets no line, and
 without it from inside a session. The line is no proof of who sent a prompt: any
 program can set that variable or write such a line itself, and a prompt without the
 line is not thereby the user's own.
+
+The line is part of the prompt's text. The transcript and the list of queued prompts
+show it, **Take back** puts it in the composer with the prompt, and it begins a
+session's starting prompt when the prompt is the session's first. A pull request URL
+in the sender's title counts as one the prompt names, and a title cut inside such a
+URL's number names another pull request.
 
 To see the prompts a session's Copilot has not started yet, and to send one now or take
 it back, use `queued-prompts`:
