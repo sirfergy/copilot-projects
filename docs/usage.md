@@ -97,7 +97,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   request ended in a Copilot error (hover it for the CLI's message); the project column counts
   those sessions behind the same red exclamation. The failure clears when the
   next request starts. A session that left you a line with `copilot-projects ask-user`
-  shows it under its name until the line is cleared, and the project column counts it; see
+  shows it under its name until the line is cleared, and the project column counts it; a
+  session with prompts queued for it says how many on a line under its name; see
   [the README](../README.md#command-line-access). Clicking any active count in the top-right
   fleet status bar (`waiting`, `failed`, `asks`, `ready`, `running`, `background`,
   `scheduled`) jumps to the next session in that state across all projects, and
