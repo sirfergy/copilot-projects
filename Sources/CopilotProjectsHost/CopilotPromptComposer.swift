@@ -1634,9 +1634,11 @@ final class SendToSeveralEditor: NSObject {
     /// Nothing is sent until Send.
     @objc private func quickReplyChosen(_ sender: NSPopUpButton) {
         guard let prompt = sender.selectedItem?.representedObject as? String else { return }
+        // Cut off from the typing before it and after it, so the reply is one undo step.
         textView.breakUndoCoalescing()
         let all = NSRange(location: 0, length: (textView.string as NSString).length)
         textView.insertText(prompt, replacementRange: all)
+        textView.breakUndoCoalescing()
     }
 
     /// The checked sessions in the list's order and the prompt, or nil when the dialog is cancelled.

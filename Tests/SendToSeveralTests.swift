@@ -285,19 +285,29 @@ final class SendToSeveralTests: XCTestCase {
             XCTAssertEqual(popUp.accessibilityLabel(), "Quick reply")
             tick("Review", in: alert)
             let prompt = textView(alert)
-            // Typed as the keyboard types it, in an event of its own: the event's end closes its undo group.
-            prompt.insertText("Typed first", replacementRange: NSRange(location: 0, length: 0))
-            for _ in 0..<100 where prompt.undoManager?.groupingLevel != 0 {
-                _ = RunLoop.current.limitDate(forMode: .default)
+            /// Ends the event the edits so far belong to, which closes its undo group.
+            func endEvent() {
+                for _ in 0..<100 where prompt.undoManager?.groupingLevel != 0 {
+                    _ = RunLoop.current.limitDate(forMode: .default)
+                }
+                XCTAssertEqual(prompt.undoManager?.groupingLevel, 0)
             }
-            XCTAssertEqual(prompt.undoManager?.groupingLevel, 0)
+            // Typed as the keyboard types it, in an event of its own.
+            prompt.insertText("Typed first", replacementRange: NSRange(location: 0, length: 0))
+            endEvent()
             popUp.selectItem(at: 1)
             _ = popUp.sendAction(popUp.action, to: popUp.target)
+            endEvent()
             XCTAssertEqual(prompt.string, "Rebase onto main first")
             XCTAssertFalse(FileManager.default.fileExists(atPath: slot("review").path))
-            // The reply is an edit of its own: Undo gives back what was typed, and Redo the reply.
-            prompt.undoManager?.undo()
-            XCTAssertEqual(prompt.string, "Typed first")
+            prompt.insertText(", then push", replacementRange: prompt.selectedRange())
+            endEvent()
+            // The reply is an undo step of its own, between what was typed before it and after it.
+            for earlier in ["Rebase onto main first", "Typed first", ""] {
+                prompt.undoManager?.undo()
+                XCTAssertEqual(prompt.string, earlier)
+            }
+            prompt.undoManager?.redo()
             prompt.undoManager?.redo()
             XCTAssertEqual(prompt.string, "Rebase onto main first")
             // The first item is no reply, and leaves the prompt as it is.
