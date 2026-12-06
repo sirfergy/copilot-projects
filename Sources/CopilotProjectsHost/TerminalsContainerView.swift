@@ -176,6 +176,9 @@ final class TerminalsContainerView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil, cursorMonitor == nil {
+            // The pointer is chosen when the mouse moves: here, and with a button down in the
+            // terminal's `mouseDragged`. What changes under a resting pointer (another session
+            // shown by the keyboard, scrolling, new output) changes it at the next move.
             cursorMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
                 MainActor.assumeIsolated {
                     self?.syncCursor(for: event)

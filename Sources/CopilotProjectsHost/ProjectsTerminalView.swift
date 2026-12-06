@@ -560,10 +560,11 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     private var linkUnderPointerOpens = false
 
-    /// Whether the terminal has, at this event's place, a link that a click opens. It
-    /// does not look at what covers the terminal there: the caller does. SwiftTerm
-    /// has no public query: it answers through `pointerShowsHand` when asked to look.
-    /// The look also moves the hover underline, and reports nothing to the program.
+    /// Whether the terminal has, at this event's place, a link that SwiftTerm's own
+    /// click handling would open. It does not look at what covers the terminal there:
+    /// the caller does. SwiftTerm has no public query: it answers through
+    /// `pointerShowsHand` when asked to look. The look also moves the hover
+    /// underline, and reports nothing to the program.
     func hasLink(at event: NSEvent) -> Bool {
         linkUnderPointerOpens = false
         cursorUpdate(with: event)

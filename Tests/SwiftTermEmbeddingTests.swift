@@ -876,6 +876,23 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertEqual(delegate.writes.map { String(decoding: $0, as: UTF8.self) }, ["\u{1b}]22;0,0\u{07}"])
     }
 
+    /// Asking for a link must not look like a mouse move to a program that asked for every one.
+    @MainActor
+    func testAskingForALinkReportsNothingToAProgramThatTracksTheMouse() async throws {
+        let (view, window) = focusedInputTerminal()
+        defer { window.contentView = nil }
+        let delegate = MouseDelegate()
+        view.terminalDelegate = delegate
+        view.linkHighlightMode = .hover
+        view.allowMouseReporting = true
+        view.feed(text: "\u{1b}[?1003h\u{1b}[?1006hhttps://example.org/x")
+        let overLink = NSPoint(x: 20, y: view.bounds.height - 5)
+        XCTAssertTrue(view.hasLink(at: try mouseEvent(.mouseMoved, at: overLink, in: view)))
+        // A report reaches the delegate on a later turn of the main queue.
+        try await waitUntil(.milliseconds(100)) { !delegate.writes.isEmpty }
+        XCTAssertTrue(delegate.writes.isEmpty)
+    }
+
     @MainActor
     func testOsc8AppDeepLinkClicksRouteInProcessWithoutPTYMouseOrAlert() async throws {
         let (view, window) = focusedInputTerminal()
