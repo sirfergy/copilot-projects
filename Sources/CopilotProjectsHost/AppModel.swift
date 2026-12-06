@@ -107,8 +107,11 @@ final class AppModel: ObservableObject {
     /// The app does not look for pull requests to ask GitHub about before this. It is far in the future while
     /// a read runs.
     var nextPullRequestStateRead = Date.distantPast
-    /// When the last read of them began in which no request failed. Nil before the first. Not saved.
+    /// When the last read of them began that left none unreached. Nil before the first. Not saved.
     var pullRequestStatesReadAt: Date?
+    /// The pull requests a session began to watch since the read that runs began. That read does not store
+    /// its answer for them: it can be older than what the session was told.
+    var pullRequestKeysWatchedSinceRead: Set<String> = []
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     /// Opens Find Session. Set by the workspace's input controller, which presents it.
     var presentSessionFinder: @MainActor () -> Void = {}

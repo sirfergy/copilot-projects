@@ -38,7 +38,9 @@ extension AppModel {
     /// Asks GitHub for the state of every pull request a session holds or watches, but for those known to be
     /// merged, which stay so. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads
     /// only when there is one to ask for, and starts no read while another runs. A failed read leaves what was
-    /// known, and `pullRequestStatesReadAt` as it was.
+    /// known, and one that left a pull request unreached leaves `pullRequestStatesReadAt` as it was. It is the
+    /// only writer of the states: a read does not store its answer for a pull request that a session began to
+    /// watch while it ran.
     /// At each look it forgets the state of a pull request that no session holds, which is not read while none
     /// does: a session that took it up later would show that state as if it had just been read.
     /// Each request of a read ends when its connection is silent for `GitHubGraphQL`'s timeout, and each `gh`
@@ -53,25 +55,28 @@ extension AppModel {
         let keys = held.filter { pullRequestStates[$0] != .merged }
         nextPullRequestStateRead = keys.isEmpty ? next : .distantFuture
         guard !keys.isEmpty else { return }
+        pullRequestKeysWatchedSinceRead = []
         Task { @MainActor [weak self] in
             let read = await reader.read(keys.sorted())
-            self?.pullRequestStates.merge(read.states) { _, new in new }
+            let watched = self?.pullRequestKeysWatchedSinceRead ?? []
+            self?.pullRequestStates.merge(read.states.filter { !watched.contains($0.key) }) { _, new in new }
             if read.unreached.isEmpty { self?.pullRequestStatesReadAt = now }
             self?.nextPullRequestStateRead = next
         }
     }
 
     /// Tells each session of its watched pull requests whose state is no longer the one it was last told: one
-    /// prompt with all of them, in fixed words that hold nothing a third party wrote, as a steer to a session
-    /// that `takesPullRequestNews` and is not parked. Any other session is told at a later scan, and one whose
-    /// send is refused too. A pull request the session is told of is watched no longer. Runs with every tracker
-    /// scan.
+    /// prompt with up to forty of them, in fixed words that hold nothing a third party wrote, as a steer to a
+    /// session that `takesPullRequestNews` and is not parked. Any other session is told at a later scan, and one
+    /// whose send is refused too. A pull request the session is told of is watched no longer. Runs with every
+    /// tracker scan.
     func tellPullRequestWatches(now: Date) {
         for session in projects.flatMap(\.sessions) {
             guard let watch = session.pullRequestWatch else { continue }
+            // Forty of the longest names GitHub allows fit a prompt. The rest stay watched and follow.
             let news = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key].flatMap { $0.rawValue == watch[key] ? nil : (key: key, state: $0) }
-            }
+            }.prefix(40)
             // A send to a parked session would start its Copilot again, so it is asked for none.
             guard !news.isEmpty, session.parked == nil,
                   ownedActivity(session)?.takesPullRequestNews(at: now) == true else { continue }
@@ -105,21 +110,23 @@ extension AppModel {
     /// `watch-pull-requests`: has a session told when a pull request it names is merged, is closed or is opened
     /// again, and with `--off` ends the session's watch. With no name it takes the session's own pull requests.
     /// It asks GitHub for each once. One that is open or closed is watched from then on, with that state as the
-    /// one the session was told, which the answer prints; it joins those the session watches already. One that
-    /// is merged, or that no account can read, is refused with its reason. When GitHub could not be asked about
-    /// one of them, the command is refused and nothing changes.
+    /// one the session was told, which the answer prints; it joins those the session watches already, and the
+    /// app holds no state of it until a read that begins after. One that is merged, or that no account can
+    /// read, is refused with its reason and is watched no longer if it was. When GitHub could not be asked
+    /// about one of them, the command is refused and nothing changes.
     func watchPullRequestsCommand(_ request: ControlRequest) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         guard let session = locateIndex(sessionId).map({ projects[$0.p].sessions[$0.s] }) else {
             return .failure("no target session")
         }
+        var keys: [String] = []
         var watch: [String: String] = [:]
         var refused: [String] = []
         if request.action != "off" {
             guard let named = Self.pullRequestKeys(named: request.text) else {
                 return .failure("watch-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
             }
-            let keys = Session.canonicalPullRequestKeys(named.isEmpty ? session.effectivePullRequestKeys : named) ?? []
+            keys = Session.canonicalPullRequestKeys(named.isEmpty ? session.effectivePullRequestKeys : named) ?? []
             guard !keys.isEmpty else {
                 return .failure("The session has no pull request: name the ones to watch.", code: "bad-request")
             }
@@ -129,9 +136,6 @@ extension AppModel {
                     "GitHub could not be asked about \(read.unreached.sorted().joined(separator: ", ")), "
                         + "so nothing is changed. Try again.", code: "unavailable")
             }
-            // What the app holds of them is now no older than what the session is told: an older state would
-            // read as a change at the next scan.
-            pullRequestStates.merge(read.states) { _, new in new }
             for key in keys {
                 switch read.states[key] {
                 case .merged?: refused.append("\(key) is already merged, so it is not watched")
@@ -143,7 +147,8 @@ extension AppModel {
         // The session can have ended while GitHub was asked, and another moved to its place.
         guard let location = locateIndex(sessionId) else { return .failure("The session has ended.", code: "gone") }
         let before = projects[location.p].sessions[location.s].pullRequestWatch
-        let joined = (before ?? [:]).merging(watch) { _, new in new }
+        // One that was watched and is refused now is watched no longer, as the answer says.
+        let joined = (before ?? [:]).filter { !keys.contains($0.key) }.merging(watch) { _, new in new }
         projects[location.p].sessions[location.s].pullRequestWatch = request.action == "off" || joined.isEmpty ? nil : joined
         // A watch that is not saved is lost when the app starts again, so the command does not report it.
         do { try persistWorkspace() }
@@ -152,7 +157,12 @@ extension AppModel {
             projects[location.p].sessions[location.s].pullRequestWatch = before
             return .failure("The workspace could not be saved, so the watch is as it was.", code: "persistence-unavailable")
         }
-        let watched = watch.keys.sorted().map { "\($0) \(watch[$0] ?? "")" }
+        // What the app held of the ones it starts to watch, and what a read that runs answers for them, can be
+        // older than what the session is told, and would read as a change. Only a read that begins from now on
+        // says what they are.
+        for key in watch.keys { pullRequestStates[key] = nil }
+        pullRequestKeysWatchedSinceRead.formUnion(watch.keys)
+        let watched = watch.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         return refused.isEmpty ? .success(watched.joined(separator: "\n"))
             : .failure((refused + (watched.isEmpty ? [] : ["Watched:"] + watched)).joined(separator: "\n"), code: "invalid")
     }

@@ -42,7 +42,7 @@ extension AppModel {
 
     /// The document of `list-status --json`, under the rules of `SessionFacts`.
     private struct StatusFacts: Encodable {
-        // When the last read of the pull requests' states began in which no request failed: absent before it.
+        // When the last read of the pull requests' states began that left none unreached: absent before it.
         let pullRequestStatesReadAt: String?
         let sessions: [SessionFacts]
     }

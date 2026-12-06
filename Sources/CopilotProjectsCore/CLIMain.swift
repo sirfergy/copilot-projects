@@ -583,7 +583,7 @@ public enum CLIMain {
             + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
         // `--off` ends the watch of every pull request, so it takes no name.
         guard extras.isEmpty, !off || named.positionals.isEmpty else {
-            fail("watch-pull-requests: \(extras.isEmpty ? "give pull requests, or --off" : "unexpected " + extras.joined(separator: " "))\n"
+            fail("watch-pull-requests: \(extras.isEmpty ? "--off takes no pull request" : "unexpected " + extras.joined(separator: " "))\n"
                 + "usage: copilot-projects watch-pull-requests [URL | OWNER/REPO#N ...] | --off [--session ID]")
             return 2
         }
