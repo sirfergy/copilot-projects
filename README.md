@@ -836,11 +836,11 @@ stands before `session` when the sender is the receiver's parent or its child, a
 nothing otherwise. The time is the Mac's clock when the app hands the prompt to the
 receiver's tracker, as local time with its offset from UTC. The title is the
 sender's as `list-status` prints it, with control characters and line breaks made
-spaces and each run of spaces one, and cut to 80 bytes with `…` after it when it is
-longer. A cut never ends inside a number: the digits it would end in are dropped.
+spaces and each run of spaces one. A title of over 80 bytes is left out, not cut;
+in a script of several bytes to the character that is fewer than 80 characters.
 The line and the
 prompt share the 8,192 bytes a prompt may have, and a prompt that leaves the line no
-room is sent without it: with the app's own session ids the line has at most 178
+room is sent without it: with the app's own session ids the line has at most 175
 bytes, so a prompt of up to 8,000 bytes always has room. Replaying a `--request-id`
 adds no second line. An app left running from before it learned to write the line
 sends the prompt without it, so restart the app after updating.

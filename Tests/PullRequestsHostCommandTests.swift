@@ -942,7 +942,6 @@ final class PullRequestsHostCommandTests: XCTestCase {
 
     func testAPromptSentFromInsideASessionIsHandedOverUnderOneLineNamingItsSenderAndTheTime() throws {
         let long = String(repeating: "a", count: 78)
-        let url = String(repeating: "a", count: 48) + " https://github.com/o/r/pull/"
         try withHost(projects: { root in
             let cwd = root.path
             return [
@@ -950,10 +949,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
                     Session(id: "parent", title: "Ship it - GitHub Copilot", cwd: cwd),
                     Session(id: "child", title: "Fix\tthe \u{1B}[31mbuild\r\n now\u{2028}", cwd: cwd,
                             parentSessionId: "parent"),
-                    Session(id: "other", title: long + "aé tail", cwd: cwd),
                     Session(id: "exact", title: long + "é", cwd: cwd),
-                    Session(id: "short", title: url + "123456 after", cwd: cwd),
-                    Session(id: "taken", title: url + "123-notes", cwd: cwd),
+                    Session(id: "over", title: long + "éa", cwd: cwd),
                 ], selectedSessionId: "parent"),
                 Project(id: "B", name: "Ops", cwd: cwd, sessions: [Session(id: "far", title: "\n", cwd: cwd)],
                         selectedSessionId: "far"),
@@ -1027,12 +1024,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
             try assertHanded("Hello", to: "child", from: "exact", as: "session exact", long + "é")
             try assertHanded("Hello", to: "parent", from: "far", as: "session far", "")
             try assertHanded("Wake up", to: "parent", from: "parent", as: "session parent", "Ship it - GitHub Copilot")
-            // A title of over 80 bytes is cut before the character that passes them, and marked.
-            try assertHanded("Hello", to: "parent", from: "other", as: "session other", long + "a…")
-            // A cut never ends inside a number: the digits it would end in are dropped. So the line names no
-            // pull request that the title does not, where the cut shortens a number and where it ends one.
-            try assertHanded("Hello", to: "parent", from: "short", as: "session short", url + "…")
-            try assertHanded("Hello", to: "parent", from: "taken", as: "session taken", url + "…")
+            // A title of 80 bytes is kept whole, as above. One of 81 is left out, not cut.
+            try assertHanded("Hello", to: "parent", from: "over", as: "session over", "")
 
             // A prompt from outside any session, and one that names a session the app does not have, go bare.
             XCTAssertEqual(try handed("Wake up", to: "parent", from: nil), "Wake up")

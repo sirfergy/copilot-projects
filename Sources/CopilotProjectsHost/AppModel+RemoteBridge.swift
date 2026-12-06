@@ -3241,12 +3241,8 @@ extension AppModel {
         guard let senderId, let sender = locateIndex(senderId) else { return nil }
         let project = projects[sender.p]
         var title = RemoteSessionSearchContract.sanitizedTitle(project.sessions[sender.s].title) ?? ""
-        if title.utf8.count > 80 {
-            while title.utf8.count > 80 { title.removeLast() }
-            // A number cut short reads as another number, so a cut never ends inside one.
-            while title.last?.isNumber == true { title.removeLast() }
-            title += "…"
-        }
+        // A cut title would be text the sender never wrote, so a long one is left out.
+        if title.utf8.count > 80 { title = "" }
         let relation = project.effectiveParentSessionId(for: receiverId) == senderId ? "your parent, "
             : project.effectiveParentSessionId(for: senderId) == receiverId ? "your child, " : ""
         let stamp = ISO8601DateFormatter()
