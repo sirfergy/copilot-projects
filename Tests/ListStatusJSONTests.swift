@@ -157,14 +157,14 @@ final class ListStatusJSONTests: XCTestCase {
         XCTAssertEqual(facts("lead"), [
             "id": "lead", "title": "Lead", "project": fleet, "host": "local", "status": "running", "unread": true,
             "pullRequests": ["owner/repo#12"], "copilotSessionId": owner(1),
-            "mode": "autopilot", "turnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 1,
+            "mode": "autopilot", "foregroundTurnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 1,
             "scheduleCount": 1, "openQuestionCount": 0, "openPermissionCount": 0, "queuedPromptCount": 1,
             "contextTokens": 81_234, "contextTokenLimit": 200_000,
         ] as NSDictionary)
         XCTAssertEqual(facts("child"), [
             "id": "child", "title": "Child", "project": fleet, "parentSessionId": "lead", "host": "local",
             "status": "waiting", "unread": true, "pullRequests": [String](), "copilotSessionId": owner(2),
-            "mode": "interactive", "turnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 0,
+            "mode": "interactive", "foregroundTurnActive": true, "scheduledTurnActive": false, "activeSubagentCount": 0,
             "scheduleCount": 0, "openQuestionCount": 2, "openPermissionCount": 1, "oldestQuestionAt": earlier,
             "queuedPromptCount": 0,
         ] as NSDictionary)
@@ -172,7 +172,7 @@ final class ListStatusJSONTests: XCTestCase {
         XCTAssertEqual(facts("older"), [
             "id": "older", "title": "Older tracker", "project": fleet, "host": "local", "status": "idle",
             "unread": false, "pullRequests": [String](), "copilotSessionId": owner(3),
-            "turnActive": false, "scheduledTurnActive": true, "activeSubagentCount": 0, "scheduleCount": 0,
+            "foregroundTurnActive": false, "scheduledTurnActive": true, "activeSubagentCount": 0, "scheduleCount": 0,
         ] as NSDictionary)
         // A parked session, and one whose Copilot is gone, carry nothing a tracker says.
         XCTAssertEqual(facts("parked"), [
@@ -196,8 +196,9 @@ final class ListStatusJSONTests: XCTestCase {
         // Asked once every reading has gone stale, the document carries nothing a tracker says.
         let stale = try XCTUnwrap(model.listStatusJSON(now: Date().addingTimeInterval(16)).text)
         for key in [
-            "mode", "turnActive", "scheduledTurnActive", "activeSubagentCount", "scheduleCount", "openQuestionCount",
-            "openPermissionCount", "oldestQuestionAt", "queuedPromptCount", "contextTokens", "contextTokenLimit",
+            "mode", "foregroundTurnActive", "scheduledTurnActive", "activeSubagentCount", "scheduleCount",
+            "openQuestionCount", "openPermissionCount", "oldestQuestionAt", "queuedPromptCount", "contextTokens",
+            "contextTokenLimit",
         ] {
             XCTAssertTrue(text.contains("\"\(key)\":"), key)
             XCTAssertFalse(stale.contains("\"\(key)\":"), key)

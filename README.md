@@ -554,7 +554,7 @@ same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with 
 holds of each:
 
 ```json
-{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","turnActive":true,"unread":true}]}
+{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
 ```
 
 | Key | Value | Absent when |
@@ -569,7 +569,7 @@ holds of each:
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot never ran in it, or was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
-| `turnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
+| `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
 | `scheduledTurnActive` | Whether Copilot is in the turn of a scheduled prompt | no reading |
 | `activeSubagentCount` | How many subagents it is running | no reading |
 | `scheduleCount` | How many scheduled prompts it has | no reading |
@@ -586,13 +586,17 @@ recorded for the session. What comes from the tracker is then left out, and neve
 `0` or `false`, so a script can tell "none" from "not known". A key with no value is always
 left out; none is `null`.
 
-A session that reads `idle` may not be done: `turnActive`, `scheduledTurnActive` and
-`activeSubagentCount` say whether a turn is still open or subagents are running. One that
-reads `waiting` with both counts at `0` waits on something that is neither a question nor a
-permission request, such as a budget decision. Whether a reading counts is judged when the
-document is asked for. What it says, like `status`, is what the app read at its last scan:
-normally under a second old, and at most about ten. So `status` can lag behind the tracker's
-keys by that much.
+A session that reads `idle` may not be done: `foregroundTurnActive`, `scheduledTurnActive`
+and `activeSubagentCount` say whether a turn is still open or subagents are running. One
+that reads `waiting` with both counts at `0` waits on something that is neither a question
+nor a permission request, such as a budget decision.
+
+Whether a reading counts is judged when the document is asked for: it counts until its
+tracker's last report is 15 seconds old, so a Copilot that has just stopped can still be
+printed for that long. What a reading says is what the app read at its last scan, normally
+under a second old and at most about ten. `status` keeps its last word while the app holds
+no reading it can use, so it can read `running` or `waiting` beside no tracker keys until
+the app takes the session's Copilot as gone.
 
 Keys may be added later; none is removed or changes its meaning, so ignore the ones you do
 not know. An app left running from before it learned `--json` prints the table instead, so
