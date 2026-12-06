@@ -566,22 +566,25 @@ GitHub for each one once, with the accounts `gh` is signed in to, and watches th
 open or closed. The command prints each with the state it read, one to a line as
 `owner/repo#12 open`: that is the state the session has been told. They join the ones the
 session watches already, and one named again is watched from the state read now. A pull
-request that is already merged, and one that none of those accounts can read, is not
-watched, and no longer if the session watched it: the command says which and why, lists
-the ones it does watch after `Watched:`, and exits 7. When GitHub could not be asked about one of them, because a request failed or
-`gh` is signed in to no account, the command changes nothing, says so and exits 5: try
-again. A name that is neither a URL nor `owner/repo#N`, and a session with no pull request
-when none is named, exits 2 and asks GitHub nothing. The command waits for GitHub's answer
-for up to 30 seconds. When the answer takes longer the command fails, with exit 1, while the
-app can still save the watch once the answer comes: `list-status --json` shows whether it
-did, and running the command again does no harm.
+request that is already merged, and a name that none of those accounts can read or that is
+not a pull request, is not watched, and no longer if the session watched it: the command
+says which and why, lists those of them it does watch after `Watched:`, and exits 7. When
+GitHub could not be asked about one of them, because it did not answer for it or `gh` is
+signed in to no account, the command changes nothing, says so and exits 5. A name that is
+neither a URL nor `owner/repo#N`, and a session with no pull request when none is named,
+exits 2 and asks GitHub nothing. The command waits for GitHub's answer for up to 30
+seconds, and the app changes nothing once 25 have passed since the command reached it: the
+command then fails, with exit 5, or with exit 1 when it has waited the 30. Run it again.
 
 The app then reads the state of a watched pull request with the others, also when it is not
 one of the session's own (how and how often is under `pullRequestStates` below). A pull
-request a session has just named shows no state on its row or in `pullRequestStates` until
-the app's next read, which can be 15 minutes: what the app held of it could be older than
-the state the session was told. When a state the app reads is no longer the one the session
-was told, the app sends the session one prompt:
+request a session has just named shows no state on any session's row or in
+`pullRequestStates` until the app's next read, which can be 15 minutes: what the app held
+of it could be older than the state the session was told, so the app drops it, also when it
+was the same. Another session that watches the same pull request, and was not yet told of a
+change the app had read, is told only after that next read, and not at all if the change is
+undone by then. When a state the app reads is no longer the one the session was told, the
+app sends the session one prompt:
 
 ```text
 [Copilot Projects, pull request watch] What GitHub last told the app:
@@ -596,12 +599,15 @@ and nothing that anyone wrote on GitHub. One prompt names every such pull reques
 session, forty at most, with the rest in a prompt that follows once the session is free
 again. Each one a prompt names is watched no longer: run the command again to hear of it
 again. The prompt is sent as `send-session-prompt --steer` sends one, and only to a session
-that is between turns and whose Copilot takes a prompt. A session in a turn, its own or a
-scheduled prompt's, one that waits on a question or a permission request, and one whose
+that the app's last reading found between turns and whose Copilot takes a prompt: a turn
+that begins as the prompt is handed over takes it as a steer. A session in a turn, its own
+or a scheduled prompt's, one that waits on a question or a permission request, and one whose
 Copilot is not running are told at the first reading of the session, a few seconds apart,
-that finds it free. A parked session is not started for it: it is told once it runs again.
+that finds it free. The app goes by the state it last read, so a change that is undone
+before a read, or before the session is free, is not told. A parked session is not started
+for it: it is told once it runs again.
 A watch does not hold off the timer of **After 4 Hours** and **After 24 Hours** as a
-scheduled prompt does, so with either a session that only watches is parked once it has
+scheduled prompt does, so with either set a session that only watches is parked once it has
 been idle that long. A session whose Copilot never takes a prompt from the app, such as one
 on a remote runtime, is never told. A state can be about 15 minutes old, so the prompt can
 come that long after the merge, and later while the app's reads fail (see
@@ -738,8 +744,10 @@ answered for it yet, or none of those accounts can read it.
 
 `pullRequestStatesReadAt` is when the last read began that could ask GitHub about every
 pull request, as an ISO 8601 time in UTC. A read could not ask about one when no account
-gave its state and a request that asked for it failed, or `gh` is signed in to no account;
-a request that failed for one account does not count when another account gave the states.
+gave its state and GitHub did not tell each account that it cannot read it, because a
+request failed or GitHub answered with an error of its own for that pull request, or when
+`gh` is signed in to no account; an account that got no answer does not count when another
+account gave the state.
 It is absent until the first such read after the app starts. The app reads only while a
 session holds or watches a pull request that is not merged, so the time stands still while
 there is none to ask for, and a session that then takes one up is beside that old time

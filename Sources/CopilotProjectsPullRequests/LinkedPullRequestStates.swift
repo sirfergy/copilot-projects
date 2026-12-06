@@ -16,8 +16,9 @@ public struct LinkedPullRequestStates: Sendable {
 
     /// The state of each of `keys` that an account can read, by the key as given. The first account is asked for
     /// all of them, and each next one for those no account before it could read. A pull request that none can
-    /// read, or whose request failed, is left out. It is `unreached` when a request that asked for it failed, or
-    /// no account is signed in, and no account gave its state: what GitHub would say of it is then not known.
+    /// read, or whose request failed, is left out. It is `unreached` when no account gave its state and GitHub
+    /// did not tell every account that it cannot read it, or no account is signed in: what GitHub would say of
+    /// it is then not known.
     public func read(_ keys: [String]) async -> (states: [String: LinkedPullRequestState], unreached: Set<String>) {
         struct Repository: Decodable {
             struct PullRequest: Decodable { let state: String? }
@@ -43,13 +44,18 @@ public struct LinkedPullRequestStates: Sendable {
                             + "{ pullRequest(number: $n\(index)) { state } }")
                 }
                 let query = "query(\(declared.joined(separator: ", "))) { \(fields.joined(separator: " ")) }"
-                // GitHub answers null, beside an error, for a repository or a pull request the account cannot read.
+                // GitHub answers null, beside an error of one of these types, for a repository or a pull request
+                // the account cannot read. One with no state and no such error was not answered for.
                 let answer = try? await graphQL.run(
                     query, variables: variables, token: account.token, as: [String: Repository?].self)
-                if answer?.data == nil { unreached.formUnion(page.map { $0.text }) }
+                let refused = (answer?.errors ?? []).filter { ["NOT_FOUND", "FORBIDDEN"].contains($0.type) }
+                    .compactMap { $0.path?.first }
                 for (index, pullRequest) in page.enumerated() {
-                    guard let state = answer?.data?["p\(index)"]??.pullRequest?.state else { continue }
-                    states[pullRequest.text] = LinkedPullRequestState(rawValue: state.lowercased())
+                    states[pullRequest.text] = (answer?.data?["p\(index)"]??.pullRequest?.state)
+                        .flatMap { LinkedPullRequestState(rawValue: $0.lowercased()) }
+                    if states[pullRequest.text] == nil, !refused.contains(.field("p\(index)")) {
+                        unreached.insert(pullRequest.text)
+                    }
                 }
             }
             unread.removeAll { states[$0.text] != nil }

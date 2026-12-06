@@ -798,7 +798,11 @@ final class AppModel: ObservableObject {
                 }
             }
             if req.command == "watch-pull-requests" {
-                return { [weak self] in await self?.watchPullRequestsCommand(req) ?? .failure("app shutting down") }
+                // Taken here, as for `close-session`.
+                let deadline = Date().addingTimeInterval(ControlClient.watchPullRequestsTimeout - 5)
+                return { [weak self] in
+                    await self?.watchPullRequestsCommand(req, before: deadline) ?? .failure("app shutting down")
+                }
             }
             if req.command == "list-session-models" || req.command == "set-session-model" {
                 return { [weak self] in await self?.sessionModelCommand(req) ?? .failure("app shutting down") }

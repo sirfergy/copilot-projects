@@ -11,11 +11,12 @@ extension Session {
 }
 
 extension AgentActivitySnapshot {
-    /// Whether the session can be told of a pull request at `now`: it is in no turn, and its tracker takes a
+    /// Whether the session can be told of a pull request at `now`: its tracker's reading finds it in no turn
+    /// with nothing pending, by the rule for every prompt the app offers to send, and its tracker takes a
     /// prompt, which it does not while the session asks something. A send refuses such a session too, once it
     /// has read the prompt ledger and the session's files; this asks them nothing.
     func takesPullRequestNews(at now: Date) -> Bool {
-        !foregroundTurnActive && !scheduledTurnActive
+        AppModel.trackerOnly(self, held: .idle, gone: false, now: now).sendReady
             && workflow.map { $0.supports(.send, at: now) && $0.sendReady } == true
     }
 }
@@ -113,8 +114,10 @@ extension AppModel {
     /// one the session was told, which the answer prints; it joins those the session watches already, and the
     /// app holds no state of it until a read that begins after. One that is merged, or that no account can
     /// read, is refused with its reason and is watched no longer if it was. When GitHub could not be asked
-    /// about one of them, the command is refused and nothing changes.
-    func watchPullRequestsCommand(_ request: ControlRequest) async -> ControlResponse {
+    /// about one of them, the command is refused and nothing changes. Nothing changes after `deadline` either,
+    /// when the command's client has stopped waiting: the session can have ended its watch since, and a watch
+    /// stored then would bring it back.
+    func watchPullRequestsCommand(_ request: ControlRequest, before deadline: Date) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         guard let session = locateIndex(sessionId).map({ projects[$0.p].sessions[$0.s] }) else {
             return .failure("no target session")
@@ -133,16 +136,20 @@ extension AppModel {
             let read = await (pullRequestStateReader ?? LinkedPullRequestStates()).read(keys)
             guard read.unreached.isEmpty else {
                 return .failure(
-                    "GitHub could not be asked about \(read.unreached.sorted().joined(separator: ", ")), "
-                        + "so nothing is changed. Try again.", code: "unavailable")
+                    "GitHub could not be asked about \(read.unreached.sorted().joined(separator: ", ")): it did "
+                        + "not answer, or gh is signed in to no account. Nothing is changed.", code: "unavailable")
             }
             for key in keys {
                 switch read.states[key] {
                 case .merged?: refused.append("\(key) is already merged, so it is not watched")
-                case nil: refused.append("no account that gh is signed in to can read \(key), so it is not watched")
+                case nil: refused.append(
+                    "no account that gh is signed in to can read \(key), or it is not a pull request, so it is not watched")
                 case let state?: watch[key] = state.rawValue
                 }
             }
+        }
+        guard Date() < deadline else {
+            return .failure("The answer came too late, so nothing is changed. Try again.", code: "unavailable")
         }
         // The session can have ended while GitHub was asked, and another moved to its place.
         guard let location = locateIndex(sessionId) else { return .failure("The session has ended.", code: "gone") }

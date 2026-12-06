@@ -592,7 +592,7 @@ public enum CLIMain {
         req.action = off ? "off" : nil
         req.text = named.positionals.joined(separator: " ")
         // The app asks GitHub before it answers, so its client waits longer.
-        return sendAutomationRequest(req, environment: environment, timeout: 30)
+        return sendAutomationRequest(req, environment: environment, timeout: ControlClient.watchPullRequestsTimeout)
     }
 
     // MARK: - set-parent-session (automation)

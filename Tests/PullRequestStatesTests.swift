@@ -53,17 +53,22 @@ final class PullRequestStatesTests: XCTestCase {
 
     /// GitHub's answer to a request, in the shapes it gives: the state `states` holds for each key it asks
     /// for; a repository with no such pull request for one whose state there is empty; and null for one
-    /// `states` does not hold, as for a repository the account cannot read. The last two come beside an error.
+    /// `states` does not hold, as for a repository the account cannot read. The last two come beside a
+    /// `NOT_FOUND` error. A state that begins with `!` is null beside an error of the type after it.
     private nonisolated static func answer(to body: [String: Any], _ states: [String: String]) -> String {
         let keys = keys(in: body)
         let data = keys.enumerated().map { index, key in
             #""p\#(index)":"# + (states[key].map {
-                $0.isEmpty ? #"{"pullRequest":null}"# : #"{"pullRequest":{"state":"\#($0)"}}"#
+                $0.isEmpty ? #"{"pullRequest":null}"# : $0.hasPrefix("!") ? "null"
+                    : #"{"pullRequest":{"state":"\#($0)"}}"#
             } ?? "null")
         }
-        let errors = keys.enumerated().compactMap { index, key in
-            states[key]?.isEmpty == false
-                ? nil : #"{"type":"NOT_FOUND","path":["p\#(index)"],"message":"Could not resolve"}"#
+        let errors = keys.enumerated().compactMap { index, key -> String? in
+            let state = states[key] ?? "!NOT_FOUND"
+            guard state.isEmpty || state.hasPrefix("!") else { return nil }
+            return state.isEmpty
+                ? #"{"type":"NOT_FOUND","path":["p\#(index)","pullRequest"],"message":"Could not resolve"}"#
+                : #"{"type":"\#(state.dropFirst())","path":["p\#(index)"],"message":"Could not resolve"}"#
         }
         return #"{"data":{\#(data.joined(separator: ","))}"#
             + (errors.isEmpty ? "}" : #","errors":[\#(errors.joined(separator: ","))]}"#)
@@ -399,6 +404,21 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(read.states, ["octo/app#1": .open])
         XCTAssertEqual(read.unreached, [])
 
+        // GitHub answers for some and not for others, each with an error of its own. Only one that the
+        // account is told it cannot read was answered for; a word the app does not know is no answer either.
+        answer(["first": [
+            "octo/app#1": "OPEN", "octo/app#2": "!SERVICE_UNAVAILABLE", "sso/app#3": "!FORBIDDEN", "octo/app#4": "",
+            "octo/app#5": "LOCKED",
+        ]])
+        read = await reader().read(["octo/app#1", "octo/app#2", "sso/app#3", "octo/app#4", "octo/app#5", "gone/app#6"])
+        XCTAssertEqual(read.states, ["octo/app#1": .open])
+        XCTAssertEqual(read.unreached, ["octo/app#2", "octo/app#5"])
+
+        // One account is told it cannot read it and the other is not answered: the other might have read it.
+        answer(["first": [:], "second": ["octo/app#1": "!SERVICE_UNAVAILABLE"]])
+        read = await reader(["first", "second"]).read(["octo/app#1"])
+        XCTAssertEqual(read.unreached, ["octo/app#1"])
+
         // An answer that holds no data, as one that reports a rate limit does, is a failed request.
         GraphQLStub.respond = { _, _ in (200, #"{"errors":[{"message":"rate limited"}]}"#) }
         read = await reader().read(["octo/app#1"])
@@ -444,13 +464,15 @@ final class PullRequestStatesTests: XCTestCase {
 
     // MARK: - watch-pull-requests
 
-    /// Runs `watch-pull-requests` for a session, naming `names`, or with `--off`.
-    private func watch(_ session: String = "s0", _ names: String? = nil, off: Bool = false) async -> ControlResponse {
+    /// Runs `watch-pull-requests` for a session, naming `names`, or with `--off`. Its client waits until `deadline`.
+    private func watch(
+        _ session: String = "s0", _ names: String? = nil, off: Bool = false, before deadline: Date = .distantFuture
+    ) async -> ControlResponse {
         var request = ControlRequest(command: "watch-pull-requests")
         request.sessionId = session
         request.text = names
         request.action = off ? "off" : nil
-        return await model.watchPullRequestsCommand(request)
+        return await model.watchPullRequestsCommand(request, before: deadline)
     }
 
     /// What each session watches, as the app holds it and as the saved workspace does.
@@ -526,7 +548,7 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(response.code, "invalid")
         XCTAssertEqual(response.error, """
             octo/app#2 is already merged, so it is not watched
-            no account that gh is signed in to can read private/app#3, so it is not watched
+            no account that gh is signed in to can read private/app#3, or it is not a pull request, so it is not watched
             Watched:
             octo/app#1 open
             """)
@@ -549,7 +571,7 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(again.code, "invalid")
         XCTAssertEqual(again.error, """
             octo/app#1 is already merged, so it is not watched
-            no account that gh is signed in to can read octo/app#4, so it is not watched
+            no account that gh is signed in to can read octo/app#4, or it is not a pull request, so it is not watched
             """)
         XCTAssertEqual(watched, [["octo/app#5": "closed"]])
         XCTAssertEqual(try saved(), watched)
@@ -565,8 +587,19 @@ final class PullRequestStatesTests: XCTestCase {
         answer(["first": ["octo/app#1": "OPEN"]])
         let response = await watch("s0", "octo/app#1 octo/app#2")
         XCTAssertEqual(response.code, "unavailable")
-        XCTAssertEqual(response.error, "GitHub could not be asked about octo/app#2, so nothing is changed. Try again.")
+        XCTAssertEqual(
+            response.error,
+            "GitHub could not be asked about octo/app#2: it did not answer, or gh is signed in to no account. "
+                + "Nothing is changed.")
         XCTAssertEqual(watched, [["octo/app#1": "closed"]], "also the one that was read is as it was")
+        XCTAssertEqual(try saved(), watched)
+
+        // Both accounts are answered, the first with an error of GitHub's own on the one it watches. That
+        // is not an account that cannot read it, so it stays watched.
+        answer(["first": ["octo/app#1": "!SERVICE_UNAVAILABLE"], "second": [:]])
+        let failed = await watch("s0", "octo/app#1")
+        XCTAssertEqual(failed.code, "unavailable")
+        XCTAssertEqual(watched, [["octo/app#1": "closed"]])
         XCTAssertEqual(try saved(), watched)
     }
 
@@ -601,6 +634,30 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(ended.error, "The session has ended.")
         XCTAssertEqual(model.projects[0].sessions.map(\.id), ["s1"])
         XCTAssertEqual(watched, [nil])
+    }
+
+    func testAnAnswerThatComesAfterTheCommandsClientStoppedWaitingChangesNothing() async throws {
+        try startModel([[]])
+        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#2": "open"]
+        // The client of a command stops waiting while GitHub is asked, and the session ends its watch.
+        let release = holdTheFirstRead(answers: ["OPEN"])
+        async let late = watch("s0", "octo/app#1", before: Date())
+        try await heldReadStarts()
+        let off = await watch("s0", off: true)
+        XCTAssertTrue(off.ok)
+        release.yield()
+        let response = await late
+        XCTAssertEqual(response.code, "unavailable")
+        XCTAssertEqual(response.error, "The answer came too late, so nothing is changed. Try again.")
+        XCTAssertEqual(asked.all.map(\.keys), [["octo/app#1"]], "GitHub answered")
+        XCTAssertEqual(watched, [nil], "the watch the session ended is not back")
+        XCTAssertEqual(try saved(), watched)
+
+        // An `--off` that reaches the app too late ends nothing either.
+        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#2": "open"]
+        let lateOff = await watch("s0", off: true, before: Date())
+        XCTAssertEqual(lateOff.code, "unavailable")
+        XCTAssertEqual(watched, [["octo/app#2": "open"]])
     }
 
     func testTheCommandLineSendsTheWatchToTheAppAndWaitsForItsAnswer() async throws {
@@ -795,6 +852,9 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertTrue(takes(Self.reading(at: start)))
         XCTAssertFalse(takes(Self.reading(turn: true, at: start)))
         XCTAssertFalse(takes(Self.reading(scheduled: true, at: start)))
+        var begun = Self.reading(turn: true, at: start)
+        begun.foregroundTurnActive = false
+        XCTAssertFalse(takes(begun), "a turn Copilot is in before its tracker has heard of it")
         XCTAssertFalse(takes(Self.reading(sends: false, at: start)), "a tracker that offers no send")
         XCTAssertFalse(takes(Self.reading(ready: false, at: start)), "a session that asks something")
         XCTAssertFalse(takes(Self.reading(at: start), after: 60), "a reading too old to go by")
