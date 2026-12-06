@@ -55,8 +55,7 @@ extension AppModel {
     }
 
     /// The `host` and the `parked` that `list-status --json` prints for a session, by the list of hosts its caller
-    /// read once. `list-hosts --json` counts a host's sessions by them and `session-host` prints the host, so all
-    /// three place a session by one rule.
+    /// read once. Every command that places a session goes through it, so they agree.
     func placement(of session: Session, in hosts: [RemoteHostInfo]) -> (host: String, parked: String?) {
         (resolvedRemoteHost(for: session, in: hosts)?.id ?? RemoteHostInfo.localId, session.parked?.state.rawValue)
     }

@@ -633,16 +633,16 @@ JSON, `{"hosts":[…]}`, with the health the app holds of each and the sessions 
 | `health.measuredAt` | When the pass that measured it began, an ISO 8601 time in UTC | never |
 | `health.reachable` | Whether the host answered; always `true` for this Mac | never |
 | `health.level` | `healthy`, `warning` or `critical`: the color of the host's dot in the app's Host Health popover, whose pill shows the worst level of all hosts | never |
-| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's measurement before, or since the host started at its first measurement, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
+| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's last reading of it, or since the host started when the app has no earlier reading to compare with, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
 | `health.memoryUsagePercent` | The share of its memory in use, from 0 to 100 | the same |
-| `health.diskAvailableBytes`, `health.diskTotalBytes` | The free bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB | the same |
+| `health.diskAvailableBytes`, `health.diskTotalBytes` | The available bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB. On this Mac they include space the system can free on demand, so they can be more than `df` reports | the same |
 | `health.latencyMilliseconds` | The round trip of one line over ssh, or the time the whole command took when that could not be timed, in steps of 5 ms | this Mac; it did not answer |
 | `loadAverage` | This Mac's load averages over 1, 5 and 15 minutes, as the system reports them | another host; the number could not be read |
 | `swapUsedBytes` | The swap this Mac uses, in bytes | the same |
 
 The two counts are made when the document is asked for, from the `host` and the `parked`
 that `list-status --json` prints for each session, so the two documents agree. A session
-whose saved host is no longer in the list keeps the id saved for it as its `host`. That is
+whose saved host matches none in the list keeps the id saved for it as its `host`. That is
 no listed host's id, so the session is counted under no host, and the counts can add up to
 fewer than there are sessions.
 
@@ -651,9 +651,9 @@ Mac at once and each other host by one command over ssh, about every 30 seconds,
 `measuredAt` is when the pass began: every host was asked at or after it. That is
 normally well under a minute ago. It is longer when the app's timer is late, as after the
 Mac slept, and the app does not expire a measurement: read the time and judge. A host has
-no `health` until a first pass has ended after the app started, or after the host joined
-the list. One that did not answer has a `health` with `reachable` as `false`, `level` as
-`critical` and no number. The thresholds behind `level` are the app's and may change.
+no `health` until a pass that began with it in the list has ended. One that did not answer
+has a `health` with `reachable` as `false`, `level` as `critical` and no number. The
+thresholds behind `level` are the app's and may change.
 
 `loadAverage` and `swapUsedBytes` are read at the moment of the answer, so `measuredAt`
 dates only `health`. The app does not measure them on another host.
