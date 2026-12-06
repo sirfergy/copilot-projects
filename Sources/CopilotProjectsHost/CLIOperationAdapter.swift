@@ -317,7 +317,8 @@ struct CLIOperationAdapter {
         operation: CLIOperationRequest,
         payloadFingerprint: String,
         handoffSuffix: String,
-        now: () -> Date
+        now: () -> Date,
+        isSecondLook: Bool = false
     ) -> CLISubmittedOperationOutcome {
         let loaded = loadFresh(sessionId: sessionId, now: now)
         let currentEpochBound: Bool
@@ -409,7 +410,16 @@ struct CLIOperationAdapter {
             }
             return .indeterminate
         }
-        return .notFound
+        // The tracker publishes its receipt before it removes the handoff, and this look reads the snapshot
+        // before it looks for the handoff. A tracker that did both in between left it neither, and a prompt
+        // that had arrived was answered as unconfirmed. So the look runs once more: it then reads the
+        // snapshot after the handoff was seen gone. A handoff can also go with no receipt, so a second
+        // miss stays unknown.
+        guard !isSecondLook else { return .notFound }
+        return submittedOperationOutcome(
+            sessionId: sessionId, kind: kind, operation: operation, payloadFingerprint: payloadFingerprint,
+            handoffSuffix: handoffSuffix, now: now, isSecondLook: true
+        )
     }
 
     private func bind(

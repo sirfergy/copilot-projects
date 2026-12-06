@@ -940,6 +940,73 @@ final class PullRequestsHostCommandTests: XCTestCase {
         }
     }
 
+    /// What the app reads of a send whose tracker takes the handoff right after the app has read the
+    /// session's snapshot and before it looks for the handoff: the tracker publishes its receipt in `state`,
+    /// or none, and then removes the handoff. `reads` is how often the app read the snapshot.
+    private func lookWhileTheTrackerTakesTheHandoff(
+        publishing state: RemoteOperationState?
+    ) throws -> (outcome: CLISubmittedOperationOutcome, reads: Int) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copilotId = "0f1e2d3c-4b5a-4000-8000-000000000077"
+        try Data("\(copilotId)\n".utf8).write(to: root.appendingPathComponent("a1.copilot-session"))
+        let snapshotURL = root.appendingPathComponent("a1.agent-activity.json")
+        let handoffURL = root.appendingPathComponent("a1.session-send.json")
+        let kind = CLISDKOperationKind.sessionSend
+        let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: "epoch-1")
+        let fingerprint = String(repeating: "f", count: 64)
+        let now = Date()
+        var snapshot = sendReadySnapshot(at: now, copilotId: copilotId)
+        try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic)
+        try JSONEncoder().encode([
+            "operationId": operation.operationId, "conversationEpoch": operation.conversationEpoch,
+            "kind": kind.rawValue, "payloadFingerprint": fingerprint,
+        ]).write(to: handoffURL)
+        func publishReceipt(_ state: RemoteOperationState) {
+            snapshot.operationReceipts = [TrackedOperationReceipt(
+                operationId: operation.operationId, conversationEpoch: operation.conversationEpoch,
+                kind: kind.rawValue, state: state, updatedAtMilliseconds: 10, errorCode: nil,
+                payloadFingerprint: fingerprint
+            )]
+            try? JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic)
+        }
+        var reads = 0
+        let outcome = CLIOperationAdapter(activityDirectory: root, resumeMarkerDirectory: root)
+            .submittedOperationOutcome(
+                sessionId: "a1", kind: kind, operation: operation, payloadFingerprint: fingerprint,
+                handoffSuffix: "\(kind.rawValue).json",
+                // The app takes the time right after it has read the snapshot.
+                now: {
+                    reads += 1
+                    if reads == 1 {
+                        if let state { publishReceipt(state) }
+                        try? FileManager.default.removeItem(at: handoffURL)
+                    }
+                    // A look that began again at every miss would never end: this ends it, as a failure.
+                    if reads == 3 { publishReceipt(.applied) }
+                    return now.addingTimeInterval(1)
+                }
+            )
+        return (outcome, reads)
+    }
+
+    func testASendWhoseHandoffTheTrackerTookDuringTheLookAnswersWithItsReceipt() throws {
+        XCTAssertEqual(try lookWhileTheTrackerTakesTheHandoff(publishing: .applied).outcome, .applied)
+    }
+
+    func testASendTheTrackerRefusedDuringTheLookAnswersRejectedAndNotUnconfirmed() throws {
+        XCTAssertEqual(try lookWhileTheTrackerTakesTheHandoff(publishing: .rejected).outcome, .rejected)
+    }
+
+    func testAHandoffThatIsGoneWithNoReceiptStaysUnconfirmedAfterOneMoreLook() throws {
+        // A tracker removes a handoff of another conversation, and one that starts removes every handoff,
+        // with no receipt: the prompt may not have arrived, so the handoff's being gone confirms nothing.
+        let look = try lookWhileTheTrackerTakesTheHandoff(publishing: nil)
+        XCTAssertEqual(look.outcome, .notFound)
+        XCTAssertEqual(look.reads, 2)
+    }
+
     func testAPromptSentFromInsideASessionIsHandedOverUnderOneLineNamingItsSenderAndTheTime() throws {
         let long = String(repeating: "a", count: 78)
         try withHost(projects: { root in
