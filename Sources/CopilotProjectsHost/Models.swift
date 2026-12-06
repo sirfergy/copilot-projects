@@ -29,6 +29,9 @@ struct Session: Identifiable, Codable, Equatable {
     var parked: ParkedSession?
     /// The one line the session left the user with `ask-user`. Persisted only while set.
     var ask: String?
+    /// The pull requests `watch-pull-requests` has the session told about, each by its key with the state the
+    /// session was last told, in the word `list-status --json` prints. Persisted only while set.
+    var pullRequestWatch: [String: String]?
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
 
@@ -337,7 +340,7 @@ struct Session: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
         case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked, ask
-        case answersChildQuestions, pullRequestsAreSet
+        case answersChildQuestions, pullRequestsAreSet, pullRequestWatch
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
     }
@@ -400,6 +403,7 @@ struct Session: Identifiable, Codable, Equatable {
         // An unreadable record leaves an ordinary tab, which resumes when shown.
         self.parked = try? container.decodeIfPresent(ParkedSession.self, forKey: .parked)
         self.ask = try container.decodeIfPresent(String.self, forKey: .ask)
+        self.pullRequestWatch = try container.decodeIfPresent([String: String].self, forKey: .pullRequestWatch)
         self.runningStartedAtMilliseconds = try container.decodeIfPresent(Int64.self, forKey: .runningStartedAtMilliseconds)
         self.runningRequestIdentity = try container.decodeIfPresent(String.self, forKey: .runningRequestIdentity)
     }
@@ -424,6 +428,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(manuallyMarkedUnread, forKey: .manuallyMarkedUnread)
         try container.encodeIfPresent(parked, forKey: .parked)
         try container.encodeIfPresent(ask, forKey: .ask)
+        try container.encodeIfPresent(pullRequestWatch, forKey: .pullRequestWatch)
         try container.encodeIfPresent(runningStartedAtMilliseconds, forKey: .runningStartedAtMilliseconds)
         try container.encodeIfPresent(runningRequestIdentity, forKey: .runningRequestIdentity)
     }

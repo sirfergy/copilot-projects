@@ -107,6 +107,14 @@ final class AppModel: ObservableObject {
     /// The app does not look for pull requests to ask GitHub about before this. It is far in the future while
     /// a read runs.
     var nextPullRequestStateRead = Date.distantPast
+    /// When the last read of them began that left none unreached. Nil before the first. Not saved.
+    var pullRequestStatesReadAt: Date?
+    /// The pull requests a session began to watch since the read that runs began. That read does not store
+    /// its answer for them: it can be older than what the session was told.
+    var pullRequestKeysWatchedSinceRead: Set<String> = []
+    /// How many times each session ended its watch with `--off`. A `watch-pull-requests` that asked GitHub
+    /// meanwhile stores nothing: it would bring back what the session ended. Not saved.
+    var pullRequestWatchesEnded: [String: Int] = [:]
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     /// Opens Find Session. Set by the workspace's input controller, which presents it.
     var presentSessionFinder: @MainActor () -> Void = {}
@@ -351,13 +359,7 @@ final class AppModel: ObservableObject {
         },
         setPullRequests: { [unowned self] request in
             guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
-            let names = (request.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
-            let named = names.compactMap { name in
-                // A comma joins two names: a URL is read up to its number, so the second would be dropped.
-                name.contains(",") ? nil : RemotePullRequestsContract.canonicalKey(
-                    PullRequestReviewTarget.parse(name).map { "\($0.owner)/\($0.repository)#\($0.number)" } ?? name)
-            }
-            guard named.count == names.count else {
+            guard let named = Self.pullRequestKeys(named: request.text) else {
                 return .failure("set-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
             }
             // `--add` keeps what the session shows now, whether it was set or collected.
@@ -797,6 +799,9 @@ final class AppModel: ObservableObject {
                 return { [weak self] in
                     await self?.closeSessionCommand(req, before: deadline) ?? .failure("app shutting down")
                 }
+            }
+            if req.command == "watch-pull-requests" {
+                return { [weak self] in await self?.watchPullRequestsCommand(req) ?? .failure("app shutting down") }
             }
             if req.command == "list-session-models" || req.command == "set-session-model" {
                 return { [weak self] in await self?.sessionModelCommand(req) ?? .failure("app shutting down") }

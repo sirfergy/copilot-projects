@@ -534,6 +534,7 @@ extension AppModel {
             reconcileParkedSessions(now: readTime())
             parkSessionsIdleTooLong(now: readTime())
             readPullRequestStates(now: readTime())
+            tellPullRequestWatches(now: readTime())
             for target in budgetNotifications {
                 postNotification(
                     projectId: target.projectId, sessionId: target.sessionId, kind: .permission,

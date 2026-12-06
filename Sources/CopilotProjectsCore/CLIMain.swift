@@ -16,6 +16,7 @@ public enum CLIMain {
         "session-host",
         "set-pull-requests",
         "ask-user",
+        "watch-pull-requests",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -137,6 +138,8 @@ public enum CLIMain {
             return queuedPrompts(rest, environment: environment)
         case "questions", "answer-question", "answer-child-questions":
             return questionCommand(command, rest, environment: environment)
+        case "watch-pull-requests":
+            return watchPullRequests(rest, environment: environment)
         case "set-parent-session":
             return setParentSession(rest, environment: environment)
         case "close-session", "restart-session", "reload-session-mcp", "park-session", "unpark-session",
@@ -569,6 +572,29 @@ public enum CLIMain {
         }
     }
 
+    // MARK: - watch-pull-requests (automation)
+
+    private static func watchPullRequests(_ args: [String], environment: [String: String]) -> Int32 {
+        // `--off` is a switch here: as a flag it would take the name after it as its value.
+        let named = parseFlags(args.filter { $0 != "--off" })
+        let off = args.contains("--off")
+        // A mistyped flag would take a name as its value, and a blank name is none: either names fewer than given.
+        let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+            + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
+        // `--off` ends the watch of every pull request, so it takes no name.
+        guard extras.isEmpty, !off || named.positionals.isEmpty else {
+            fail("watch-pull-requests: \(extras.isEmpty ? "--off takes no pull request" : "unexpected " + extras.joined(separator: " "))\n"
+                + "usage: copilot-projects watch-pull-requests [URL | OWNER/REPO#N ...] | --off [--session ID]")
+            return 2
+        }
+        var req = ControlRequest(command: "watch-pull-requests")
+        req.sessionId = named.flags["session"] ?? Env.sessionId(environment)
+        req.action = off ? "off" : nil
+        req.text = named.positionals.joined(separator: " ")
+        // The app asks GitHub before it answers, so its client waits longer.
+        return sendAutomationRequest(req, environment: environment, timeout: 30)
+    }
+
     // MARK: - set-parent-session (automation)
 
     private static func setParentSession(_ args: [String], environment: [String: String]) -> Int32 {
@@ -893,6 +919,8 @@ public enum CLIMain {
               [--add] [URL | OWNER/REPO#N ...] [--session ID]
           copilot-projects ask-user "<one line>"   Leave the user a line on a session's row, or take it back
               | --clear   [--session ID]
+          copilot-projects watch-pull-requests     Have a session told when a pull request is merged or closed
+              [URL | OWNER/REPO#N ...] | --off   [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids, or each session's facts as JSON
               [--json]
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
