@@ -1797,6 +1797,44 @@ struct RunningElapsedLabel: View, Equatable {
     }
 }
 
+/// How long ago a question was asked, kept current: "3h" on the row of a session that waits on it, and
+/// "Asked 3h ago" on the question's card.
+struct QuestionAgeLabel: View {
+    let askedAtMilliseconds: Int64
+    var onCard = false
+
+    /// As a turn's elapsed time is said, but in whole hours alone after the first: "45m", "3h", "27h".
+    static func age(fromMilliseconds askedMs: Int64, nowMilliseconds nowMs: Int64) -> String? {
+        RemotePullRequestsContract.formattedElapsedDuration(fromMilliseconds: askedMs, nowMilliseconds: nowMs)
+            .map { String($0.prefix { $0 != " " }) }
+    }
+
+    /// What the label says at `nowMs`: nothing of a question stamped by a clock ahead of this Mac's.
+    func text(nowMilliseconds nowMs: Int64) -> String? {
+        Self.age(fromMilliseconds: askedAtMilliseconds, nowMilliseconds: nowMs).map { onCard ? "Asked \($0) ago" : $0 }
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            if let text = text(nowMilliseconds: Int64(context.date.timeIntervalSince1970 * 1_000)) {
+                Text(text)
+                    .font(onCard ? .caption2 : .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(StudioStyle.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+extension QuestionAgeLabel {
+    /// The label of a question's card.
+    init(cardAskedAt asked: Date) {
+        self.init(askedAtMilliseconds: Int64(asked.timeIntervalSince1970 * 1_000), onCard: true)
+    }
+}
+
 struct PullRequestBadge: View, Equatable {
     let key: String
     /// What GitHub last said of it: nil while the app does not know.
@@ -1879,6 +1917,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.parked == rhs.session.parked
             && lhs.session.status == rhs.session.status
             && lhs.session.effectiveRunningStartedAtMilliseconds == rhs.session.effectiveRunningStartedAtMilliseconds
+            && lhs.session.questionAskedAtMilliseconds == rhs.session.questionAskedAtMilliseconds
             && lhs.session.effectivePullRequestKeys == rhs.session.effectivePullRequestKeys
             && lhs.pullRequestStates == rhs.pullRequestStates
             && lhs.session.failedRequest == rhs.session.failedRequest
@@ -1915,8 +1954,11 @@ struct SessionRow: View, Equatable {
         var states: [String] = []
         if isActive { states.append("Selected") }
         if isChild { states.append("Child session") }
+        // A turn's time while it runs, or a question's age while the session waits on one.
         let elapsed = session.effectiveRunningStartedAtMilliseconds.flatMap {
             RemotePullRequestsContract.formattedElapsedDuration(fromMilliseconds: $0, nowMilliseconds: nowMilliseconds)
+        } ?? session.questionAskedAtMilliseconds.flatMap {
+            QuestionAgeLabel.age(fromMilliseconds: $0, nowMilliseconds: nowMilliseconds)
         }
         states.append(elapsed.map { "\(stateLabel) \($0)" } ?? stateLabel)
         if let ask = session.ask { states.append("Ask: \(ask)") }
@@ -1941,6 +1983,11 @@ struct SessionRow: View, Equatable {
             if let state = pullRequestStates[key] { states.append("Pull request \(key) \(state.rawValue)") }
         }
         return states.joined(separator: ", ")
+    }
+
+    /// What VoiceOver hears of the row holds a turn's time or a question's age, so it is said again as time passes.
+    var accessibilityStatusChangesWithTime: Bool {
+        session.effectiveRunningStartedAtMilliseconds != nil || session.questionAskedAtMilliseconds != nil
     }
 
     var stateLabel: String { session.attentionLabel }
@@ -1979,10 +2026,18 @@ struct SessionRow: View, Equatable {
                     }
                     .frame(width: 18, height: 18)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(session.title)
-                            .font(.body.weight(.medium))
-                            .lineLimit(2)
-                            .help(session.title)
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(session.title)
+                                .font(.body.weight(.medium))
+                                .lineLimit(2)
+                                .help(session.title)
+                            // The name gives the age its room, so the age makes no row wider. In the line of
+                            // marks it pushed a row with two marks past the edge of a list 224 points wide.
+                            if let questionAskedAt = session.questionAskedAtMilliseconds {
+                                Spacer(minLength: 6)
+                                QuestionAgeLabel(askedAtMilliseconds: questionAskedAt)
+                            }
+                        }
                         if let ask = session.ask {
                             // Orange is the mark's alone: as text it could not be read on the light sidebar.
                             Label { Text(ask) } icon: { Image(systemName: "person.fill.questionmark").foregroundStyle(.orange) }
@@ -2096,7 +2151,7 @@ struct SessionRow: View, Equatable {
                         action: onToggleExpand
                     )
                 }
-                if session.effectiveRunningStartedAtMilliseconds != nil {
+                if accessibilityStatusChangesWithTime {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         Button(session.title, action: onSelect)
                             .accessibilityValue(accessibilityStatus(nowMilliseconds: Int64(context.date.timeIntervalSince1970 * 1_000)))

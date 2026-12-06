@@ -221,7 +221,11 @@ capsules, window buttons, menus, and drag indicators keep their own geometry.
 ## Components
 
 **Session browser:** vertically stacked, two-line names with explicit Running,
-Waiting for input, Request failed, Asks you, Finished, or Idle states. A failed latest
+Waiting for input, Request failed, Asks you, Finished, or Idle states. A session that
+waits on a question shows the question's age ("45m", "3h") at the trailing end of its
+name's line, in caption secondary ink; the name gives it the room, so the row is no
+wider, and its question card says "Asked 3h ago" in caption2 on the trailing side of its header, before the
+"Subagent question" mark when it has one. A failed latest
 request shows a native red exclamation in the state slot (its help names the
 CLI's message), and the transcript drawer marks that turn with a red **Failed**
 capsule and a closing **Request failed** note in a red-tinted box, whose menu
