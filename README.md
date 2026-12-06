@@ -573,10 +573,11 @@ says which and why, lists those of them it does watch after `Watched:`, and exit
 GitHub could not be asked about one of them, because it did not answer for it or `gh` is
 signed in to no account, the command changes nothing, says so and exits 5. A name that is
 neither a URL nor `owner/repo#N`, and a session with no pull request when none is named,
-exit 2 and ask GitHub nothing. The command waits for GitHub's answer for up to 30 seconds.
-It can fail at its client, when the answer takes longer or the command is interrupted,
-while the app still stores the watch once GitHub answers: `list-status --json` shows
-whether it did. An `--off` that is run for the session meanwhile wins: the command it
+exit 2 and ask GitHub nothing. For a session the app does not have the command exits 1, and
+4 when the session ends while GitHub is asked. The command waits for GitHub's answer for up
+to 30 seconds. It can fail at its client, when the answer takes longer or the command is
+interrupted, while the app still stores the watch once GitHub answers: `list-status --json`
+shows whether it did. An `--off` that is run for the session meanwhile wins: the command it
 overtook changes nothing, and exits 3 if it still waits. Two commands for one session that
 overlap are stored in the order GitHub answers them: the last answer decides for a pull
 request both name, and `list-status --json` shows what is watched.
@@ -682,8 +683,8 @@ that follows this runs the command again when your message was not the answer.
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
 same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with what the app
-holds of each, and beside them `pullRequestStatesReadAt` once the app has read the pull
-requests' states:
+holds of each, and beside them `pullRequestStatesReadAt` once a read of the pull requests'
+states has reached all of them:
 
 ```json
 {"pullRequestStatesReadAt":"2026-12-05T20:58:40.000Z","sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequestStates":{"owner/repo#12":"open"},"pullRequestWatch":{"owner/repo#12":"open"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
