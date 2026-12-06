@@ -6,7 +6,7 @@ public struct RemoteSessionAttention: Codable, Equatable, Sendable {
         case waiting
         /// The latest request failed. Seeing it doesn't clear it; the next request does.
         case failed
-        /// The session left the user a line with `ask-user` and has not taken it back.
+        /// The session left the user a line with `ask-user`, and the line still stands.
         case asks
         /// Copilot finished while the user was away, and the session is idle.
         case ready

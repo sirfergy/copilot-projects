@@ -651,7 +651,7 @@ extension Project {
 
     /// Ordered rows to render in `SessionList`: top-level sessions in project order,
     /// each immediately followed by all of its children when expanded or its
-    /// auto-peeked children (selected, waiting or asking the user) when collapsed.
+    /// auto-peeked children when collapsed.
     func sessionDisplayItems(expandedParentIds: Set<String>) -> [SessionDisplayItem] {
         let effectiveParents = effectiveParentSessionIdsBySessionId()
         var childrenByParentId: [String: [Session]] = [:]

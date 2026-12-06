@@ -155,7 +155,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertEqual(f.askUser(long).text, String(kept))
         XCTAssertEqual(f.askUser(String(repeating: "x", count: 201)).text, String(repeating: "x", count: 200))
 
-        // No line is refused, and what stands stays.
+        // A missing or blank line is refused, and what stands stays.
         XCTAssertTrue(f.askUser("Pick the rollout").ok)
         for blank in [nil, "", " \n\t ", "\u{1B}\u{07}"] {
             XCTAssertEqual(f.askUser(blank).code, "bad-request", "\(blank ?? "nil")")
