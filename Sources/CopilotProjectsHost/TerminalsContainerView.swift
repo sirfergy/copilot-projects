@@ -176,6 +176,9 @@ final class TerminalsContainerView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil, cursorMonitor == nil {
+            // The pointer is chosen when the mouse moves: here, and with a button down in the
+            // terminal's `mouseDragged`. What changes under a resting pointer (another session
+            // shown by the keyboard, scrolling, new output) changes it at the next move.
             cursorMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
                 MainActor.assumeIsolated {
                     self?.syncCursor(for: event)
@@ -201,8 +204,11 @@ final class TerminalsContainerView: NSView {
                     targetCursor = markdown.hasLink(at: point) ? .pointingHand : .iBeam
                     break
                 }
-                if view is ProjectsTerminalView
-                    || (view as? NSTextView).map({ $0.isEditable || $0.isSelectable }) == true
+                if let terminal = view as? ProjectsTerminalView {
+                    targetCursor = terminal.wantsPointingHand(at: event) ? .pointingHand : .iBeam
+                    break
+                }
+                if (view as? NSTextView).map({ $0.isEditable || $0.isSelectable }) == true
                     || (view as? NSTextField).map({ $0.isEditable || $0.isSelectable }) == true {
                     targetCursor = .iBeam
                     break

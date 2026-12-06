@@ -36,6 +36,14 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         }
     }
 
+    /// Lets the blocks already on the main queue run, such as a terminal's send to its delegate.
+    @MainActor
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     @MainActor
     private func waitUntil(
         _ timeout: Duration = .seconds(5), _ condition: () -> Bool
@@ -430,9 +438,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         delegate.writes.removeAll()
         view.mouseDown(with: down)
         view.mouseUp(with: up)
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
-        }
+        await drainMainQueue()
         let native = delegate.writes
         XCTAssertEqual(native, [
             Array("\u{1b}[<0;\(col + 1);\(row + 1)M".utf8),
@@ -716,9 +722,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
             // A successful put proves the parser has the restored image bytes
             // in the active screen, including a freshly cleared alternate one.
             view.feed(text: "\u{1b}_Ga=p,U=1,i=8,p=9,c=1,r=1;\u{1b}\\")
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await drainMainQueue()
             let replies = delegate.writes.map { String(decoding: $0, as: UTF8.self) }
             XCTAssertEqual(replies, ["\u{1b}_Gi=8,p=9;OK\u{1b}\\"])
             XCTAssertEqual(view.kittyImageCapture.currentVersion(for: 8, placementId: 7), 321)
@@ -866,26 +870,6 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         await model.detachAllClientsAndDrain()
     }
 
-    /// SwiftTerm's own pointer here is the hand over the two links and the I-beam over the text.
-    @MainActor
-    func testAMouseMoveInTheTerminalLeavesThePointerAsItWas() throws {
-        let (view, window) = focusedInputTerminal()
-        defer { window.contentView = nil }
-        view.linkHighlightMode = .hover
-        view.feed(text: "\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07} https://example.org/x plain")
-        let dimensions = view.terminalDimensions
-        let rendered = view.getOptimalFrameSize()
-        let cellW = rendered.width / CGFloat(dimensions.cols)
-        let cellH = rendered.height / CGFloat(dimensions.rows)
-        XCTAssertEqual(view.explicitLink(atCol: 1, row: 0), "https://example.com/")
-        for column in [1, 8, 29] {
-            NSCursor.arrow.set()
-            let point = NSPoint(x: (CGFloat(column) + 0.5) * cellW, y: view.bounds.height - 0.5 * cellH)
-            view.mouseMoved(with: try mouseEvent(.mouseMoved, at: point, in: view))
-            XCTAssertEqual(NSCursor.current, .arrow, "column \(column)")
-        }
-    }
-
     @MainActor
     func testAProgramIsToldThatNoPointerShapeIsSupported() async throws {
         let view = ProjectsTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
@@ -894,6 +878,23 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         view.feed(text: "\u{1b}]22;?none,text\u{07}")
         try await waitUntil { !delegate.writes.isEmpty }
         XCTAssertEqual(delegate.writes.map { String(decoding: $0, as: UTF8.self) }, ["\u{1b}]22;0,0\u{07}"])
+    }
+
+    /// Asking for a link must not look like a mouse move to a program that asked for every one.
+    @MainActor
+    func testAskingForALinkReportsNothingToAProgramThatTracksTheMouse() async throws {
+        let (view, window) = focusedInputTerminal()
+        defer { window.contentView = nil }
+        let delegate = MouseDelegate()
+        view.terminalDelegate = delegate
+        view.linkHighlightMode = .hover
+        view.allowMouseReporting = true
+        view.feed(text: "\u{1b}[?1003h\u{1b}[?1006hhttps://example.org/x")
+        let overLink = NSPoint(x: 20, y: view.bounds.height - 5)
+        XCTAssertTrue(view.wantsPointingHand(at: try mouseEvent(.mouseMoved, at: overLink, in: view)))
+        // A report reaches the delegate on the next turn of the main queue.
+        await drainMainQueue()
+        XCTAssertTrue(delegate.writes.isEmpty)
     }
 
     @MainActor
@@ -920,16 +921,12 @@ final class SwiftTermEmbeddingTests: XCTestCase {
                 y: view.bounds.height - (CGFloat(row) + 0.5) * cellH
             )
         }
-        func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-        }
 
         let linkPoint = point(col: 2)
         XCTAssertEqual(view.explicitLink(atCol: 2, row: 0), semicolonTarget)
         XCTAssertEqual(view.appDeepLink(atCol: 2, row: 0), expected)
         XCTAssertNil(view.appDeepLink(atCol: 9, row: 0))
+        XCTAssertTrue(view.wantsPointingHand(at: try mouseEvent(.mouseMoved, at: linkPoint, in: view)))
 
         // 1. Plain click with allowMouseReporting enabled (including ?1003h all-motion):
         // intercepted before PTY reporting, and probe motion sends are suppressed.
@@ -984,17 +981,33 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertTrue(routed.isEmpty)
         XCTAssertTrue(delegate.writes.isEmpty)
 
-        // 4. Dragging across the link selects text instead of routing the deep link.
+        // 4. Dragging across the link selects text instead of routing the deep link, and the
+        // pointing hand that the pointer had over the link becomes the I-beam.
         routed.removeAll()
         let dragEndPoint = point(col: 5)
+        NSCursor.pointingHand.set()
         view.mouseDown(with: try mouseEvent(.leftMouseDown, at: linkPoint, in: view))
         view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: dragEndPoint, in: view))
+        XCTAssertEqual(NSCursor.current, .iBeam)
         XCTAssertTrue(view.selectionActive)
         XCTAssertTrue(view.shouldSuppressAgentClickForwarding(for: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view)))
         view.mouseUp(with: try mouseEvent(.leftMouseUp, at: dragEndPoint, in: view))
         XCTAssertTrue(routed.isEmpty)
         XCTAssertTrue(delegate.writes.isEmpty)
         XCTAssertEqual(view.getSelection(), "atu")
+        view.selectNone()
+
+        // A drag of two points across a cell's edge is below the app's own drag threshold, but
+        // SwiftTerm selects at once: over an ordinary link the hand becomes the I-beam then.
+        view.feed(text: " https://example.org/x")
+        let edgeDragStart = NSPoint(x: 17 * cellW - 1, y: view.bounds.height - 0.5 * cellH)
+        let edgeDragEnd = NSPoint(x: 17 * cellW + 1, y: view.bounds.height - 0.5 * cellH)
+        NSCursor.pointingHand.set()
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: edgeDragStart, in: view))
+        view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: edgeDragEnd, in: view))
+        XCTAssertTrue(view.selectionActive)
+        XCTAssertEqual(NSCursor.current, .iBeam)
+        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: edgeDragEnd, in: view))
         view.selectNone()
 
         // 5. Displaced mouseUp without an intervening mouseDragged neither routes a link
@@ -1105,12 +1118,6 @@ final class SwiftTermEmbeddingTests: XCTestCase {
             view.setRendererActive(false)
             window.makeFirstResponder(nil)
             window.contentView = nil
-        }
-
-        func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
         }
 
         container.sync(

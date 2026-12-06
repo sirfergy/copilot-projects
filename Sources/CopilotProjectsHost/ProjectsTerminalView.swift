@@ -558,10 +558,31 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
-    /// Without this, SwiftTerm shows the pointing hand over a link in the
-    /// terminal. It chooses the hand after it has asked `pointerCursor(modifiers:)`,
-    /// so that override alone does not prevent it.
-    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool { false }
+    private var linkWantsPointingHand = false
+
+    /// The pointing hand shows over a link that has a URL scheme and that SwiftTerm's
+    /// own click handling would open, and it is chosen when the mouse moves. This says
+    /// whether such a link is at this event's place. It does not look at what covers
+    /// the terminal there: the caller does. SwiftTerm has no public query: it answers
+    /// through `pointerShowsHand` when asked to look. The look also moves the hover
+    /// underline, and reports nothing to the program.
+    func wantsPointingHand(at event: NSEvent) -> Bool {
+        linkWantsPointingHand = false
+        cursorUpdate(with: event)
+        return linkWantsPointingHand
+    }
+
+    /// False, so that SwiftTerm sets no hand itself: it would also set it over a
+    /// view of ours that covers a link, and it chooses the hand after it has asked
+    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand, where
+    /// SwiftTerm's own rule would: not over a link that its opening policy blocks.
+    /// A path has no scheme and gets no hand: where a program in the terminal takes
+    /// the plain click, a click on a path opens nothing.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        linkWantsPointingHand = URL(string: link)?.scheme != nil
+            && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
+        return false
+    }
 
     /// Without this, SwiftTerm sets its own pointer on every mouse move inside
     /// the terminal's bounds, also where another view covers the terminal, and
@@ -812,6 +833,9 @@ final class ProjectsTerminalView: ProcessTerminalView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // The container's monitor sees mouse moves only, and SwiftTerm's own I-beam for
+        // a drag is off, so a selection dragged from a link would keep the hand.
+        defer { if NSCursor.current == .pointingHand, selectionActive { NSCursor.iBeam.set() } }
         if var press = activePointerPress {
             let point = convert(event.locationInWindow, from: nil)
             if isDragFromActivePress(to: point, press: press) {
