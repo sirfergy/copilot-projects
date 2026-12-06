@@ -1950,12 +1950,10 @@ extension AppModel {
                 let currentModel: RemoteModelInfo?
                 let availableModels: [RemoteAvailableModel]
             }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            guard let json = try? encoder.encode(
+            guard let json = Self.sortedJSON(
                 Listing(currentModel: snapshot.remoteModelInfo(), availableModels: models)
             ) else { return .failure("could not encode the session's models") }
-            return .success(String(decoding: json, as: UTF8.self))
+            return .success(json)
         }
         guard let modelId = request.model else {
             return .failure("set-session-model requires a model", code: "bad-request")

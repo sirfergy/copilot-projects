@@ -35,6 +35,9 @@ struct ControlCommandRouter {
             .failure("reload-session-mcp is not configured", code: "unavailable")
         }
         var listHosts: () -> String = { "" }
+        var listStatusJSON: () -> ControlResponse = {
+            .failure("list-status --json is not configured", code: "unavailable")
+        }
         var setDefaultHost: (ControlRequest) -> ControlResponse = { _ in
             .failure("set-default-host is not configured", code: "unavailable")
         }
@@ -71,7 +74,7 @@ struct ControlCommandRouter {
         case "ask-user":
             return actions.askUser(request)
         case "list-status":
-            return .success(actions.listStatus())
+            return request.action == "json" ? actions.listStatusJSON() : .success(actions.listStatus())
         case "session-ended":
             return actions.sessionEnded(request)
         case "notify":

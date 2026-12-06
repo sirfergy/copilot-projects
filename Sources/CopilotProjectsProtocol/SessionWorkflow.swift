@@ -234,6 +234,11 @@ public struct RemoteSessionWorkflow: Codable, Equatable, Sendable {
         self.fresh = fresh
     }
 
+    /// The prompts in Copilot's queue. A tracker that cannot see the queue offers no list, which is not an empty queue.
+    public var queuedPrompts: [RemotePendingMessage]? {
+        capabilities.contains(RemotePendingMessage.capability) ? pendingMessages ?? [] : nil
+    }
+
     /// The oldest a workflow observation may be, in milliseconds, and still be fresh.
     public static let freshnessLimitMilliseconds: Int64 = 15_000
 
