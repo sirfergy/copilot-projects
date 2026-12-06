@@ -205,7 +205,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertEqual(received.last?.sessionId, "there")
         XCTAssertEqual(received.last?.action, "clear")
 
-        // What follows `--` is sent as it stands.
+        // The parser's own `--`: not a documented way to give a line.
         XCTAssertEqual(CLIMain.run(["ask-user", "--", "--steer or queue?"], environment: environment), 0)
         XCTAssertEqual(received.last?.text, "--steer or queue?")
         XCTAssertNil(received.last?.action)

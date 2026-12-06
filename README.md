@@ -577,9 +577,10 @@ has its answer. Neither do the buttons under **Usage and background work** that 
 fixed prompt (**Run Now** and **Stop** on a schedule, **Stop & Poke**), a scheduled prompt,
 a prompt sent with `send-session-prompt`, parking, or restarting or quitting Copilot in the
 tab. To take a line back yourself, run `copilot-projects ask-user --clear --session <id>`
-in any terminal (`list-status` prints the id). Give the line as one quoted argument. The
-command takes a line or `--clear`, not both, and `--session <id>` for another session; a
-word that starts with two dashes outside the quotes is taken as a flag and refused.
+in any terminal (`list-status` prints the id). Give the line as one quoted argument that
+does not begin with two dashes. The command takes a line or `--clear`, not both, and
+`--session <id>` for another session; any other argument that begins with two dashes is
+taken as a flag and refused.
 
 The mark shows only what sessions run, so a session's instructions should say when: run
 `ask-user` when a turn ends with a decision left for the user; run `ask-user --clear` when
