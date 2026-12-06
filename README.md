@@ -568,16 +568,18 @@ nothing.
 
 The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
 again (the new line replaces it), until you send the session a message from the transcript
-composer, or until the session is ended. It goes when you send: a message that Copilot then
-does not take leaves the line cleared. Nothing else clears it. A message typed into the
-session's terminal does not: the app cannot tell it from a prompt another session or a
-script sent. A message from a client connected through remote access does not either: the
-session clears the line when it has its answer. Neither does a button that sends a fixed
-prompt, a scheduled prompt, a prompt sent with `send-session-prompt`, parking, or restarting
-or quitting Copilot in the tab. To take a line back yourself, run
-`copilot-projects ask-user --clear --session <id>` in any terminal (`list-status` prints the
-id). The command takes a line or `--clear`, not both, and `--session <id>` for another
-session; any other flag is refused, and a line that starts with two dashes goes after `--`.
+composer, or until the session is ended. A quick reply sent from the composer counts as
+your message. The line goes when you send: a message that Copilot then does not take leaves
+it cleared. Nothing else clears it. A message typed into the session's terminal does not:
+the app cannot tell it from a prompt another session or a script sent. A message from a
+client connected through remote access does not either: the session clears the line when it
+has its answer. Neither do the buttons under **Usage and background work** that send a
+fixed prompt (**Run Now** and **Stop** on a schedule, **Stop & Poke**), a scheduled prompt,
+a prompt sent with `send-session-prompt`, parking, or restarting or quitting Copilot in the
+tab. To take a line back yourself, run `copilot-projects ask-user --clear --session <id>`
+in any terminal (`list-status` prints the id). Give the line as one quoted argument. The
+command takes a line or `--clear`, not both, and `--session <id>` for another session; a
+word that starts with two dashes outside the quotes is taken as a flag and refused.
 
 The mark shows only what sessions run, so a session's instructions should say when: run
 `ask-user` when a turn ends with a decision left for the user; run `ask-user --clear` when

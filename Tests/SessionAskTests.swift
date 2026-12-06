@@ -216,7 +216,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertEqual(received.last?.sessionId, "there")
         XCTAssertEqual(received.last?.action, "clear")
 
-        // A line that starts with two dashes goes after `--`.
+        // What follows `--` is sent as it stands.
         XCTAssertEqual(CLIMain.run(["ask-user", "--", "--steer or queue?"], environment: environment), 0)
         XCTAssertEqual(received.last?.text, "--steer or queue?")
         XCTAssertNil(received.last?.action)
@@ -524,8 +524,9 @@ final class SessionAskTests: XCTestCase {
             }
         }
 
-        // The path the Mac's own views send by, taken by what is not the composer (a button that
-        // sends a fixed prompt, a script's command): the app hands the message over, and the ask stands.
+        // The path the Mac's own views send by, taken by what is not the composer (a button under
+        // Usage and background work that sends a fixed prompt, a script's command): the app hands
+        // the message over, and the ask stands.
         try f.heartbeat()
         f.askUser("Pick the rollout: a flag or a ramp")
         try await f.handedOver(then: local(send, fromUser: false))
@@ -549,7 +550,8 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: f.file(f.id, "session-send.json").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // The user's message from the transcript composer: cleared as the app accepts it.
+        // The user's message from the transcript composer, typed or a quick reply: cleared as the
+        // app accepts it.
         try f.heartbeat()
         try await f.handedOver(then: local(send, fromUser: true))
         XCTAssertNil(f.session().ask)
