@@ -23,6 +23,8 @@ extension AppModel {
         let pullRequests: [String]
         // What GitHub last said of each of them, in its word: absent while the app knows the state of none.
         let pullRequestStates: [String: String]?
+        // The pull requests it asked to be told about, each with the state it was last told: absent when none.
+        let pullRequestWatch: [String: String]?
         let copilotSessionId: String?
         // What the session's tracker says: all absent while the app holds no reading of it.
         let mode: String?
@@ -36,6 +38,13 @@ extension AppModel {
         let queuedPromptCount: Int?
         let contextTokens: Int?
         let contextTokenLimit: Int?
+    }
+
+    /// The document of `list-status --json`, under the rules of `SessionFacts`.
+    private struct StatusFacts: Encodable {
+        // When the last read of the pull requests' states began in which no request failed: absent before it.
+        let pullRequestStatesReadAt: String?
+        let sessions: [SessionFacts]
     }
 
     /// One host of `list-hosts --json`, under the rules of `SessionFacts`.
@@ -106,6 +115,7 @@ extension AppModel {
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
                     pullRequestStates: states.isEmpty ? nil : states,
+                    pullRequestWatch: session.pullRequestWatch,
                     copilotSessionId: marker,
                     mode: reading?.mode,
                     foregroundTurnActive: reading?.foregroundTurnActive,
@@ -122,7 +132,8 @@ extension AppModel {
                 )
             }
         }
-        return Self.sortedJSON(["sessions": sessions]).map { .success($0) }
+        let readAt = pullRequestStatesReadAt?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        return Self.sortedJSON(StatusFacts(pullRequestStatesReadAt: readAt, sessions: sessions)).map { .success($0) }
             ?? .failure("could not encode the sessions")
     }
 

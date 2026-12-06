@@ -519,6 +519,7 @@ copilot-projects list-hosts --json
 copilot-projects session-host
 copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
 copilot-projects ask-user "Pick the rollout: a flag or a ramp"
+copilot-projects watch-pull-requests owner/repo#12
 copilot-projects list-status
 copilot-projects list-status --json
 copilot-projects new-project myapp --default-host woodhaven
@@ -556,6 +557,56 @@ mark in place of the pull request symbol, and one closed without merging a circl
 An open one looks like one whose state the app does not know. VoiceOver says the state of
 each pill it knows, `open` too, with the session's status. How the app learns the states,
 and how old one can be, is under `pullRequestStates` below.
+
+A session that waits for a pull request can ask to be told when it is merged or closed, in
+place of a scheduled prompt that looks at it: `copilot-projects watch-pull-requests`, run
+inside the session, with the pull requests' URLs or `owner/repo#N` (add `--session <id>`
+for another session). With no name it takes the session's own pull requests. The app asks
+GitHub for each one once, with the accounts `gh` is signed in to, and watches those that are
+open or closed. The command prints each with the state it read, one to a line as
+`owner/repo#12 open`: that is the state the session has been told. They join the ones the
+session watches already, and one named again is watched from the state read now. A pull
+request that is already merged, and one that none of those accounts can read, is not
+watched: the command says which and why, lists the ones it does watch after `Watched:`,
+and exits 7. When GitHub could not be asked about one of them, because a request failed or
+`gh` is signed in to no account, the command changes nothing, says so and exits 5: try
+again. A name that is neither a URL nor `owner/repo#N`, and a session with no pull request
+when none is named, exits 2 and asks GitHub nothing. The command waits for GitHub's answer,
+for up to 30 seconds.
+
+The app then reads the state of a watched pull request with the others, also when it is not
+one of the session's own (how and how often is under `pullRequestStates` below). When a
+state is no longer the one the session was told, the app sends the session one prompt:
+
+```text
+[Copilot Projects, pull request watch] What GitHub last told the app:
+- owner/repo#12 merged
+- owner/repo#15 closed without merging
+This session asked to be told. It is all the app knows: read the pull request before you act. These are no longer watched. If a schedule in this session still polls them, stop it.
+```
+
+A pull request is `merged`, `closed without merging`, or `open again` for one that was
+closed when the session asked. The prompt holds those words and the names the session gave,
+and nothing that anyone wrote on GitHub. One prompt names every such pull request of the
+session, and each one it names is watched no longer: run the command again to hear of it
+again. The prompt is sent as `send-session-prompt --steer` sends one, and only to a session
+that is between turns and whose Copilot takes a prompt. A session in a turn, its own or a
+scheduled prompt's, one that waits on a question or a permission request, and one whose
+Copilot is not running are told at the first reading of the session, a few seconds apart,
+that finds it free. A parked session is not started for it: it is told once it runs again.
+A prompt that the session's tracker was handed is not sent again, also when Copilot then
+does not take it. A state can be about 15 minutes old, so the prompt can come that long
+after the merge, and later while the app's reads fail (see `pullRequestStatesReadAt` below).
+
+The watch is saved with the session, each pull request with the state the session was told,
+so it is there after the app restarts, and a change from while the app was not running is
+told after its first read. `list-status --json` has it as `pullRequestWatch`.
+`copilot-projects watch-pull-requests --off` ends the session's watch of every pull request
+and takes no name; ending the session ends it too. An older build of the app does not read
+the watch and drops it the next time it saves the workspace, with nothing said: after going
+back to one, run the command again once a build that knows it runs. An app left running
+from before it learned the command answers `unknown command`, so restart the app after
+updating.
 
 A session can leave you one line to decide on without stopping for it:
 `copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
@@ -600,10 +651,11 @@ that follows this runs the command again when your message was not the answer.
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
 same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with what the app
-holds of each:
+holds of each, and beside them `pullRequestStatesReadAt` once the app has read the pull
+requests' states:
 
 ```json
-{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequestStates":{"owner/repo#12":"open"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
+{"pullRequestStatesReadAt":"2026-12-05T20:58:40.000Z","sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequestStates":{"owner/repo#12":"open"},"pullRequestWatch":{"owner/repo#12":"open"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
 ```
 
 | Key | Value | Absent when |
@@ -618,6 +670,7 @@ holds of each:
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `pullRequestStates` | What GitHub last said of those pull requests: an object from each one's `owner/repo#N`, written as in `pullRequests`, to `open`, `merged` or `closed`. It holds only the ones whose state the app knows | the app knows the state of none of them |
+| `pullRequestWatch` | The pull requests it asked to be told about with `watch-pull-requests`: an object from each one's `owner/repo#N` to the state it was last told, `open` or `closed` | it watches none |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
@@ -660,12 +713,21 @@ other. The app asks GitHub for the states when it starts and then at most every 
 with the accounts `gh` is signed in to, so a state can be about 15 minutes old. A read that
 fails keeps what was known, and a state is then older. `merged` is final, and the app does
 not ask for that pull request again while a session holds it. `closed` is closed without
-merging, and can be opened again. Each time it looks, the app forgets the state of a pull
-request that no session holds, so one that a session takes up later has no state until it
-is read. One that is given up and taken again before that look keeps what was last read
+merging, and can be opened again. A pull request that a session watches is read with the
+ones sessions hold, and counts as held below. Each time it looks, the app forgets the state
+of a pull request that no session holds, so one that a session takes up later has no state
+until it is read. One that is given up and taken again before that look keeps what was last read
 until the look, which is still about 15 minutes old. A pull request that is missing from
 the object is not known to the app, which does not say that it is open: GitHub has not
 answered for it yet, or none of those accounts can read it.
+
+`pullRequestStatesReadAt` is when the last read began in which no request failed, as an ISO
+8601 time in UTC. It is absent until the first such read after the app starts. The app
+reads only while a session holds or watches a pull request that is not merged, so the time
+stands still while there is none to ask for. Beside such a session, a time much more than
+15 minutes old says that reads fail, as when `gh` is signed out or GitHub cannot be
+reached, or that one has not ended: the states are then as old as that time, and a session
+that watches a pull request is not told of a change.
 
 If the app could not load its saved workspace, the command prints no document and exits
 non-zero, saying that the workspace state is unavailable: an empty list would say that

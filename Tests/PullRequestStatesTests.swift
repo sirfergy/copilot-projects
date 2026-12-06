@@ -6,8 +6,8 @@ import CopilotProjectsProtocol
 @testable import CopilotProjectsHost
 @testable import CopilotProjectsPullRequests
 
-/// The state of each pull request a session holds: read from GitHub with the tracker scan, printed by
-/// `list-status --json`, and shown on the session's row.
+/// The state of each pull request a session holds or watches: read from GitHub with the tracker scan, printed by
+/// `list-status --json`, shown on the session's row, and told to a session that watches it when it changes.
 @MainActor
 final class PullRequestStatesTests: XCTestCase {
     /// What a stub of GitHub was asked, in order.
@@ -103,12 +103,16 @@ final class PullRequestStatesTests: XCTestCase {
         let sessions = pullRequests.enumerated().map { index, keys in
             Session(id: "s\(index)", title: "Session \(index)", cwd: root.path, pullRequestKeys: keys)
         }
-        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
-        try repository.save(PersistedState(
+        try StateRepository(path: root.appendingPathComponent("state.json")).save(PersistedState(
             projects: [Project(id: "p", name: "Project", cwd: root.path, sessions: sessions, selectedSessionId: "s0")],
             selectedProjectId: "p"))
+        startAgain(accounts: accounts)
+    }
+
+    /// An app instance over the saved workspace, as after a restart: it holds no state of any pull request.
+    private func startAgain(accounts: [String] = ["first"]) {
         model = AppModel(
-            stateRepository: repository, isAppActive: { false },
+            stateRepository: StateRepository(path: root.appendingPathComponent("state.json")), isAppActive: { false },
             agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
@@ -134,7 +138,7 @@ final class PullRequestStatesTests: XCTestCase {
 
     func testOneRequestAsksForEveryPullRequestAndGivesEachItsState() async {
         answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "MERGED", "other/tool#30": "CLOSED"]])
-        let states = await reader().read(["octo/app#1", "octo/app#2", "other/tool#30"])
+        let states = await reader().read(["octo/app#1", "octo/app#2", "other/tool#30"]).states
         XCTAssertEqual(states, ["octo/app#1": .open, "octo/app#2": .merged, "other/tool#30": .closed])
         XCTAssertEqual(asked.all.map(\.keys), [["octo/app#1", "octo/app#2", "other/tool#30"]], "one request")
         XCTAssertEqual(
@@ -149,7 +153,7 @@ final class PullRequestStatesTests: XCTestCase {
     func testOneRequestAsksForAHundredPullRequestsAndTheNextForTheRest() async {
         let keys = (1...101).map { "octo/app#\($0)" }
         answer(["first": Dictionary(uniqueKeysWithValues: keys.map { ($0, "OPEN") }).merging(["octo/app#101": "MERGED"]) { $1 }])
-        let states = await reader().read(keys)
+        let states = await reader().read(keys).states
         XCTAssertEqual(states.count, 101)
         XCTAssertEqual(states["octo/app#100"], .open)
         XCTAssertEqual(states["octo/app#101"], .merged)
@@ -162,7 +166,7 @@ final class PullRequestStatesTests: XCTestCase {
             "second": ["private/app#2": "MERGED"],
             "third": ["octo/app#1": "CLOSED", "private/app#2": "CLOSED", "gone/app#3": "CLOSED"],
         ])
-        let states = await reader(["first", "second"]).read(["octo/app#1", "private/app#2", "gone/app#3"])
+        let states = await reader(["first", "second"]).read(["octo/app#1", "private/app#2", "gone/app#3"]).states
         XCTAssertEqual(states, ["octo/app#1": .open, "private/app#2": .merged], "one that none can read is left out")
         XCTAssertEqual(asked.all.map(\.token), ["first", "second"])
         XCTAssertEqual(asked.all.map(\.keys), [
@@ -170,7 +174,7 @@ final class PullRequestStatesTests: XCTestCase {
         ])
 
         // An account is not asked once every pull request is read.
-        let read = await reader(["second", "third"]).read(["private/app#2"])
+        let read = await reader(["second", "third"]).read(["private/app#2"]).states
         XCTAssertEqual(read, ["private/app#2": .merged])
         XCTAssertEqual(asked.all.count, 3)
     }
@@ -178,7 +182,7 @@ final class PullRequestStatesTests: XCTestCase {
     func testAFailedRequestAnUnknownWordAndAMalformedKeyGiveNoState() async {
         // The first account's request fails, so the second is asked for all of them.
         answer(["second": ["octo/app#1": "OPEN", "octo/app#2": "LOCKED"]])
-        let states = await reader(["first", "second"]).read(["octo/app#1", "octo/app#2", "not a key", "octo/app#0"])
+        let states = await reader(["first", "second"]).read(["octo/app#1", "octo/app#2", "not a key", "octo/app#0"]).states
         XCTAssertEqual(states, ["octo/app#1": .open])
         XCTAssertEqual(asked.all.map(\.token), ["first", "second"])
         XCTAssertEqual(asked.all.map(\.keys), [["octo/app#1", "octo/app#2"], ["octo/app#1", "octo/app#2"]])
@@ -186,7 +190,7 @@ final class PullRequestStatesTests: XCTestCase {
         // No account: nothing is asked.
         var signedOut = reader()
         signedOut.accounts = { throw PullRequestFetchError.notSignedIn }
-        let none = await signedOut.read(["octo/app#1"])
+        let none = await signedOut.read(["octo/app#1"]).states
         XCTAssertEqual(none, [:])
         XCTAssertEqual(asked.all.count, 2)
     }
@@ -214,7 +218,7 @@ final class PullRequestStatesTests: XCTestCase {
         answer(["token-of-main": ["octo/app#1": "OPEN"], "token-of-other": ["private/app#2": "CLOSED"]])
         var reader = LinkedPullRequestStates()
         reader.graphQL = GitHubGraphQL(endpoint: GraphQLStub.endpoint)
-        let states = await reader.read(["octo/app#1", "private/app#2"])
+        let states = await reader.read(["octo/app#1", "private/app#2"]).states
         XCTAssertEqual(states, ["octo/app#1": .open, "private/app#2": .closed])
         XCTAssertEqual(asked.all.map(\.token), ["token-of-main", "token-of-other"])
     }
@@ -372,6 +376,462 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertNil(sessions[2]["pullRequestStates"])
         XCTAssertEqual(sessions[3]["pullRequestStates"] as? [String: String], ["octo/app#5": "closed"])
         XCTAssertTrue(text.contains(#""pullRequestStates":{"octo/app#1":"open","octo/app#2":"merged"}"#), text)
+    }
+
+    // MARK: - what a read could not ask
+
+    func testAReadTellsWhichPullRequestsGitHubCouldNotBeAskedAbout() async {
+        // The only account's request fails: neither was reached.
+        answer([:])
+        var read = await reader().read(["octo/app#1", "octo/app#2"])
+        XCTAssertEqual(read.states, [:])
+        XCTAssertEqual(read.unreached, ["octo/app#1", "octo/app#2"])
+
+        // The second account reads one. It cannot read the other, which the first might have.
+        answer(["second": ["octo/app#1": "OPEN"]])
+        read = await reader(["first", "second"]).read(["octo/app#1", "octo/app#2"])
+        XCTAssertEqual(read.states, ["octo/app#1": .open])
+        XCTAssertEqual(read.unreached, ["octo/app#2"])
+
+        // Every account answered, and none can read the other: it was reached.
+        answer(["first": [:], "second": ["octo/app#1": "OPEN"]])
+        read = await reader(["first", "second"]).read(["octo/app#1", "octo/app#2"])
+        XCTAssertEqual(read.states, ["octo/app#1": .open])
+        XCTAssertEqual(read.unreached, [])
+
+        // An answer that holds no data, as one that reports a rate limit does, is a failed request.
+        GraphQLStub.respond = { _, _ in (200, #"{"errors":[{"message":"rate limited"}]}"#) }
+        read = await reader().read(["octo/app#1"])
+        XCTAssertEqual(read.unreached, ["octo/app#1"])
+
+        // With no account signed in there is nobody to ask.
+        var signedOut = reader()
+        signedOut.accounts = { [] }
+        read = await signedOut.read(["octo/app#1", "not a key"])
+        XCTAssertEqual(read.unreached, ["octo/app#1"])
+    }
+
+    func testTheDocumentPrintsWhenTheStatesWereLastReadWithNoRequestFailing() async throws {
+        func readAt() throws -> String? {
+            var request = ControlRequest(command: "list-status")
+            request.action = "json"
+            let text = try XCTUnwrap(model.handle(request).text)
+            return (try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])?["pullRequestStatesReadAt"]
+                as? String
+        }
+        func stamp(_ seconds: TimeInterval) -> String {
+            start.addingTimeInterval(seconds).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        answer(["first": ["octo/app#1": "OPEN"]])
+        try startModel([["octo/app#1", "octo/app#2"]], accounts: ["first", "second"])
+        XCTAssertNil(try readAt(), "nothing was read yet")
+
+        // The second account's request fails, and the first cannot read one of them: not a read to go by.
+        try await scan(after: 0)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try readAt())
+
+        answer(["first": ["octo/app#1": "OPEN"], "second": ["octo/app#2": "CLOSED"]])
+        try await scan(after: 16 * minutes)
+        XCTAssertEqual(try readAt(), stamp(16 * minutes), "the start of the read")
+
+        // A read that fails leaves the time of the last that did not.
+        answer([:])
+        try await scan(after: 32 * minutes)
+        XCTAssertEqual(asked.all.count, 6)
+        XCTAssertEqual(try readAt(), stamp(16 * minutes))
+    }
+
+    // MARK: - watch-pull-requests
+
+    /// Runs `watch-pull-requests` for a session, naming `names`, or with `--off`.
+    private func watch(_ session: String = "s0", _ names: String? = nil, off: Bool = false) async -> ControlResponse {
+        var request = ControlRequest(command: "watch-pull-requests")
+        request.sessionId = session
+        request.text = names
+        request.action = off ? "off" : nil
+        return await model.watchPullRequestsCommand(request)
+    }
+
+    /// What each session watches, as the app holds it and as the saved workspace does.
+    private var watched: [[String: String]?] { model.projects[0].sessions.map(\.pullRequestWatch) }
+    private func saved() throws -> [[String: String]?] {
+        try JSONDecoder().decode(PersistedState.self, from: Data(contentsOf: root.appendingPathComponent("state.json")))
+            .projects[0].sessions.map(\.pullRequestWatch)
+    }
+
+    func testTheCommandAsksGitHubOnceAndSavesEachPullRequestWithTheStateItRead() async throws {
+        answer(["first": ["octo/app#1": "OPEN", "octo/dep#7": "CLOSED", "octo/lib#3": "OPEN"]])
+        try startModel([["octo/app#1"], []])
+        // A URL or a key names one, in any case, and one named twice is asked for once.
+        let response = await watch("s0", "https://github.com/Octo/Dep/pull/7 octo/app#1 OCTO/dep#7")
+        XCTAssertTrue(response.ok)
+        XCTAssertEqual(response.text, "octo/app#1 open\nocto/dep#7 closed", "the state each is watched from")
+        XCTAssertEqual(asked.all.map(\.keys), [["octo/dep#7", "octo/app#1"]], "one request, for the ones named")
+        XCTAssertEqual(watched, [["octo/app#1": "open", "octo/dep#7": "closed"], nil])
+        XCTAssertEqual(try saved(), watched)
+
+        var request = ControlRequest(command: "list-status")
+        request.action = "json"
+        let text = try XCTUnwrap(model.handle(request).text)
+        XCTAssertTrue(text.contains(#""pullRequestWatch":{"octo/app#1":"open","octo/dep#7":"closed"}"#), text)
+        XCTAssertEqual(text.components(separatedBy: "pullRequestWatch").count, 2, "a session that watches none has no key")
+
+        // Another joins those it watches, and one named again is watched from the state read now.
+        answer(["first": ["octo/dep#7": "OPEN", "octo/lib#3": "OPEN"]])
+        let more = await watch("s0", "octo/lib#3 octo/dep#7")
+        XCTAssertEqual(more.text, "octo/dep#7 open\nocto/lib#3 open")
+        XCTAssertEqual(watched[0], ["octo/app#1": "open", "octo/dep#7": "open", "octo/lib#3": "open"])
+
+        // An app that starts again has the watch.
+        startAgain()
+        XCTAssertEqual(watched, [["octo/app#1": "open", "octo/dep#7": "open", "octo/lib#3": "open"], nil])
+
+        // `--off` ends it, and asks GitHub nothing.
+        let off = await watch("s0", off: true)
+        XCTAssertTrue(off.ok)
+        XCTAssertEqual(off.text, "")
+        XCTAssertEqual(asked.all.count, 2)
+        XCTAssertEqual(watched, [nil, nil])
+        XCTAssertEqual(try saved(), [nil, nil])
+    }
+
+    func testWithNoNameTheCommandWatchesTheSessionsOwnPullRequests() async throws {
+        answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "CLOSED"]])
+        try startModel([["octo/app#1", "octo/app#2"], []])
+        let response = await watch("s0")
+        XCTAssertEqual(response.text, "octo/app#1 open\nocto/app#2 closed")
+        XCTAssertEqual(watched, [["octo/app#1": "open", "octo/app#2": "closed"], nil])
+
+        // A session with none, a name that is no pull request, and a session the app does not have: GitHub is
+        // asked nothing.
+        let none = await watch("s1")
+        XCTAssertEqual(none.code, "bad-request")
+        XCTAssertEqual(none.error, "The session has no pull request: name the ones to watch.")
+        for names in ["octo/app", "octo/app#1,octo/app#2", "https://example.com/octo/app/pull/1"] {
+            let malformed = await watch("s1", names)
+            XCTAssertEqual(malformed.code, "bad-request", names)
+            XCTAssertEqual(malformed.error, "watch-pull-requests takes pull request URLs or owner/repo#N")
+        }
+        let unknown = await watch("gone", "octo/app#1")
+        XCTAssertEqual(unknown.error, "no target session")
+        XCTAssertEqual(asked.all.count, 1)
+        XCTAssertEqual(watched[1], nil)
+    }
+
+    func testAMergedPullRequestAndOneNoAccountCanReadAreRefusedWithTheirReasons() async throws {
+        answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "MERGED"]])
+        try startModel([[]])
+        let response = await watch("s0", "octo/app#1 octo/app#2 private/app#3")
+        XCTAssertEqual(response.code, "invalid")
+        XCTAssertEqual(response.error, """
+            octo/app#2 is already merged, so it is not watched
+            no account that gh is signed in to can read private/app#3, so it is not watched
+            Watched:
+            octo/app#1 open
+            """)
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
+        XCTAssertEqual(try saved(), watched)
+
+        // With none to watch, what the session watches stays.
+        let merged = await watch("s0", "octo/app#2")
+        XCTAssertEqual(merged.code, "invalid")
+        XCTAssertEqual(merged.error, "octo/app#2 is already merged, so it is not watched")
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
+    }
+
+    func testWhenGitHubCannotBeAskedTheCommandIsRefusedAndNothingChanges() async throws {
+        answer(["first": ["octo/app#1": "CLOSED"]])
+        try startModel([[]], accounts: ["first", "second"])
+        _ = await watch("s0", "octo/app#1")
+        XCTAssertEqual(watched, [["octo/app#1": "closed"]])
+
+        // The second account's request fails, and the first cannot read one of the two.
+        answer(["first": ["octo/app#1": "OPEN"]])
+        let response = await watch("s0", "octo/app#1 octo/app#2")
+        XCTAssertEqual(response.code, "unavailable")
+        XCTAssertEqual(response.error, "GitHub could not be asked about octo/app#2, so nothing is changed. Try again.")
+        XCTAssertEqual(watched, [["octo/app#1": "closed"]], "also the one that was read is as it was")
+        XCTAssertEqual(try saved(), watched)
+    }
+
+    func testAWatchThatCouldNotBeSavedIsRefusedAndStaysAsItWas() async throws {
+        answer(["first": ["octo/app#1": "OPEN"]])
+        try startModel([[]])
+        // A folder in the place of the state file, so the workspace cannot be saved.
+        let state = root.appendingPathComponent("state.json")
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
+        let response = await watch("s0", "octo/app#1")
+        XCTAssertEqual(response.code, "persistence-unavailable")
+        XCTAssertEqual(response.error, "The workspace could not be saved, so the watch is as it was.")
+        XCTAssertEqual(watched, [nil])
+    }
+
+    func testASessionThatEndsWhileGitHubIsAskedIsNotWatchedForAndNoOtherIs() async throws {
+        let held = DispatchSemaphore(value: 0)
+        GraphQLStub.respond = Self.responder(asked, ["first": ["octo/app#1": "OPEN"]], gate: held)
+        try startModel([[], []])
+        async let response = watch("s0", "octo/app#1")
+        let deadline = Date().addingTimeInterval(5)
+        while asked.all.isEmpty {
+            guard Date() < deadline else { return XCTFail("GitHub was not asked") }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        // The session ends, and the one after it moves to its place.
+        model.projects[0].sessions.remove(at: 0)
+        held.signal()
+        let ended = await response
+        XCTAssertEqual(ended.code, "gone")
+        XCTAssertEqual(ended.error, "The session has ended.")
+        XCTAssertEqual(model.projects[0].sessions.map(\.id), ["s1"])
+        XCTAssertEqual(watched, [nil])
+    }
+
+    func testTheCommandLineSendsTheWatchToTheAppAndWaitsForItsAnswer() async throws {
+        XCTAssertTrue(CLIMain.isCommand("watch-pull-requests"))
+        answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "MERGED"]])
+        try startModel([["octo/app#1"], []])
+        let socketPath = "/tmp/cp-\(UUID().uuidString.prefix(8)).sock"
+        XCTAssertTrue(model.startServer(socketPath: socketPath))
+        defer { model.stopServer() }
+        var environment = ProcessInfo.processInfo.environment
+        environment["COPILOT_PROJECTS_SOCKET"] = socketPath
+        environment["COPILOT_PROJECTS_SESSION"] = "s0"
+        // The client blocks on the socket while the model answers on the main actor.
+        let run: ([String]) async -> Int32 = { [environment] arguments in
+            await Task.detached { CLIMain.run(["watch-pull-requests"] + arguments, environment: environment) }.value
+        }
+
+        // With no name it is the calling session's own pull requests, and `--session` names another session.
+        var status = await run([])
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(watched, [["octo/app#1": "open"], nil])
+        // GitHub takes longer to answer than a command that does not wait allows.
+        let held = DispatchSemaphore(value: 0)
+        GraphQLStub.respond = Self.responder(asked, ["first": ["octo/app#1": "OPEN"]], gate: held)
+        async let slow = run(["https://github.com/octo/app/pull/1", "--session", "s1"])
+        try await Task.sleep(for: .seconds(ControlClient().timeout + 0.5))
+        held.signal()
+        status = await slow
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(watched, [["octo/app#1": "open"], ["octo/app#1": "open"]])
+        answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "MERGED"]])
+
+        // A refused pull request, GitHub out of reach and a session the app does not have each have an exit status.
+        status = await run(["octo/app#2"])
+        XCTAssertEqual(status, 7)
+        answer([:])
+        status = await run(["octo/app#1"])
+        XCTAssertEqual(status, 5)
+        status = await run(["octo/app#1", "--session", "gone"])
+        XCTAssertEqual(status, 1)
+
+        // `--off` takes no name, a flag the command does not take would take a name as its value, and a blank
+        // name is none: each is refused before it reaches the app.
+        let before = asked.all.count
+        for arguments in [["--off", "octo/app#1"], ["--add", "octo/app#1"], ["octo/app#1", "--project", "p"], [""]] {
+            status = await run(arguments)
+            XCTAssertEqual(status, 2, arguments.joined(separator: " "))
+        }
+        XCTAssertEqual(asked.all.count, before)
+        XCTAssertEqual(watched, [["octo/app#1": "open"], ["octo/app#1": "open"]])
+
+        status = await run(["--off", "--session", "s1"])
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(watched, [["octo/app#1": "open"], nil])
+    }
+
+    // MARK: - what a watching session is told
+
+    private static let told = "[Copilot Projects, pull request watch] What GitHub last told the app:\n"
+    private static let asksToRead = "This session asked to be told. It is all the app knows: read the pull request "
+        + "before you act. These are no longer watched. If a schedule in this session still polls them, stop it."
+
+    /// What a session's tracker reads at `now`: a session between turns whose tracker takes a prompt, unless
+    /// `turn` or `scheduled` puts it in a turn, its tracker offers no send, or it is not `ready` for one.
+    private nonisolated static func reading(
+        turn: Bool = false, scheduled: Bool = false, sends: Bool = true, ready: Bool = true, at now: Date
+    ) -> AgentActivitySnapshot {
+        var snapshot = AgentActivitySnapshot.tracker(processing: turn || scheduled, scheduled: scheduled, at: now)
+        snapshot.operationReceiptVersion = 1
+        snapshot.operationReceipts = []
+        snapshot.workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64((now.timeIntervalSince1970 - 1) * 1_000),
+            capabilities: sends ? [RemoteSessionActionKind.send.rawValue] : [], sendReady: ready, limitsKnown: true)
+        return snapshot
+    }
+
+    /// Publishes that reading for a session `seconds` from the start, has the app scan it then, and waits for
+    /// the read that scan began, if it began one.
+    private func track(
+        _ session: String = "s0", after seconds: TimeInterval, turn: Bool = false, scheduled: Bool = false,
+        ready: Bool = true, question: Bool = false
+    ) async throws {
+        let now = start.addingTimeInterval(seconds)
+        var snapshot = Self.reading(turn: turn, scheduled: scheduled, ready: ready && !question, at: now)
+        if question {
+            snapshot.trackedUserInputs = [TrackedUserInput(
+                requestId: "question", question: "Which one?", choices: [], allowFreeform: true,
+                requestedAt: now.ISO8601Format())]
+        }
+        try model.publishTracker(snapshot, sessionId: session, now: now)
+        try await readEnds()
+    }
+
+    private func slot(_ session: String) -> URL { root.appendingPathComponent("\(session).session-send.json") }
+
+    /// The prompt the app handed a session's tracker, which the tracker has not taken yet.
+    private func handed(_ session: String = "s0") throws -> RemoteSessionAction? {
+        struct Handoff: Decodable { let action: RemoteSessionAction }
+        guard FileManager.default.fileExists(atPath: slot(session).path) else { return nil }
+        return try JSONDecoder().decode(Handoff.self, from: Data(contentsOf: slot(session))).action
+    }
+
+    /// A model whose first session watches `watch` and that holds `states`, which no read changes.
+    private func startWatching(_ watch: [String: String], states: [String: LinkedPullRequestState]) throws {
+        try startModel([[], []])
+        model.pullRequestStateReader = nil
+        model.projects[0].sessions[0].pullRequestWatch = watch
+        model.pullRequestStates = states
+    }
+
+    func testAMergedPullRequestIsToldOnceInFixedWordsToTheSessionThatWatchesIt() async throws {
+        answer(["first": ["octo/app#1": "OPEN", "octo/dep#7": "OPEN"]])
+        try startModel([["octo/app#1"], []])
+        _ = await watch("s0", "octo/app#1 octo/dep#7")
+        try await track(after: 0)
+        try await track("s1", after: 0)
+        XCTAssertNil(try handed(), "nothing changed")
+        XCTAssertEqual(asked.all.map(\.keys).last, ["octo/app#1", "octo/dep#7"], "the scan asks for the watched one too")
+
+        // It is merged. The app's next look reads that, and the scan after it tells the session.
+        answer(["first": ["octo/app#1": "OPEN", "octo/dep#7": "MERGED"]])
+        try await track(after: 16 * minutes)
+        try await track(after: 16 * minutes + 5)
+        let action = try XCTUnwrap(handed())
+        XCTAssertEqual(action.kind, .send)
+        XCTAssertEqual(action.mode, .immediate, "a steer")
+        XCTAssertEqual(action.prompt, Self.told + "- octo/dep#7 merged\n" + Self.asksToRead)
+        XCTAssertNil(try handed("s1"), "a session that does not watch it is told nothing")
+        XCTAssertEqual(watched, [["octo/app#1": "open"], nil], "the one it was told of is watched no longer")
+        XCTAssertEqual(try saved(), watched)
+
+        // The tracker takes the prompt. No later scan tells it again.
+        try FileManager.default.removeItem(at: slot("s0"))
+        try await track(after: 16 * minutes + 10)
+        try await track(after: 32 * minutes)
+        try await track(after: 32 * minutes + 5)
+        XCTAssertNil(try handed())
+    }
+
+    func testOnePromptNamesEveryPullRequestWhoseStateIsNoLongerTheOneTheSessionWasTold() async throws {
+        try startWatching(
+            ["octo/a#1": "open", "octo/b#2": "open", "octo/c#3": "closed", "octo/d#4": "open", "octo/e#5": "closed",
+             "octo/f#6": "open"],
+            states: ["octo/a#1": .merged, "octo/b#2": .closed, "octo/c#3": .open, "octo/d#4": .open, "octo/e#5": .closed])
+        try await track(after: 0)
+        XCTAssertEqual(
+            try handed()?.prompt,
+            Self.told + "- octo/a#1 merged\n- octo/b#2 closed without merging\n- octo/c#3 open again\n" + Self.asksToRead)
+        // One that is as the session was told, and one the app has not read, stay watched.
+        XCTAssertEqual(watched[0], ["octo/d#4": "open", "octo/e#5": "closed", "octo/f#6": "open"])
+        XCTAssertFalse(try XCTUnwrap(handed()?.prompt).contains("https://"), "a URL would make it the session's own")
+    }
+
+    func testASessionInATurnIsToldWhenTheTurnEnds() async throws {
+        try startWatching(["octo/a#1": "open"], states: ["octo/a#1": .merged])
+        try await track(after: 0, turn: true)
+        XCTAssertNil(try handed(), "its own turn")
+        try await track(after: 5, scheduled: true)
+        XCTAssertNil(try handed(), "the turn of a scheduled prompt")
+        XCTAssertEqual(watched[0], ["octo/a#1": "open"])
+        try await track(after: 10)
+        XCTAssertEqual(try handed()?.prompt, Self.told + "- octo/a#1 merged\n" + Self.asksToRead)
+        XCTAssertNil(watched[0])
+    }
+
+    func testASessionThatAsksOrIsParkedIsToldOnceItIsFree() async throws {
+        try startWatching(["octo/a#1": "open"], states: ["octo/a#1": .closed])
+        // It asks a question between turns.
+        try await track(after: 0, question: true)
+        XCTAssertNil(try handed())
+
+        // It is parked while its tracker still reports, and then its Copilot is gone. Nothing unparks it.
+        let parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
+        model.projects[0].sessions[0].parked = parked
+        try await track(after: 5)
+        XCTAssertNil(try handed())
+        try model.removeTracker(sessionId: "s0", now: start.addingTimeInterval(10))
+        XCTAssertNil(try handed())
+        XCTAssertEqual(model.projects[0].sessions[0].parked, parked)
+        XCTAssertEqual(watched[0], ["octo/a#1": "open"])
+
+        // It runs again.
+        model.projects[0].sessions[0].parked = nil
+        try await track(after: 15)
+        XCTAssertEqual(try handed()?.prompt, Self.told + "- octo/a#1 closed without merging\n" + Self.asksToRead)
+    }
+
+    func testASessionTakesTheNewsOnlyBetweenTurnsAndWhileItsTrackerTakesAPrompt() {
+        func takes(_ reading: AgentActivitySnapshot, after seconds: TimeInterval = 0) -> Bool {
+            reading.takesPullRequestNews(at: start.addingTimeInterval(seconds))
+        }
+        XCTAssertTrue(takes(Self.reading(at: start)))
+        XCTAssertFalse(takes(Self.reading(turn: true, at: start)))
+        XCTAssertFalse(takes(Self.reading(scheduled: true, at: start)))
+        XCTAssertFalse(takes(Self.reading(sends: false, at: start)), "a tracker that offers no send")
+        XCTAssertFalse(takes(Self.reading(ready: false, at: start)), "a session that asks something")
+        XCTAssertFalse(takes(Self.reading(at: start), after: 60), "a reading too old to go by")
+        var bare = Self.reading(at: start)
+        bare.workflow = nil
+        XCTAssertFalse(takes(bare), "a tracker that says nothing of what it takes")
+    }
+
+    func testASessionWhoseTrackerDoesNotTakeThePromptIsToldAtALaterScan() async throws {
+        try startWatching(["octo/a#1": "open"], states: ["octo/a#1": .merged])
+        // Another prompt lies in the tracker's slot, so the send is refused.
+        let another = Data(#"{"operationId":"another"}"#.utf8)
+        try another.write(to: slot("s0"))
+        try await track(after: 0)
+        XCTAssertEqual(try Data(contentsOf: slot("s0")), another)
+        XCTAssertEqual(watched[0], ["octo/a#1": "open"], "it was not told, so it still watches")
+
+        try FileManager.default.removeItem(at: slot("s0"))
+        try await track(after: 5)
+        XCTAssertEqual(try handed()?.prompt, Self.told + "- octo/a#1 merged\n" + Self.asksToRead)
+        XCTAssertNil(watched[0])
+    }
+
+    func testAChangeWhileTheAppWasNotRunningIsToldAfterItsFirstRead() async throws {
+        answer(["first": ["octo/app#1": "OPEN"]])
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+
+        // It is closed while the app is not running. The app that starts holds no state until it has read one.
+        answer(["first": ["octo/app#1": "CLOSED"]])
+        startAgain()
+        XCTAssertEqual(model.pullRequestStates, [:])
+        try await track(after: 0)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .closed])
+        try await track(after: 5)
+        XCTAssertEqual(try handed()?.prompt, Self.told + "- octo/app#1 closed without merging\n" + Self.asksToRead)
+    }
+
+    func testTheStateTheCommandReadsReplacesAnOlderOneSoNoChangeIsToldOfIt() async throws {
+        answer(["first": ["octo/app#1": "CLOSED"]])
+        try startModel([["octo/app#1"]])
+        try await track(after: 0)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .closed])
+
+        // It is opened again, and the session asks to be told before the app next looks.
+        answer(["first": ["octo/app#1": "OPEN"]])
+        let response = await watch("s0")
+        XCTAssertEqual(response.text, "octo/app#1 open")
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        try await track(after: 60)
+        XCTAssertNil(try handed(), "what the app held before would read as closed since")
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
     }
 
     // MARK: - the row

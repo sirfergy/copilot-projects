@@ -107,6 +107,8 @@ final class AppModel: ObservableObject {
     /// The app does not look for pull requests to ask GitHub about before this. It is far in the future while
     /// a read runs.
     var nextPullRequestStateRead = Date.distantPast
+    /// When the last read of them began in which no request failed. Nil before the first. Not saved.
+    var pullRequestStatesReadAt: Date?
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     /// Opens Find Session. Set by the workspace's input controller, which presents it.
     var presentSessionFinder: @MainActor () -> Void = {}
@@ -351,13 +353,7 @@ final class AppModel: ObservableObject {
         },
         setPullRequests: { [unowned self] request in
             guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
-            let names = (request.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
-            let named = names.compactMap { name in
-                // A comma joins two names: a URL is read up to its number, so the second would be dropped.
-                name.contains(",") ? nil : RemotePullRequestsContract.canonicalKey(
-                    PullRequestReviewTarget.parse(name).map { "\($0.owner)/\($0.repository)#\($0.number)" } ?? name)
-            }
-            guard named.count == names.count else {
+            guard let named = Self.pullRequestKeys(named: request.text) else {
                 return .failure("set-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
             }
             // `--add` keeps what the session shows now, whether it was set or collected.
@@ -797,6 +793,9 @@ final class AppModel: ObservableObject {
                 return { [weak self] in
                     await self?.closeSessionCommand(req, before: deadline) ?? .failure("app shutting down")
                 }
+            }
+            if req.command == "watch-pull-requests" {
+                return { [weak self] in await self?.watchPullRequestsCommand(req) ?? .failure("app shutting down") }
             }
             if req.command == "list-session-models" || req.command == "set-session-model" {
                 return { [weak self] in await self?.sessionModelCommand(req) ?? .failure("app shutting down") }
