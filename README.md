@@ -553,18 +553,18 @@ A session can leave you one line to decide on without stopping for it:
 `copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
 asks with its own question tool, it does not hold the turn: the session goes on, and its
 scheduled prompts and queued messages keep arriving. The line shows under the session's name
-in the sidebar (hover it for **Asks you** and the whole line), the status bar counts the
-session, and **Next Session Needing Attention** visits it after sessions that wait for input,
-beside failed requests, whether the session is running, idle or parked. A child session's
-line is on the child's own row, which shows under a collapsed parent. `list-status` prints
-it after the status, as `idle — Asks you: <line>`, and as `idle — Parked; asks you: <line>`
-for a parked session. The app keeps one line of at most 200 characters: line breaks,
-control characters and runs of blanks become single spaces, and a longer text is cut. The
-command prints the line it kept, and the line is saved with the session, so it is there
-after the app restarts. A new line (one where none stood, or one that differs from the line
-that stands) posts a notification titled **Asks you**, under the rule every notification of
-a session follows: no Mac banner while that session is on screen. The same line again posts
-nothing.
+in the sidebar (hover it for **Asks you** and the whole line), the status bar and the
+project column count the session, and **Next Session Needing Attention** visits it after
+sessions that wait for input, beside failed requests, whether the session is running, idle
+or parked. A child session's line is on the child's own row, which shows under a collapsed
+parent. `list-status` prints it after the status, as `idle — Asks you: <line>`, and as
+`idle — Parked; asks you: <line>` for a parked session; `list-status --json` has it as
+`ask`. The app keeps one line of at most 200 characters: line breaks, control characters
+and runs of blanks become single spaces, and a longer text is cut. The command prints the
+line it kept, and the line is saved with the session, so it is there after the app
+restarts. A new line (one where none stood, or one that differs from the line that stands)
+posts a notification titled **Asks you**, under the rule every notification of a session
+follows: no Mac banner while that session is on screen. The same line again posts nothing.
 
 The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
 again (the new line replaces it), until you send the session a message from the transcript
@@ -583,10 +583,10 @@ does not begin with two dashes. The command takes a line or `--clear`, not both,
 taken as a flag and refused.
 
 The mark shows only what sessions run, so a session's instructions should say when: run
-`ask-user` when a turn ends with a decision left for the user; run `ask-user --clear` when
-it is answered or the session has decided it; a step that is the user's by rule, such as
-a merge the user keeps, is not an ask. A session that follows this runs the command again
-when your message was not the answer.
+`copilot-projects ask-user` when a turn ends with a decision left for the user; run
+`copilot-projects ask-user --clear` when it is answered or the session has decided it; a
+step that is the user's by rule, such as a merge the user keeps, is not an ask. A session
+that follows this runs the command again when your message was not the answer.
 
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
@@ -605,6 +605,7 @@ holds of each:
 | `host` | The id of the host it runs on, as `session-host` prints it: `local` is this Mac | never |
 | `status` | `idle`, `running` or `waiting`, the word the table prints | never |
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
+| `ask` | The line it left you with `ask-user` | it asks nothing |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |

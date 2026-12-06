@@ -2712,7 +2712,7 @@ final class AppModel: ObservableObject {
         projects.reduce(0) { $0 + $1.sessions.filter { $0.finishedUnseen }.count }
     }
 
-    var totalAsks: Int { projects.reduce(0) { $0 + $1.sessions.filter { $0.ask != nil }.count } }
+    var totalAsks: Int { projects.reduce(0) { $0 + $1.askingCount } }
 
     var hasAttentionSessions: Bool {
         projects.contains { $0.sessions.contains { $0.attention != nil } }

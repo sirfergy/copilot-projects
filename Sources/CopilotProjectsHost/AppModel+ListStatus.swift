@@ -18,6 +18,7 @@ extension AppModel {
         let host: String
         let status: String
         let parked: String?
+        let ask: String?
         let unread: Bool
         let pullRequests: [String]
         let copilotSessionId: String?
@@ -70,6 +71,7 @@ extension AppModel {
                     host: resolvedRemoteHost(for: session)?.id ?? RemoteHostInfo.localId,
                     status: session.status.rawValue,
                     parked: session.parked?.state.rawValue,
+                    ask: session.ask,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
                     copilotSessionId: marker,

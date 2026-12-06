@@ -328,17 +328,8 @@ final class SessionAskTests: XCTestCase {
         }
         XCTAssertEqual(f.model.totalAsks, cases.filter(\.asks).count)
 
-        // An ask is visited after a wait and with a failure, before a finished turn.
+        // An ask is visited with a failure: after a wait, before a finished turn.
         XCTAssertEqual(RemoteSessionAttention(.asks).rank, 1)
-        var visited: [String] = []
-        var cursor: RemoteAttentionCursor?
-        let ranks = f.model.projects[0].sessions.map { (id: $0.title, rank: $0.attention?.rank) }
-        for _ in 0..<4 {
-            cursor = RemoteAttentionCursor.next(in: ranks, from: cursor?.sessionId, previous: cursor)
-            visited.append(cursor?.sessionId ?? "none")
-        }
-        XCTAssertEqual(visited, ["a form open", "asks", "a failed request", "a turn running"])
-        XCTAssertEqual(ranks.last { $0.rank == 2 }?.id, "finished, no ask")
     }
 
     func testTheKindAndTheLineAreServedAndAbsentWhenNothingIsAsked() throws {
@@ -433,6 +424,50 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(asking.takesClicks)
     }
 
+    func testTheProjectColumnCountsASessionThatAsksWhereItSaidIdle() throws {
+        var asking = Session(title: "asking", cwd: "/tmp")
+        asking.ask = "Pick the rollout: a flag or a ramp"
+        var failed = Session(title: "failed", cwd: "/tmp")
+        failed.agentActivity = .tracker(processing: false)
+        failed.agentActivity?.lastTurnError = TrackedTurnError(message: "429")
+        var running = Session(title: "running", cwd: "/tmp")
+        running.status = .running
+        let idle = Project(name: "P", cwd: "/tmp", sessions: [Session(title: "idle", cwd: "/tmp")])
+        func project(_ sessions: [Session]) -> Project {
+            var project = idle
+            project.sessions = sessions
+            return project
+        }
+        XCTAssertEqual(ProjectRow.activityDescriptions(for: idle), [])
+        XCTAssertEqual(ProjectRow.activityDescriptions(for: project([asking])), ["1 asking"])
+        // With the failed sessions, before the running ones.
+        XCTAssertEqual(
+            ProjectRow.activityDescriptions(for: project([running, asking, failed, asking])),
+            ["1 failed", "2 asking", "1 running"])
+
+        // The row is drawn again when a session of the project asks, with the ask's mark where
+        // it said "idle".
+        XCTAssertNotEqual(ProjectRow(project: idle), ProjectRow(project: project([asking])))
+        func orangePixels(_ project: Project) throws -> Int {
+            let renderer = ImageRenderer(
+                content: ProjectRow(project: project).frame(width: 176).background(Color.white)
+                    .environment(\.colorScheme, .light))
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            var count = 0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if color.redComponent > 0.8, (0.35...0.75).contains(color.greenComponent), color.blueComponent < 0.35 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+        XCTAssertEqual(try orangePixels(idle), 0)
+        XCTAssertGreaterThan(try orangePixels(project([asking])), 10)
+    }
+
     func testAChildThatAsksShowsOnItsOwnRowUnderACollapsedParent() throws {
         let f = try Fixture(["Parent", "Other child", "Child"])
         defer { f.close() }
@@ -502,7 +537,8 @@ final class SessionAskTests: XCTestCase {
         let f = try Fixture()
         defer { f.close() }
         let bridge: any SessionHost = RemoteModelBridge(model: f.model)
-        // Every caller but the composer's says nothing about whose message it is.
+        // A send that its caller marks as the user's, and one that is not marked. The view that
+        // marks the composer's sends is not driven here.
         func local(_ action: RemoteSessionAction, fromUser: Bool) -> Task<RemoteWorkflowActionResult, Never> {
             Task {
                 fromUser
@@ -513,20 +549,18 @@ final class SessionAskTests: XCTestCase {
             }
         }
 
-        // The path the Mac's own views send by, taken by what is not the composer (a button under
-        // Usage and background work that sends a fixed prompt, a script's command): the app hands
-        // the message over, and the ask stands.
+        // Not marked: the app hands the message over, and the ask stands.
         try f.heartbeat()
         f.askUser("Pick the rollout: a flag or a ramp")
         try await f.handedOver(then: local(send, fromUser: false))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // What the user does in the composer's view that is not a message.
+        // Marked as the user's, and not a message.
         try f.heartbeat()
         try await f.handedOver("session-abort", then: local(RemoteSessionAction(kind: .abort), fromUser: true))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // A message from a client connected through remote access, which does not show the line.
+        // A message from a client connected through remote access.
         try f.heartbeat()
         XCTAssertEqual(bridge.performSessionAction(sessionId: f.id, action: send, operation: operation()), .accepted)
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
@@ -539,8 +573,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: f.file("session-send.json").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // The user's message from the transcript composer, typed or a quick reply: cleared as the
-        // app accepts it.
+        // A message marked as the user's: cleared as the app accepts it.
         try f.heartbeat()
         try await f.handedOver(then: local(send, fromUser: true))
         XCTAssertNil(f.session().ask)

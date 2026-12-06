@@ -707,6 +707,7 @@ struct ProjectRow: View, Equatable {
             && lhs.project.scheduledCount == rhs.project.scheduledCount
             && lhs.project.waitingCount == rhs.project.waitingCount
             && lhs.project.failedCount == rhs.project.failedCount
+            && lhs.project.askingCount == rhs.project.askingCount
             && lhs.project.parkedCount == rhs.project.parkedCount
     }
 
@@ -773,6 +774,7 @@ struct ProjectRow: View, Equatable {
     static func activityDescriptions(for project: Project) -> [String] {
         [
             (project.waitingCount, "waiting for input"), (project.failedCount, "failed"),
+            (project.askingCount, "asking"),
             (project.runningCount, "running"), (project.backgroundWorkCount, "background"),
             (project.scheduledCount, "scheduled"), (project.parkedCount, "parked"),
         ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
@@ -803,6 +805,7 @@ struct ProjectRow: View, Equatable {
         let scheduled = project.scheduledCount
         let waiting = project.waitingCount
         let failed = project.failedCount
+        let asks = project.askingCount
         return HStack(spacing: 7) {
             if running > 0 { activityCount(running, "waveform", .green) }
             if background > 0 { activityCount(background, "sparkles", .purple) }
@@ -810,6 +813,7 @@ struct ProjectRow: View, Equatable {
             if waiting > 0 { activityCount(waiting, "questionmark.bubble.fill", .orange) }
             // Same symbol as the session row's failure indicator.
             if failed > 0 { activityCount(failed, "exclamationmark.triangle.fill", .red) }
+            if asks > 0 { activityCount(asks, "person.fill.questionmark", .orange) }
             if parked > 0 { activityCount(parked, "moon.zzz.fill", StudioStyle.secondaryText.opacity(0.8)) }
         }
         .fixedSize()
