@@ -576,7 +576,9 @@ exit 2 and ask GitHub nothing. The command waits for GitHub's answer for up to 3
 It can fail at its client, when the answer takes longer or the command is interrupted,
 while the app still stores the watch once GitHub answers: `list-status --json` shows
 whether it did. An `--off` that is run for the session meanwhile wins: the command it
-overtook changes nothing, and exits 3 if it still waits.
+overtook changes nothing, and exits 3 if it still waits. Two commands for one session that
+overlap are stored in the order GitHub answers them: the last answer decides for a pull
+request both name, and `list-status --json` shows what is watched.
 
 The app then reads the state of a watched pull request with the others, also when it is not
 one of the session's own (how and how often is under `pullRequestStates` below). A pull
@@ -596,11 +598,12 @@ This session was to be told. It is all the app knows: read the pull request befo
 ```
 
 A pull request is `merged`, `closed without merging`, or `open again` for one that was
-closed when the watch was set. The prompt holds those words and the names the command was
-given, and nothing that anyone wrote on GitHub. One prompt names every such pull request of
-the session, forty at most, with the rest in a prompt that follows once the session is free
-again. Each one a prompt names is watched no longer: run the command again to hear of it
-again. The prompt is sent as `send-session-prompt --steer` sends one, and only to a session
+closed when the watch was set. The prompt holds those words and each pull request as
+lowercase `owner/repo#N`, also when a URL named it, and nothing that anyone wrote on GitHub.
+One prompt names every such pull request of the session, forty at most, with the rest in a
+prompt that follows once the session is free again. Each one a prompt names is watched no
+longer: run the command again to hear of it again. The prompt is sent as
+`send-session-prompt --steer` sends one, and only to a session
 that the app's last reading found between turns and whose Copilot takes a prompt: a turn
 that begins as the prompt is handed over takes it as a steer. A session in a turn, its own
 or a scheduled prompt's, one that waits on a question or a permission request, and one whose
