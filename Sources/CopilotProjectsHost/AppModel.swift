@@ -363,6 +363,17 @@ final class AppModel: ObservableObject {
             self.save()
             return .success(keys.joined(separator: "\n"))
         },
+        askUser: { [unowned self] request in
+            guard let sessionId = request.sessionId, self.locateIndex(sessionId) != nil else { return .failure("no target session") }
+            // One line of at most 200 characters, whatever was sent: a control character is a blank too.
+            let line = request.action == "clear" ? nil : String((request.text ?? "")
+                .split { $0.isWhitespace || $0.unicodeScalars.contains { $0.properties.generalCategory == .control } }
+                .joined(separator: " ").prefix(200))
+                .trimmingCharacters(in: .whitespaces)
+            guard line?.isEmpty != true else { return .failure("ask-user takes one line, or --clear", code: "bad-request") }
+            self.setAsk(line, sessionId: sessionId)
+            return .success(line)
+        },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
         },
@@ -2706,6 +2717,8 @@ final class AppModel: ObservableObject {
         projects.reduce(0) { $0 + $1.sessions.filter { $0.finishedUnseen }.count }
     }
 
+    var totalAsks: Int { projects.reduce(0) { $0 + $1.askingCount } }
+
     var hasAttentionSessions: Bool {
         projects.contains { $0.sessions.contains { $0.attention != nil } }
     }
@@ -3161,6 +3174,15 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(
             at: resumeMarkerDirectory.appendingPathComponent("\(sessionId).copilot-session")
         )
+    }
+
+    /// Sets, replaces or clears the line a session asks the user with `ask-user`. A line that
+    /// was not standing alerts as `notify` does; the same line again, or a clear, posts nothing.
+    func setAsk(_ line: String?, sessionId: String) {
+        guard let loc = locateIndex(sessionId), projects[loc.p].sessions[loc.s].ask != line else { return }
+        projects[loc.p].sessions[loc.s].ask = line
+        save()
+        if let line { postNotification(projectId: projects[loc.p].id, sessionId: sessionId, title: "Asks you", body: line) }
     }
 
     /// Posts a permission alert once the prompt has stayed up for the delay: one
@@ -3692,7 +3714,8 @@ final class AppModel: ObservableObject {
         var lines: [String] = []
         for p in projects {
             for s in p.sessions {
-                let extra = s.parked.map { " — \($0.label)" } ?? ""
+                let asks = s.ask.map { "\(s.parked == nil ? "Asks" : "; asks") you: \($0)" } ?? ""
+                let extra = s.parked == nil && s.ask == nil ? "" : " — \(s.parked?.label ?? "")\(asks)"
                 let unread = s.isUnread ? " [unread]" : ""
                 lines.append("\(p.name)/\(s.title)  \(s.status.rawValue)\(unread)\(extra)  \(s.id)")
             }

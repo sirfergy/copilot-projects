@@ -18,6 +18,7 @@ extension AppModel {
         let host: String
         let status: String
         let parked: String?
+        let ask: String?
         let unread: Bool
         let pullRequests: [String]
         let copilotSessionId: String?
@@ -98,6 +99,7 @@ extension AppModel {
                     host: placement.host,
                     status: session.status.rawValue,
                     parked: placement.parked,
+                    ask: session.ask,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
                     copilotSessionId: marker,

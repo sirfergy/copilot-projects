@@ -154,8 +154,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
   reclaim space; background sessions keep running.
 - **Attention at a glance.** Running and waiting indicators (including a live
   turn elapsed timer while running and clickable `#PR` pills when linked to pull
-  requests), unread markers, failed-request markers, and native notifications help
-  you find the session that needs you. Pending
+  requests), unread markers, failed-request markers, a line a session leaves you with
+  `ask-user`, and native notifications help you find the session that needs you. Pending
   questions keep the waiting indicator visible even while other activity continues.
 - **Session details.** Read each turn as Markdown in the
   [transcript view](#transcript-view), and see usage, background agents, and
@@ -517,6 +517,7 @@ copilot-projects list-hosts
 copilot-projects list-hosts --json
 copilot-projects session-host
 copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
+copilot-projects ask-user "Pick the rollout: a flag or a ramp"
 copilot-projects list-status
 copilot-projects list-status --json
 copilot-projects new-project myapp --default-host woodhaven
@@ -549,6 +550,45 @@ nothing collected is added. A pull request opened through a script is not collec
 script, or Copilot after it, runs the command. A name is one argument, and the command
 prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
+A session can leave you one line to decide on without stopping for it:
+`copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
+asks with its own question tool, it does not hold the turn: the session goes on, and its
+scheduled prompts and queued messages keep arriving. The line shows under the session's name
+in the sidebar (hover it for **Asks you** and the whole line), the status bar and the
+project column count the session, and **Next Session Needing Attention** visits it after
+sessions that wait for input, beside failed requests, whether the session is running, idle
+or parked. A child session's line is on the child's own row, which shows under a collapsed
+parent. `list-status` prints it after the status, as `idle — Asks you: <line>`, and as
+`idle — Parked; asks you: <line>` for a parked session; `list-status --json` has it as
+`ask`. The app keeps one line of at most 200 characters: line breaks, control characters
+and runs of blanks become single spaces, and a longer text is cut. The command prints the
+line it kept, and the line is saved with the session, so it is there after the app
+restarts. A new line (one where none stood, or one that differs from the line that stands)
+posts a notification titled **Asks you**, under the rule every notification of a session
+follows: no Mac banner while that session is on screen. The same line again posts nothing.
+
+The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
+again (the new line replaces it), until you send the session a message from the transcript
+composer, or until the session is ended. A quick reply sent from the composer counts as
+your message. The line goes when you send: a message that Copilot then does not take leaves
+it cleared. Nothing else clears it. A message typed into the session's terminal does not:
+the app cannot tell it from a prompt another session or a script sent. A message from a
+client connected through remote access does not either: the session clears the line when it
+has its answer. Neither do the buttons under **Usage and background work** that send a
+fixed prompt (**Run Now** and **Stop** on a schedule, **Stop & Poke**), a scheduled prompt,
+a prompt sent with `send-session-prompt`, parking, or restarting or quitting Copilot in the
+tab. To take a line back yourself, run `copilot-projects ask-user --clear --session <id>`
+in any terminal (`list-status` prints the id). Give the line as one quoted argument that
+does not begin with two dashes. The command takes a line or `--clear`, not both, and
+`--session <id>` for another session; any other argument that begins with two dashes is
+taken as a flag and refused.
+
+The mark shows only what sessions run, so a session's instructions should say when: run
+`copilot-projects ask-user` when a turn ends with a decision left for the user; run
+`copilot-projects ask-user --clear` when it is answered or the session has decided it; a
+step that is the user's by rule, such as a merge the user keeps, is not an ask. A session
+that follows this runs the command again when your message was not the answer.
+
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
 same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with what the app
@@ -566,6 +606,7 @@ holds of each:
 | `host` | The id of the host it runs on, as `session-host` prints it: `local` is this Mac | never |
 | `status` | `idle`, `running` or `waiting`, the word the table prints | never |
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
+| `ask` | The line it left you with `ask-user` | it asks nothing |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
