@@ -27,7 +27,6 @@ final class PullRequestStatesTests: XCTestCase {
     private var root: URL!
     private var model: AppModel!
     private let asked = Asked()
-    private var windows: [NSWindow] = []
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let minutes = 60.0
 
@@ -41,7 +40,6 @@ final class PullRequestStatesTests: XCTestCase {
     override func tearDown() async throws {
         URLProtocol.unregisterClass(GraphQLStub.self)
         GraphQLStub.respond = { _, _ in (500, "") }
-        windows.forEach { $0.contentView = nil }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -311,6 +309,29 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(asked.all.count, 2)
     }
 
+    func testAStateIsForgottenOnceNoSessionHoldsItsPullRequest() async throws {
+        answer(["first": ["octo/app#1": "CLOSED", "octo/app#2": "OPEN"]])
+        try startModel([["octo/app#1"], ["octo/app#2"]])
+        try await scan(after: 0)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .closed, "octo/app#2": .open])
+
+        // The session gives the pull request up. Its state stays until the app next looks, and is gone then.
+        model.projects[0].sessions[0].pullRequestKeys = nil
+        try await scan(after: 14 * minutes)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .closed, "octo/app#2": .open])
+        try await scan(after: 16 * minutes)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#2": .open])
+        XCTAssertEqual(asked.all.map(\.keys), [["octo/app#1", "octo/app#2"], ["octo/app#2"]])
+
+        // A session takes it up again, and it was opened again since: no state until the next look reads it.
+        answer(["first": ["octo/app#1": "OPEN", "octo/app#2": "OPEN"]])
+        model.projects[0].sessions[0].pullRequestKeys = ["octo/app#1"]
+        try await scan(after: 30 * minutes)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#2": .open])
+        try await scan(after: 32 * minutes)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open, "octo/app#2": .open])
+    }
+
     func testAModelAsksGitHubNothingUntilItsTrackingStarts() throws {
         try startModel([["octo/app#1"]])
         let stub = try XCTUnwrap(model.pullRequestStateReader)
@@ -355,17 +376,6 @@ final class PullRequestStatesTests: XCTestCase {
 
     // MARK: - the row
 
-    /// `view` in a window that is never shown.
-    private func host(_ view: some View, width: CGFloat, height: CGFloat) -> NSView {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: view)
-        windows.append(window)
-        return window.contentView!
-    }
-
     /// What AppKit draws of a hosted view, once SwiftUI has taken in what changed.
     private func picture(of host: NSView) throws -> Data {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -388,9 +398,14 @@ final class PullRequestStatesTests: XCTestCase {
 
     func testTheSessionListDrawsAPullRequestsStateWhenTheAppLearnsIt() throws {
         try startModel([["octo/app#1", "octo/app#2", "octo/app#3"]])
-        let list = host(
-            SessionBrowser(model: model, menu: model.menuState, showsProjects: .constant(true)),
-            width: 300, height: 200)
+        // The window is never shown.
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.borderless], backing: .buffered, defer: true)
+        let list = NSHostingView(
+            rootView: SessionBrowser(model: model, menu: model.menuState, showsProjects: .constant(true)))
+        window.contentView = list
+        defer { window.contentView = nil }
         let unknown = try picture(of: list)
         XCTAssertEqual(try picture(of: list), unknown)
 

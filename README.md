@@ -616,10 +616,13 @@ until the app takes the session's Copilot as gone.
 other. The app asks GitHub for the states when it starts and then at most every 15 minutes,
 with the accounts `gh` is signed in to, so a state can be about 15 minutes old. A read that
 fails keeps what was known, and a state is then older. `merged` is final, and the app does
-not ask for that pull request again. `closed` is closed without merging, and can be opened
-again. A pull request that is missing from the object is not known to the app, which does
-not say that it is open: GitHub has not answered for it yet, or none of those accounts can
-read it.
+not ask for that pull request again while a session holds it. `closed` is closed without
+merging, and can be opened again. Each time it looks, the app forgets the state of a pull
+request that no session holds, so one that a session takes up later has no state until it
+is read. One that is given up and taken again before that look keeps what was last read
+until the look, which is still about 15 minutes old. A pull request that is missing from
+the object is not known to the app, which does not say that it is open: GitHub has not
+answered for it yet, or none of those accounts can read it.
 
 If the app could not load its saved workspace, the command prints no document and exits
 non-zero, saying that the workspace state is unavailable: an empty list would say that
