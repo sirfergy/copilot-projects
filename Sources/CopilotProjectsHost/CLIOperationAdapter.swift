@@ -413,7 +413,8 @@ struct CLIOperationAdapter {
         // The tracker publishes its receipt before it removes the handoff, and this look read the snapshot
         // before it looked for the handoff: a tracker that did both in between left it neither, and a prompt
         // that had arrived was answered as unconfirmed. The second look reads the snapshot after the handoff
-        // was seen gone, so it holds the receipt if one was published. With none, nothing is known.
+        // was seen gone, so it holds the receipt if one was published, unless these are copies of another
+        // host's files, which need not arrive in that order. With none, nothing is known.
         guard !isSecondLook else { return .notFound }
         return submittedOperationOutcome(
             sessionId: sessionId, kind: kind, operation: operation, payloadFingerprint: payloadFingerprint,
