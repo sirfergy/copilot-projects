@@ -20,6 +20,8 @@ extension AppModel {
         let parked: String?
         let unread: Bool
         let pullRequests: [String]
+        // What GitHub last said of each of them, in its word: absent while the app knows the state of none.
+        let pullRequestStates: [String: String]?
         let copilotSessionId: String?
         // What the session's tracker says: all absent while the app holds no reading of it.
         let mode: String?
@@ -90,6 +92,7 @@ extension AppModel {
                     return inputs.map(\.requestedAt) + forms.map(\.requestedAt)
                 }
                 let placement = placement(of: session, in: hosts)
+                let states = session.pullRequestStates(in: pullRequestStates).mapValues(\.rawValue)
                 return SessionFacts(
                     id: session.id,
                     title: session.title,
@@ -100,6 +103,7 @@ extension AppModel {
                     parked: placement.parked,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
+                    pullRequestStates: states.isEmpty ? nil : states,
                     copilotSessionId: marker,
                     mode: reading?.mode,
                     foregroundTurnActive: reading?.foregroundTurnActive,

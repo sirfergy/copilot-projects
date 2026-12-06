@@ -549,13 +549,19 @@ nothing collected is added. A pull request opened through a script is not collec
 script, or Copilot after it, runs the command. A name is one argument, and the command
 prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
+A pill shows what GitHub last said of its pull request: a merged one has a circled check
+mark in place of the pull request symbol, and one closed without merging a circled cross.
+An open one looks like one whose state the app does not know. VoiceOver says the state of
+each pill it knows, `open` too, with the session's status. How the app learns the states,
+and how old one can be, is under `pullRequestStates` below.
+
 `list-status` prints one line for each session: its project and title, its status and its
 id. For a script, or a session that coordinates others, `list-status --json` prints the
 same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with what the app
 holds of each:
 
 ```json
-{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
+{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequestStates":{"owner/repo#12":"open"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
 ```
 
 | Key | Value | Absent when |
@@ -568,6 +574,7 @@ holds of each:
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
+| `pullRequestStates` | What GitHub last said of those pull requests: an object from each one's `owner/repo#N`, written as in `pullRequests`, to `open`, `merged` or `closed`. It holds only the ones whose state the app knows | the app knows the state of none of them |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
@@ -604,6 +611,15 @@ under a second old and never older than those 15 seconds. `status` keeps its las
 while the app holds no reading it can use, or while the reading's own check of Copilot is
 not usable, so it can stand beside no tracker keys, or beside keys that disagree with it,
 until the app takes the session's Copilot as gone.
+
+`pullRequestStates` does not come from the tracker, so a parked session has it like any
+other. The app asks GitHub for the states when it starts and then at most every 15 minutes,
+with the accounts `gh` is signed in to, so a state can be about 15 minutes old. A read that
+fails keeps what was known, and a state is then older. `merged` is final, and the app does
+not ask for that pull request again. `closed` is closed without merging, and can be opened
+again. A pull request that is missing from the object is not known to the app, which does
+not say that it is open: GitHub has not answered for it yet, or none of those accounts can
+read it.
 
 If the app could not load its saved workspace, the command prints no document and exits
 non-zero, saying that the workspace state is unavailable: an empty list would say that

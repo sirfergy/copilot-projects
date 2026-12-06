@@ -1,6 +1,7 @@
 import Foundation
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsPullRequests
 import Darwin
 
 /// Where a session's tracker-only status came from.
@@ -254,6 +255,7 @@ extension AppModel {
         agentActivityRefreshCoolingDown = false
         agentActivityRefreshPending = false
         launchScanPending = true
+        pullRequestStateReader = pullRequestStateReader ?? LinkedPullRequestStates()
 
         try? FileManager.default.createDirectory(
             at: agentActivityDirectory,
@@ -531,6 +533,7 @@ extension AppModel {
             launchScanPending = false
             reconcileParkedSessions(now: readTime())
             parkSessionsIdleTooLong(now: readTime())
+            readPullRequestStates(now: readTime())
             for target in budgetNotifications {
                 postNotification(
                     projectId: target.projectId, sessionId: target.sessionId, kind: .permission,
