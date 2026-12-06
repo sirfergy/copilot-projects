@@ -37,20 +37,25 @@ extension AppModel {
 
     /// `list-status --json`: every session in the table's order, with the facts the app holds of it at `now`.
     func listStatusJSON(now: Date = Date()) -> ControlResponse {
+        // A workspace the app could not load holds no sessions, which does not say that there are none.
+        guard !didFailToLoadWorkspaceState, stateLoadFailure == nil else {
+            return Self.controlResponse(for: AutomationSessionCloseResult.unavailable)
+        }
         let sessions = projects.flatMap { project in
             let parents = project.effectiveParentSessionIdsBySessionId()
             return project.sessions.map { session in
-                let marker = resumeMarkerValue(sessionId: session.id, suffix: "copilot-session")
+                // The Copilot recorded for the session: an empty marker names none.
+                let marker = resumeMarkerValue(sessionId: session.id, suffix: "copilot-session").flatMap {
+                    $0.isEmpty ? nil : $0
+                }
                 // The reading of the Copilot the session's marker names now, fresh now, from a tracker that still
-                // hears it, so the tracker's keys of a reading that names its Copilot are the facts of the
-                // `copilotSessionId` beside them. A reading that names no Copilot is kept. A session with a park
-                // record has none: its Copilot is being stopped, is stopped or is being started again.
+                // hears it, so the tracker's keys are the facts of the `copilotSessionId` beside them. A session
+                // with a park record has none: its Copilot is being stopped, is stopped or is being started again.
                 let reading = session.parked == nil ? session.agentActivity.flatMap { reading in
-                    let owner = reading.copilotSessionId?.lowercased()
-                    return reading.isFresh(at: now) && !reading.reportsTerminalDisconnect
-                        && (owner == nil || owner == marker?.lowercased()) ? reading : nil
+                    reading.isFresh(at: now) && !reading.reportsTerminalDisconnect && marker != nil
+                        && reading.copilotSessionId?.lowercased() == marker?.lowercased() ? reading : nil
                 } : nil
-                // A tracker that lists no questions, or no forms, does not say that none is open.
+                // A tracker that publishes no list of questions, or none of forms, does not say that none is open.
                 let questions: [String]? = reading.flatMap { reading in
                     guard let inputs = reading.trackedUserInputs, let forms = reading.trackedElicitations else {
                         return nil
@@ -67,7 +72,7 @@ extension AppModel {
                     parked: session.parked?.state.rawValue,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
-                    copilotSessionId: marker?.isEmpty == false ? marker : nil,
+                    copilotSessionId: marker,
                     mode: reading?.mode,
                     foregroundTurnActive: reading?.foregroundTurnActive,
                     scheduledTurnActive: reading?.scheduledTurnActive,

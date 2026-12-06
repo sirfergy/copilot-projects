@@ -181,7 +181,7 @@ extension AppModel {
         return held
     }
 
-    /// One line of JSON with its keys in order, as the commands that answer a script print it.
+    /// One line of JSON with its keys in order and its slashes as they are.
     nonisolated static func sortedJSON(_ value: some Encodable) -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

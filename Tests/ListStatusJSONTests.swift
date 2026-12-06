@@ -105,11 +105,11 @@ final class ListStatusJSONTests: XCTestCase {
         child.pendingPermissionRequestIds = ["permission"]
         try model.publishTracker(child, sessionId: "child")
 
-        // In a scheduled prompt's turn. Its tracker names neither its Copilot nor a mode, lists questions but
-        // neither forms nor permission requests nor a queue, and knows no context size.
+        // In a scheduled prompt's turn. Its tracker names no mode, lists questions but neither forms nor permission
+        // requests nor a queue, and knows no context size.
         var older = reading(owner(3), scheduled: true, capabilities: [RemoteSessionActionKind.send.rawValue])
-        (older.copilotSessionId, older.trackedElicitations, older.pendingPermissionRequestIds) = (nil, nil, nil)
-        try model.publishTracker(older, sessionId: "older", tabOwner: owner(3))
+        (older.trackedElicitations, older.pendingPermissionRequestIds) = (nil, nil)
+        try model.publishTracker(older, sessionId: "older")
 
         // Parked while the app still holds its tracker's last reading.
         try model.publishTracker(
@@ -216,12 +216,27 @@ final class ListStatusJSONTests: XCTestCase {
         try startFleet()
         let fleet = ["id": "fleet", "name": "Fleet"]
 
+        // A reading that names no Copilot is not the reading of the one recorded for the session, in a session
+        // with a marker and in one whose marker names none.
+        var unnamed = reading(owner(3), turn: true, capabilities: [RemotePendingMessage.capability])
+        unnamed.copilotSessionId = nil
+        try model.publishTracker(unnamed, sessionId: "older", tabOwner: owner(3))
+        try model.publishTracker(unnamed, sessionId: "remote")
+
         // Copilot is exited in one session and another Copilot takes a second one over. The app has not scanned
         // since, so it still holds what each session's tracker said last.
         try FileManager.default.removeItem(at: root.appendingPathComponent("lead.copilot-session"))
         try Data(owner(9).utf8).write(to: root.appendingPathComponent("child.copilot-session"))
 
         let sessions = try sessions(in: model.listStatusJSON())
+        XCTAssertEqual(sessions["older"], [
+            "id": "older", "title": "Older tracker", "project": fleet, "host": "local", "status": "idle",
+            "unread": false, "pullRequests": [String](), "copilotSessionId": owner(3),
+        ] as NSDictionary)
+        XCTAssertEqual(sessions["remote"], [
+            "id": "remote", "title": "Remote", "project": ["id": "ops", "name": "Ops"], "host": "build-host",
+            "status": "idle", "unread": false, "pullRequests": [String](),
+        ] as NSDictionary)
         XCTAssertEqual(sessions["lead"], [
             "id": "lead", "title": "Lead", "project": fleet, "host": "local", "status": "running", "unread": true,
             "pullRequests": ["owner/repo#12"],
@@ -230,6 +245,27 @@ final class ListStatusJSONTests: XCTestCase {
             "id": "child", "title": "Child", "project": fleet, "parentSessionId": "lead", "host": "local",
             "status": "waiting", "unread": true, "pullRequests": [String](), "copilotSessionId": owner(9),
         ] as NSDictionary)
+    }
+
+    func testAWorkspaceTheAppCouldNotLoadIsNotPrintedAsAnEmptyOne() throws {
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try Data("{".utf8).write(to: repository.path)
+        model = AppModel(
+            stateRepository: repository, isAppActive: { false },
+            agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
+            sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")))
+
+        let document = model.handle(request("list-status", action: "json"))
+        XCTAssertFalse(document.ok)
+        XCTAssertEqual(document.code, "unavailable")
+        XCTAssertNil(document.text)
+        // The table answers as it did.
+        XCTAssertEqual(model.handle(request("list-status")).text, "(no sessions)")
+
+        // Nor is a workspace whose saved closes could not be recovered: its list may hold sessions that were closed.
+        try startFleet()
+        model.stateLoadFailure = "Could not recover session closes"
+        XCTAssertEqual(model.handle(request("list-status", action: "json")).code, "unavailable")
     }
 
     func testWithoutTheActionTheTableIsWhatItWas() throws {

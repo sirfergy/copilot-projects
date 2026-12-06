@@ -589,14 +589,21 @@ left out; none is `null`.
 A session that reads `idle` may not be done: `foregroundTurnActive`, `scheduledTurnActive`
 and `activeSubagentCount` say whether a turn is still open or subagents are running. One
 that reads `waiting` with both counts at `0` waits on something that is neither a question
-nor a permission request, such as a budget decision.
+nor a permission request, such as a budget decision, unless `status` is keeping its last
+word (below). A count is of what the tracker lists, and it lists at most 32 queued prompts,
+50 questions, 50 forms and 64 permission requests.
 
 Whether a reading counts is judged when the document is asked for: it counts until its
 tracker's last report is 15 seconds old, so a Copilot that has just stopped can still be
 printed for that long. What a reading says is what the app read at its last scan, normally
 under a second old and at most about ten. `status` keeps its last word while the app holds
-no reading it can use, so it can read `running` or `waiting` beside no tracker keys until
-the app takes the session's Copilot as gone.
+no reading it can use, or while the reading's own check of Copilot is not usable, so it can
+stand beside no tracker keys, or beside keys that disagree with it, until the app takes the
+session's Copilot as gone.
+
+If the app could not load its saved workspace, the command prints no document and exits 1,
+saying that the workspace state is unavailable: an empty list would say that there are no
+sessions.
 
 Keys may be added later; none is removed or changes its meaning, so ignore the ones you do
 not know. An app left running from before it learned `--json` prints the table instead, so
