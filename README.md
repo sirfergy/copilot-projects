@@ -514,6 +514,7 @@ Add that directory to your `PATH` if needed.
 copilot-projects ping
 copilot-projects list-projects
 copilot-projects list-hosts
+copilot-projects list-hosts --json
 copilot-projects session-host
 copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
 copilot-projects list-status
@@ -611,6 +612,56 @@ there are no sessions.
 Keys may be added later; none is removed or changes its meaning, so ignore the ones you do
 not know. An app left running from before it learned `--json` prints the table instead, so
 check that the output parses.
+
+`list-hosts` prints one line for each host a session can run on: its id, whether it is this
+Mac or reached over ssh, and its name. For a script, or a session that decides where to
+start others, `list-hosts --json` prints the same hosts in the same order as one line of
+JSON, `{"hosts":[…]}`, with the health the app holds of each and the sessions it carries:
+
+```json
+{"hosts":[{"health":{"cpuUsagePercent":41,"diskAvailableBytes":212300000000,"diskTotalBytes":994600000000,"level":"healthy","measuredAt":"2026-12-05T21:02:11.000Z","memoryUsagePercent":63,"reachable":true},"id":"local","loadAverage":[7.8740234375,6.44140625,5.98046875],"local":true,"name":"This Mac","parkedSessionCount":3,"sessionCount":14,"swapUsedBytes":18446811914},{"health":{"cpuUsagePercent":12,"diskAvailableBytes":55100000000,"diskTotalBytes":105000000000,"latencyMilliseconds":45,"level":"healthy","measuredAt":"2026-12-05T21:02:11.000Z","memoryUsagePercent":38,"reachable":true},"id":"build-host","local":false,"name":"Build","parkedSessionCount":0,"sessionCount":2}]}
+```
+
+| Key | Value | Absent when |
+|---|---|---|
+| `id` | The host's id, which `--host` takes and `list-status --json` prints as `host`: `local` is this Mac | never |
+| `name` | Its name as the app shows it | never |
+| `local` | Whether it is this Mac, the one the app runs on | never |
+| `sessionCount` | How many sessions `list-status --json` prints this id as the `host` of, parked ones included | never |
+| `parkedSessionCount` | How many of those it prints a `parked` key for, whatever its value | never |
+| `health` | What the app last measured of the host, the keys below | the app holds no measurement of it |
+| `health.measuredAt` | When the pass that measured it began, an ISO 8601 time in UTC | never |
+| `health.reachable` | Whether the host answered; always `true` for this Mac | never |
+| `health.level` | `healthy`, `warning` or `critical`: the color of the host's dot in the app's Host Health popover, whose pill shows the worst level of all hosts | never |
+| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's last reading of it, or since the host started when the app has no earlier reading to compare with, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
+| `health.memoryUsagePercent` | The share of its memory in use, from 0 to 100 | the same |
+| `health.diskAvailableBytes`, `health.diskTotalBytes` | The available bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB. On this Mac the available bytes include space the system can free on demand, so they can be more than `df` reports | the same |
+| `health.latencyMilliseconds` | The round trip of one line over ssh, or the time the whole command took when that could not be timed, in steps of 5 ms | this Mac; it did not answer |
+| `loadAverage` | This Mac's load averages over 1, 5 and 15 minutes, as the system reports them | another host; the number could not be read |
+| `swapUsedBytes` | The swap this Mac uses, in bytes | the same |
+
+The two counts are made when the document is asked for, from the `host` and the `parked`
+that `list-status --json` prints for each session, so the two documents agree. A session
+whose saved host matches none in the list keeps the id saved for it as its `host`. That is
+no listed host's id, so the session is counted under no host, and the counts can add up to
+fewer than there are sessions.
+
+`health` is as old as its `measuredAt` says. The app measures every host in one pass, this
+Mac at once and each other host by one command over ssh, about every 30 seconds, and
+`measuredAt` is when the pass began: every host was asked at or after it. That is
+normally well under a minute ago. It is longer when the app's timer is late, as after the
+Mac slept, and the app does not expire a measurement: read the time and judge. A host has
+no `health` until a pass that began with it in the list has ended. One that did not answer
+has a `health` with `reachable` as `false`, `level` as `critical` and no number. The
+thresholds behind `level` are the app's and may change.
+
+`loadAverage` and `swapUsedBytes` are read at the moment of the answer, so `measuredAt`
+dates only `health`. The app does not measure them on another host.
+
+As with `list-status --json`: a key with no value is left out and none is `null`; keys may
+be added later and none is removed or changes its meaning; if the app's saved workspace
+state is unavailable, the command prints no document and exits non-zero, since its counts
+could not be trusted; and an app from before it learned the flag prints the list instead.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to
