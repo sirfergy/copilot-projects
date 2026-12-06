@@ -6,6 +6,8 @@ public struct RemoteSessionAttention: Codable, Equatable, Sendable {
         case waiting
         /// The latest request failed. Seeing it doesn't clear it; the next request does.
         case failed
+        /// The session left the user a line with `ask-user`, and the line still stands.
+        case asks
         /// Copilot finished while the user was away, and the session is idle.
         case ready
         /// An unseen notification, or the user marked the session unread.
@@ -14,7 +16,7 @@ public struct RemoteSessionAttention: Codable, Equatable, Sendable {
         public var rank: Int {
             switch self {
             case .waiting: 0
-            case .failed: 1
+            case .failed, .asks: 1
             case .ready, .unread: 2
             }
         }

@@ -139,6 +139,8 @@ final class ListStatusJSONTests: XCTestCase {
 
     func testTheDocumentHoldsEachSessionsFactsAndLeavesOutWhatTheAppDoesNotKnow() throws {
         try startFleet()
+        // One session left the user a line with `ask-user`.
+        model.projects[0].sessions[3].ask = "Pick the rollout: a flag or a ramp"
 
         let response = model.handle(request("list-status", action: "json"))
         XCTAssertTrue(response.ok)
@@ -177,7 +179,8 @@ final class ListStatusJSONTests: XCTestCase {
         // A parked session, and one whose Copilot is gone, carry nothing a tracker says.
         XCTAssertEqual(facts("parked"), [
             "id": "parked", "title": "Parked", "project": fleet, "host": "local", "status": "idle",
-            "parked": "parked", "unread": false, "pullRequests": [String](), "copilotSessionId": owner(4),
+            "parked": "parked", "ask": "Pick the rollout: a flag or a ramp", "unread": false,
+            "pullRequests": [String](), "copilotSessionId": owner(4),
         ] as NSDictionary)
         XCTAssertEqual(facts("gone"), [
             "id": "gone", "title": "Gone", "project": fleet, "host": "local", "status": "idle",

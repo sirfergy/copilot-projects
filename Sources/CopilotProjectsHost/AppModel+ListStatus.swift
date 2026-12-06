@@ -18,6 +18,7 @@ extension AppModel {
         let host: String
         let status: String
         let parked: String?
+        let ask: String?
         let unread: Bool
         let pullRequests: [String]
         // What GitHub last said of each of them, in its word: absent while the app knows the state of none.
@@ -101,6 +102,7 @@ extension AppModel {
                     host: placement.host,
                     status: session.status.rawValue,
                     parked: placement.parked,
+                    ask: session.ask,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
                     pullRequestStates: states.isEmpty ? nil : states,

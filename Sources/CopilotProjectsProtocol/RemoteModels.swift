@@ -297,6 +297,8 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
     public let unreadMarker: String?
     /// What the session needs from the user, absent when nothing. Older hosts omit it.
     public let attention: RemoteSessionAttention?
+    /// The line the session left the user with `ask-user`, while it stands. Older hosts omit it.
+    public let ask: String?
     /// Ending the session would stop work or drop a pending question, so ask first.
     /// Hosts always send it; older hosts omit it, and then a client asks.
     public let needsEndConfirmation: Bool?
@@ -349,6 +351,7 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         markedUnread: Bool? = nil,
         unreadMarker: String? = nil,
         attention: RemoteSessionAttention? = nil,
+        ask: String? = nil,
         needsEndConfirmation: Bool? = nil,
         hostId: String? = nil,
         hostDisplayName: String? = nil,
@@ -383,6 +386,7 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         self.markedUnread = markedUnread
         self.unreadMarker = unreadMarker
         self.attention = attention
+        self.ask = ask
         self.needsEndConfirmation = needsEndConfirmation
         self.hostId = hostId
         self.hostDisplayName = hostDisplayName

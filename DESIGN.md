@@ -221,7 +221,7 @@ capsules, window buttons, menus, and drag indicators keep their own geometry.
 ## Components
 
 **Session browser:** vertically stacked, two-line names with explicit Running,
-Waiting for input, Request failed, Finished, or Idle states. A failed latest
+Waiting for input, Request failed, Asks you, Finished, or Idle states. A failed latest
 request shows a native red exclamation in the state slot (its help names the
 CLI's message), and the transcript drawer marks that turn with a red **Failed**
 capsule and a closing **Request failed** note in a red-tinted box, whose menu
@@ -236,7 +236,7 @@ and session-ending safeguards remain.
 **Project navigation and creation:** native sidebar List with a stable compact
 activity line. `ViewThatFits` shows activity symbols and counts when they fit,
 then the same without the parked symbol and its count,
-otherwise the first active status in waiting/failed/running/background/scheduled/parked
+otherwise the first active status in waiting/failed/asking/running/background/scheduled/parked
 priority order. Sessions whose latest request failed count behind the session
 row's red exclamation. Tooltips and accessibility labels retain all active counts;
 project names have full-name tooltips. Names, counts, and idle labels inherit
