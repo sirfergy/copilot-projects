@@ -1812,6 +1812,11 @@ extension AppModel {
         )
     }
 
+    /// The transcript composer's own actions: the Mac's send path, with a message marked as the user's.
+    func performComposerAction(sessionId: String, action: RemoteSessionAction, expectedConversationEpoch: String?) async -> RemoteWorkflowActionResult {
+        await performLocalSessionAction(sessionId: sessionId, action: action, expectedConversationEpoch: expectedConversationEpoch, fromUser: true)
+    }
+
     func performLocalSessionAction(
         sessionId: String,
         action: RemoteSessionAction,

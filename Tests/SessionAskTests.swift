@@ -382,6 +382,14 @@ final class SessionAskTests: XCTestCase {
         XCTAssertFalse(row(session) == row(other))
         XCTAssertEqual(row(other).accessibilityStatus(nowMilliseconds: 0), "Idle, Autopilot")
 
+        // The mark adds orange to the row, and the line's text, in the label's colour, adds none:
+        // the orange does not grow with the line.
+        var short = session
+        short.ask = "W"
+        let mark = try orangePixels(row(short).frame(width: 220))
+        XCTAssertGreaterThan(mark, try orangePixels(row(other).frame(width: 220)) + 10)
+        XCTAssertEqual(try orangePixels(row(session).frame(width: 220)), mark)
+
         // The line is drawn under the name, so the row is a line taller.
         func height(_ session: Session) -> CGFloat {
             NSHostingView(rootView: row(session).frame(width: 220)).fittingSize.height
@@ -448,24 +456,24 @@ final class SessionAskTests: XCTestCase {
         // The row is drawn again when a session of the project asks, with the ask's mark where
         // it said "idle".
         XCTAssertNotEqual(ProjectRow(project: idle), ProjectRow(project: project([asking])))
-        func orangePixels(_ project: Project) throws -> Int {
-            let renderer = ImageRenderer(
-                content: ProjectRow(project: project).frame(width: 176).background(Color.white)
-                    .environment(\.colorScheme, .light))
-            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
-            var count = 0
-            for x in 0..<bitmap.pixelsWide {
-                for y in 0..<bitmap.pixelsHigh {
-                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                    if color.redComponent > 0.8, (0.35...0.75).contains(color.greenComponent), color.blueComponent < 0.35 {
-                        count += 1
-                    }
+        XCTAssertEqual(try orangePixels(ProjectRow(project: idle).frame(width: 176)), 0)
+        XCTAssertGreaterThan(try orangePixels(ProjectRow(project: project([asking])).frame(width: 176)), 10)
+    }
+
+    /// How much of a view is drawn in the orange of an ask's mark, in the light appearance.
+    private func orangePixels(_ view: some View) throws -> Int {
+        let renderer = ImageRenderer(content: view.background(Color.white).environment(\.colorScheme, .light))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        var count = 0
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if color.redComponent > 0.8, (0.35...0.75).contains(color.greenComponent), color.blueComponent < 0.35 {
+                    count += 1
                 }
             }
-            return count
         }
-        XCTAssertEqual(try orangePixels(idle), 0)
-        XCTAssertGreaterThan(try orangePixels(project([asking])), 10)
+        return count
     }
 
     func testAChildThatAsksShowsOnItsOwnRowUnderACollapsedParent() throws {
@@ -537,13 +545,12 @@ final class SessionAskTests: XCTestCase {
         let f = try Fixture()
         defer { f.close() }
         let bridge: any SessionHost = RemoteModelBridge(model: f.model)
-        // A send that its caller marks as the user's, and one that is not marked. The view that
-        // marks the composer's sends is not driven here.
-        func local(_ action: RemoteSessionAction, fromUser: Bool) -> Task<RemoteWorkflowActionResult, Never> {
+        // The composer's own send, which marks a message as the user's, and the path it shares
+        // with the app's other callers, which mark nothing.
+        func local(_ action: RemoteSessionAction, fromComposer: Bool) -> Task<RemoteWorkflowActionResult, Never> {
             Task {
-                fromUser
-                    ? await f.model.performLocalSessionAction(
-                        sessionId: f.id, action: action, pollInterval: .milliseconds(10), fromUser: true)
+                fromComposer
+                    ? await f.model.performComposerAction(sessionId: f.id, action: action, expectedConversationEpoch: nil)
                     : await f.model.performLocalSessionAction(
                         sessionId: f.id, action: action, pollInterval: .milliseconds(10))
             }
@@ -552,12 +559,12 @@ final class SessionAskTests: XCTestCase {
         // Not marked: the app hands the message over, and the ask stands.
         try f.heartbeat()
         f.askUser("Pick the rollout: a flag or a ramp")
-        try await f.handedOver(then: local(send, fromUser: false))
+        try await f.handedOver(then: local(send, fromComposer: false))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // Marked as the user's, and not a message.
+        // From the composer, and not a message.
         try f.heartbeat()
-        try await f.handedOver("session-abort", then: local(RemoteSessionAction(kind: .abort), fromUser: true))
+        try await f.handedOver("session-abort", then: local(RemoteSessionAction(kind: .abort), fromComposer: true))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
         // A message from a client connected through remote access.
@@ -573,9 +580,9 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: f.file("session-send.json").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // A message marked as the user's: cleared as the app accepts it.
+        // A message from the composer: cleared as the app accepts it.
         try f.heartbeat()
-        try await f.handedOver(then: local(send, fromUser: true))
+        try await f.handedOver(then: local(send, fromComposer: true))
         XCTAssertNil(f.session().ask)
 
         // One the app does not accept: the tracker's folder takes no file.
@@ -583,7 +590,7 @@ final class SessionAskTests: XCTestCase {
         f.askUser("Which name")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.sessions.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.sessions.path) }
-        let refused = await local(send, fromUser: true).value
+        let refused = await local(send, fromComposer: true).value
         XCTAssertEqual(refused.state, .rejected)
         XCTAssertEqual(f.session().ask, "Which name")
     }

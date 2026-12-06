@@ -1102,13 +1102,12 @@ struct DetailView: View {
                     workingModelProvider: { model.sessionWorkingModel(sessionId: sessionId) },
                     promptComposer: composer,
                     onAction: { action in
-                        await model.performLocalSessionAction(
+                        await model.performComposerAction(
                             sessionId: sessionId,
                             action: action,
                             expectedConversationEpoch: (action.kind == .send && action.attachmentIds?.isEmpty == false)
                                 ? (composer.attachedEpoch ?? operation.conversationEpoch)
-                                : operation.conversationEpoch,
-                            fromUser: true
+                                : operation.conversationEpoch
                         )
                     },
                     onAnswerUserInput: { answer in
@@ -1951,9 +1950,9 @@ struct SessionRow: View, Equatable {
                             .lineLimit(2)
                             .help(session.title)
                         if let ask = session.ask {
-                            Label(ask, systemImage: "person.fill.questionmark")
+                            // Orange is the mark's alone: as text it could not be read on the light sidebar.
+                            Label { Text(ask) } icon: { Image(systemName: "person.fill.questionmark").foregroundStyle(.orange) }
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
                                 .lineLimit(1)
                                 .help("Asks you: \(ask)")
                         }
