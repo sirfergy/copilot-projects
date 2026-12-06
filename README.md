@@ -633,7 +633,7 @@ JSON, `{"hosts":[…]}`, with the health the app holds of each and the sessions 
 | `health.measuredAt` | When the pass that measured it began, an ISO 8601 time in UTC | never |
 | `health.reachable` | Whether the host answered; always `true` for this Mac | never |
 | `health.level` | `healthy`, `warning` or `critical`: the color of the host's dot in the app's Host Health popover, whose pill shows the worst level of all hosts | never |
-| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100 | it did not answer, or the number could not be read |
+| `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's measurement before, or since the host started at its first measurement, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
 | `health.memoryUsagePercent` | The share of its memory in use, from 0 to 100 | the same |
 | `health.diskAvailableBytes`, `health.diskTotalBytes` | The free bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB | the same |
 | `health.latencyMilliseconds` | The round trip of one line over ssh, or the time the whole command took when that could not be timed, in steps of 5 ms | this Mac; it did not answer |

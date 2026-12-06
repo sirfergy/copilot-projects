@@ -54,10 +54,11 @@ extension AppModel {
         let swapUsedBytes: UInt64?
     }
 
-    /// The `host` and the `parked` that `list-status --json` prints for a session. `list-hosts --json` counts a
-    /// host's sessions by them, so the two documents cannot disagree.
-    private func placement(of session: Session) -> (host: String, parked: String?) {
-        (resolvedRemoteHost(for: session)?.id ?? RemoteHostInfo.localId, session.parked?.state.rawValue)
+    /// The `host` and the `parked` that `list-status --json` prints for a session, by the list of hosts its caller
+    /// read once. `list-hosts --json` counts a host's sessions by them and `session-host` prints the host, so all
+    /// three place a session by one rule.
+    func placement(of session: Session, in hosts: [RemoteHostInfo]) -> (host: String, parked: String?) {
+        (resolvedRemoteHost(for: session, in: hosts)?.id ?? RemoteHostInfo.localId, session.parked?.state.rawValue)
     }
 
     /// `list-status --json`: every session in the table's order, with the facts the app holds of it at `now`.
@@ -67,6 +68,7 @@ extension AppModel {
         guard stateLoadFailure == nil else {
             return Self.controlResponse(for: AutomationSessionCloseResult.unavailable)
         }
+        let hosts = availableHosts
         let sessions = projects.flatMap { project in
             let parents = project.effectiveParentSessionIdsBySessionId()
             return project.sessions.map { session in
@@ -88,7 +90,7 @@ extension AppModel {
                     }
                     return inputs.map(\.requestedAt) + forms.map(\.requestedAt)
                 }
-                let placement = placement(of: session)
+                let placement = placement(of: session, in: hosts)
                 return SessionFacts(
                     id: session.id,
                     title: session.title,
@@ -136,9 +138,10 @@ extension AppModel {
         guard stateLoadFailure == nil else {
             return Self.controlResponse(for: AutomationSessionCloseResult.unavailable)
         }
-        let placements = projects.flatMap(\.sessions).map(placement(of:))
+        let hosts = availableHosts
+        let placements = projects.flatMap(\.sessions).map { placement(of: $0, in: hosts) }
         let measuredAt = hostHealthMeasuredAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let hosts = availableHosts.map { host in
+        let facts = hosts.map { host in
             let sessions = placements.filter { $0.host == host.id }
             return HostFacts(
                 id: host.id, name: host.displayName, local: host.isLocal,
@@ -152,6 +155,6 @@ extension AppModel {
                 },
                 loadAverage: host.isLocal ? load.average : nil, swapUsedBytes: host.isLocal ? load.swapUsedBytes : nil)
         }
-        return Self.sortedJSON(["hosts": hosts]).map { .success($0) } ?? .failure("could not encode the hosts")
+        return Self.sortedJSON(["hosts": facts]).map { .success($0) } ?? .failure("could not encode the hosts")
     }
 }

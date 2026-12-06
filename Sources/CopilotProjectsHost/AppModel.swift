@@ -335,7 +335,7 @@ final class AppModel: ObservableObject {
             }
             let project = self.projects[loc.p]
             // The host its terminal is launched on: a session keeps it when its project's default changes.
-            let host = self.resolvedRemoteHost(for: project.sessions[loc.s])?.id ?? RemoteHostInfo.localId
+            let host = self.placement(of: project.sessions[loc.s], in: self.availableHosts).host
             let saved = self.effectiveHostId(forProjectId: project.id)
             return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
         },
