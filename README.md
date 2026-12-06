@@ -1043,6 +1043,20 @@ with a different prompt, session or `--steer` exits 3.
 An app left running from before it learned `--steer` ignores it and queues the
 prompt, so restart the app after updating.
 
+When the app cannot tell whether Copilot took the prompt, the command exits 1 and says:
+
+```text
+Could not confirm whether Copilot received the prompt. Inspect the terminal before trying again.
+```
+
+The prompt may have arrived. A script that then sends it as a new request, under
+another `--request-id` or with none, sends it twice if it did. Run the same command
+again with the same `--request-id` instead: for a request the app remembers it sends
+nothing more, and answers with what the session's tracker has recorded of that request
+since. So a script that may have to ask again gives every prompt a `--request-id` of
+its own. If the answer is the same again, read the session before you send the prompt
+anew.
+
 A prompt sent from inside a session's terminal reaches the other session under one
 line that the app puts before it, which says who sent it and when:
 
