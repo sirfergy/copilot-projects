@@ -635,7 +635,7 @@ JSON, `{"hosts":[…]}`, with the health the app holds of each and the sessions 
 | `health.level` | `healthy`, `warning` or `critical`: the color of the host's dot in the app's Host Health popover, whose pill shows the worst level of all hosts | never |
 | `health.cpuUsagePercent` | The share of its processors in use, from 0 to 100: on this Mac and on a Linux host since the app's last reading of it, or since the host started when the app has no earlier reading to compare with, and on another Mac as `ps` reports it | it did not answer, or the number could not be read |
 | `health.memoryUsagePercent` | The share of its memory in use, from 0 to 100 | the same |
-| `health.diskAvailableBytes`, `health.diskTotalBytes` | The available bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB. On this Mac they include space the system can free on demand, so they can be more than `df` reports | the same |
+| `health.diskAvailableBytes`, `health.diskTotalBytes` | The available bytes and the size of the volume of your home directory on this Mac, and of the directory an ssh login starts in on another host, in steps of 100 MB. On this Mac the available bytes include space the system can free on demand, so they can be more than `df` reports | the same |
 | `health.latencyMilliseconds` | The round trip of one line over ssh, or the time the whole command took when that could not be timed, in steps of 5 ms | this Mac; it did not answer |
 | `loadAverage` | This Mac's load averages over 1, 5 and 15 minutes, as the system reports them | another host; the number could not be read |
 | `swapUsedBytes` | The swap this Mac uses, in bytes | the same |
@@ -659,9 +659,9 @@ thresholds behind `level` are the app's and may change.
 dates only `health`. The app does not measure them on another host.
 
 As with `list-status --json`: a key with no value is left out and none is `null`; keys may
-be added later and none is removed or changes its meaning; if the app could not load its
-saved workspace, the command prints no document and exits non-zero, since every count would
-read `0`; and an app from before it learned the flag prints the list instead.
+be added later and none is removed or changes its meaning; if the app's saved workspace
+state is unavailable, the command prints no document and exits non-zero, since its counts
+could not be trusted; and an app from before it learned the flag prints the list instead.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to
