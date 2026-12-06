@@ -823,6 +823,34 @@ with a different prompt, session or `--steer` exits 3.
 An app left running from before it learned `--steer` ignores it and queues the
 prompt, so restart the app after updating.
 
+A prompt sent from inside a session's terminal reaches the other session under one
+line that the app puts before it, which says who sent it and when:
+
+```text
+[from your parent, session 6F9619FF-8B86-D011-B42D-00C04FC964FF at 2026-03-01T14:05:09-08:00: Ship the importer - GitHub Copilot]
+```
+
+So write neither a sender nor a time into such a prompt. The id is the sender's
+whole id, which a reply passes to `--session`. `your parent, ` or `your child, `
+stands before `session` when the sender is the receiver's parent or its child, and
+nothing otherwise. The time is the Mac's clock when the app hands the prompt to the
+receiver's tracker, as local time with its offset from UTC. The title is the
+sender's as `list-status` prints it, with control characters and line breaks made
+spaces, and cut to 80 bytes with `…` after it when it is longer. The line and the
+prompt share the 8,192 bytes a prompt may have, and a prompt that leaves the line no
+room is sent without it: with the app's own session ids the line has at most 178
+bytes, so a prompt of up to 8,000 bytes always has room. Replaying a `--request-id`
+adds no second line.
+
+The sender is the session that `COPILOT_PROJECTS_SESSION` names, which the app sets
+in each session's terminal. A session that sends itself a prompt is named as any
+other sender, with no words before `session`. A prompt sent from outside any
+session, or under a value the app has no session for, gets no line, and
+`env -u COPILOT_PROJECTS_SESSION copilot-projects send-session-prompt …` sends one
+without it from inside a session. The line is no proof of who sent a prompt: any
+program can set that variable or write such a line itself, and a prompt without the
+line is not thereby the user's own.
+
 To see the prompts a session's Copilot has not started yet, and to send one now or take
 it back, use `queued-prompts`:
 

@@ -934,6 +934,142 @@ final class PullRequestsHostCommandTests: XCTestCase {
             XCTAssertEqual(send(steerId, project: nil, session: "a1", prompt: "Rebase first").code, "conflict")
         }
     }
+
+    func testAPromptSentFromInsideASessionIsHandedOverUnderOneLineNamingItsSenderAndTheTime() throws {
+        let long = String(repeating: "a", count: 78)
+        try withHost(projects: { root in
+            let cwd = root.path
+            return [
+                Project(id: "A", name: "Features", cwd: cwd, sessions: [
+                    Session(id: "parent", title: "Ship it - GitHub Copilot", cwd: cwd),
+                    Session(id: "child", title: "Fix\tthe \u{1B}[31mbuild\r\n now\u{2028}", cwd: cwd,
+                            parentSessionId: "parent"),
+                    Session(id: "other", title: long + "aé tail", cwd: cwd),
+                    Session(id: "exact", title: long + "é", cwd: cwd),
+                ], selectedSessionId: "parent"),
+                Project(id: "B", name: "Ops", cwd: cwd, sessions: [Session(id: "far", title: "\n", cwd: cwd)],
+                        selectedSessionId: "far"),
+            ]
+        }) { host in
+            struct Handoff: Decodable { let action: RemoteSessionAction }
+            @MainActor func slot(_ receiver: String) -> URL {
+                host.root.appendingPathComponent("\(receiver).session-send.json")
+            }
+            /// Sends as the control socket does, to a receiver whose tracker takes a prompt now.
+            @MainActor func send(
+                _ prompt: String, to receiver: String, from sender: String?,
+                mode: RemotePromptMode? = nil, id: String = UUID().uuidString
+            ) throws -> ControlResponse {
+                let now = Date()
+                try Data("0f1e2d3c-4b5a-4000-8000-000000000077\n".utf8)
+                    .write(to: host.root.appendingPathComponent("\(receiver).copilot-session"))
+                try JSONEncoder().encode(AgentActivitySnapshot(
+                    schemaVersion: 1, updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
+                    foregroundTurnActive: false, scheduledTurnActive: false, activeSubagents: [], schedules: [],
+                    idleGeneration: 0, lastIdleAborted: false, lastIdleTurnKind: nil, error: nil,
+                    copilotSessionId: "0f1e2d3c-4b5a-4000-8000-000000000077", conversationEpoch: "epoch-1",
+                    operationReceiptVersion: 1, operationReceipts: [],
+                    workflow: RemoteSessionWorkflow(
+                        observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
+                        capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true, limitsKnown: true
+                    )
+                )).write(to: host.root.appendingPathComponent("\(receiver).agent-activity.json"))
+                var request = request("send-session-prompt", session: receiver, requestId: id, prompt: prompt)
+                request.senderSessionId = sender
+                request.promptMode = mode
+                return host.model.handle(request)
+            }
+            /// The prompt a send hands the receiver's tracker. The slot is freed after, as the tracker frees it.
+            @MainActor func handed(
+                _ prompt: String, to receiver: String, from sender: String?, mode: RemotePromptMode? = nil
+            ) throws -> String {
+                let response = try send(prompt, to: receiver, from: sender, mode: mode)
+                XCTAssertEqual(response.code, "queued", response.error ?? "")
+                defer { try? FileManager.default.removeItem(at: slot(receiver)) }
+                let action = try JSONDecoder().decode(Handoff.self, from: Data(contentsOf: slot(receiver))).action
+                XCTAssertEqual(action.mode, mode ?? .enqueue)
+                return try XCTUnwrap(action.prompt)
+            }
+            /// The line for each second from `start` to now: the app's clock, local time with its offset.
+            func lines(_ who: String, _ title: String, since start: Date) -> [String] {
+                func two(_ number: Int?) -> String { String(String(100 + number!).suffix(2)) }
+                return (Int(start.timeIntervalSince1970)...Int(Date().timeIntervalSince1970)).map { second in
+                    let date = Date(timeIntervalSince1970: TimeInterval(second))
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = .current
+                    let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+                    let offset = TimeZone.current.secondsFromGMT(for: date)
+                    let zone = offset == 0 ? "Z"
+                        : (offset < 0 ? "-" : "+") + two(abs(offset) / 3_600) + ":" + two(abs(offset) % 3_600 / 60)
+                    let time = "\(c.year!)-\(two(c.month))-\(two(c.day))T\(two(c.hour)):\(two(c.minute)):\(two(c.second))"
+                    return "[from \(who) at \(time)\(zone): \(title)]"
+                }
+            }
+            @MainActor func assertHanded(
+                _ prompt: String, to receiver: String, from sender: String, mode: RemotePromptMode? = nil,
+                as who: String, _ title: String, line: UInt = #line
+            ) throws {
+                let start = Date()
+                let got = try handed(prompt, to: receiver, from: sender, mode: mode)
+                XCTAssertTrue(
+                    lines(who, title, since: start).contains { got == $0 + "\n" + prompt }, got, line: line)
+            }
+
+            // A child to its parent and a parent to its child, queued and steered. The title is as the app
+            // holds it, with what would break the line made spaces.
+            try assertHanded(
+                "Round 1 is clean.\nNo reply needed.", to: "parent", from: "child",
+                as: "your child, session child", "Fix the [31mbuild now")
+            try assertHanded(
+                "Rebase first", to: "child", from: "parent", mode: .immediate,
+                as: "your parent, session parent", "Ship it - GitHub Copilot")
+            // Any other two sessions, in one project or two, get the plain form, and so does a session that
+            // sends itself a prompt.
+            try assertHanded("Hello", to: "child", from: "exact", as: "session exact", long + "é")
+            try assertHanded("Hello", to: "parent", from: "far", as: "session far", "")
+            try assertHanded("Wake up", to: "parent", from: "parent", as: "session parent", "Ship it - GitHub Copilot")
+            // A title of over 80 bytes is cut before the character that passes them, and marked.
+            try assertHanded("Hello", to: "parent", from: "other", as: "session other", long + "a…")
+
+            // A prompt from outside any session, and one that names a session the app does not have, go bare.
+            XCTAssertEqual(try handed("Wake up", to: "parent", from: nil), "Wake up")
+            XCTAssertEqual(try handed("Wake up", to: "parent", from: "nobody"), "Wake up")
+
+            // The line and the prompt share the 8,192 bytes of a prompt. A prompt that leaves no room goes bare.
+            let line = try XCTUnwrap(try handed("x", to: "parent", from: "child").split(separator: "\n").first)
+            let room = SessionInputValidation.maximumPromptBytes - line.utf8.count - 1
+            let fits = try handed(String(repeating: "x", count: room), to: "parent", from: "child")
+            XCTAssertEqual(fits.utf8.count, SessionInputValidation.maximumPromptBytes)
+            XCTAssertTrue(fits.hasPrefix("[from your child, session child at "), String(fits.prefix(80)))
+            for size in [room + 1, SessionInputValidation.maximumPromptBytes] {
+                let prompt = String(repeating: "x", count: size)
+                XCTAssertEqual(try handed(prompt, to: "parent", from: "child"), prompt, "\(size) bytes")
+            }
+
+            // A send that is refused hands nothing over, and the same request sent again is handed over once.
+            // A replay at a later time answers how the first ended and leaves what was handed over as it is.
+            let id = UUID()
+            host.model.setStatus(.waiting, sessionId: "parent")
+            XCTAssertEqual(try send("Go on", to: "parent", from: "child", id: id.uuidString).code, "busy")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: slot("parent").path))
+            host.model.setStatus(.idle, sessionId: "parent")
+            let start = Date()
+            XCTAssertEqual(try send("Go on", to: "parent", from: "child", id: id.uuidString).code, "queued")
+            let first = try Data(contentsOf: slot("parent"))
+            let once = try XCTUnwrap(JSONDecoder().decode(Handoff.self, from: first).action.prompt)
+            XCTAssertTrue(lines("your child, session child", "Fix the [31mbuild now", since: start)
+                .contains { once == $0 + "\nGo on" }, once)
+            for model in [host.model, host.restart()] {
+                let replay = model.sendPullRequestsSessionPrompt(
+                    requestId: id, projectId: nil, sessionId: "parent", prompt: "Go on",
+                    senderSessionId: "child", now: Date().addingTimeInterval(3))
+                XCTAssertEqual(replay.code, "queued", replay.error ?? "")
+                XCTAssertEqual(try Data(contentsOf: slot("parent")), first)
+            }
+            // The request id is bound to the sender's own prompt, whoever sends it.
+            XCTAssertEqual(try send("Go on", to: "parent", from: nil, id: id.uuidString).code, "queued")
+        }
+    }
 }
 
 extension PullRequestsHostCommandTests {

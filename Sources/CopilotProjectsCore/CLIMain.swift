@@ -421,6 +421,7 @@ public enum CLIMain {
         req.projectId = parsed.flags["project"]
         req.requestId = requestId.uuidString
         req.prompt = prompt
+        req.senderSessionId = Env.sessionId(environment)
         if parsed.flags["steer"] != nil { req.promptMode = .immediate }
         return sendAutomationRequest(req, environment: environment)
     }

@@ -481,6 +481,10 @@ def send_session_prompt(
         payload["projectId"] = project_id.strip()
     if steer:
         payload["promptMode"] = "immediate"
+    # The app names the session this runs in, and the time, in a first line before the prompt.
+    sender_session_id = os.environ.get("COPILOT_PROJECTS_SESSION", "").strip()
+    if sender_session_id:
+        payload["senderSessionId"] = sender_session_id
 
     socket_path = socket_path or control_socket_path()  # one socket for every request below
     def dispatch(req: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
