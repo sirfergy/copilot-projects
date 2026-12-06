@@ -54,11 +54,6 @@ final class QuestionAgeTests: XCTestCase {
         return try XCTUnwrap(renderer.nsImage?.tiffRepresentation)
     }
 
-    /// How wide a row is laid out in a session list `list` points wide, which offers it that less its padding.
-    private func width(_ row: SessionRow, inAListOf list: CGFloat) -> CGFloat {
-        NSHostingController(rootView: row).sizeThatFits(in: NSSize(width: list - 20, height: 10_000)).width
-    }
-
     // MARK: - the time
 
     func testTheQuestionTimeIsTheEarliestOfTheQuestionsAndTheFormsASessionWaitsOn() {
@@ -144,9 +139,8 @@ final class QuestionAgeTests: XCTestCase {
         XCTAssertTrue(row(running) == row(plain))
     }
 
-    /// In the line of marks, where a running row draws its turn's time, the age pushed a waiting child with a
-    /// memory mark and an unread mark 25 points past the edge of a list 224 points wide. On the name's line the
-    /// name gives it the room.
+    /// In the line of marks, where a running row draws its turn's time, the age would take room from the marks
+    /// and wrap them sooner. On the name's line the name gives it the room.
     func testTheAgeIsDrawnOnEveryWaitingRowAndLeavesTheRowAsWideAsItWas() throws {
         typealias Change = (inout Session) -> Void
         typealias Marks = (name: String, apply: [Change])

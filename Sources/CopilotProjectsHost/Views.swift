@@ -1885,6 +1885,59 @@ struct PullRequestBadge: View, Equatable {
     }
 }
 
+/// A line of a session row's marks or of its pills. A stack could not make them narrower than they are
+/// together, so a row that held more than its list had room for was laid out wider than the list and cut at
+/// both ends: its state at the left and its close button at the right. Here an item that does not fit beside
+/// the ones before it starts another line. One that is alone wider than the line is offered the line's width,
+/// which cuts a host's long name short and does nothing for an item of a fixed width.
+struct WrappingLine: Layout {
+    /// Between one item and the next on a line.
+    var spacing: CGFloat
+    /// Between one line and the next: what a row leaves between its own lines.
+    private static let lineSpacing: CGFloat = 5
+
+    private typealias Line = (items: [(subview: LayoutSubview, size: CGSize)], size: CGSize)
+
+    private func lines(of subviews: Subviews, in width: CGFloat?) -> [Line] {
+        var lines: [Line] = []
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if let last = lines.indices.last, lines[last].size.width + spacing + size.width <= width ?? .infinity {
+                lines[last].items.append((subview, size))
+                lines[last].size.width += spacing + size.width
+                lines[last].size.height = max(lines[last].size.height, size.height)
+            } else {
+                lines.append(([(subview, size)], size))
+            }
+        }
+        return lines
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let laid = lines(of: subviews, in: proposal.width)
+        return CGSize(
+            width: laid.map(\.size.width).max() ?? 0,
+            height: laid.map(\.size.height).reduce(0, +) + Self.lineSpacing * CGFloat(max(laid.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        // The lines that were measured: an item of fixed width that is wider than the line makes the bounds
+        // wider than the width it was offered, and breaking at them puts later items on lines not measured.
+        for line in lines(of: subviews, in: proposal.width) {
+            var x = bounds.minX
+            for item in line.items {
+                // In the middle of its line's height, as a stack places it.
+                item.subview.place(
+                    at: CGPoint(x: x, y: y + (line.size.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += line.size.height + Self.lineSpacing
+        }
+    }
+}
+
 struct SessionRow: View, Equatable {
     let session: Session
     var hostDisplayName: String? = nil
@@ -2032,7 +2085,7 @@ struct SessionRow: View, Equatable {
                                 .lineLimit(2)
                                 .help(session.title)
                             // The name gives the age its room, so the age makes no row wider. In the line of
-                            // marks it pushed a row with two marks past the edge of a list 224 points wide.
+                            // marks it would take room from the marks and wrap them sooner.
                             if let questionAskedAt = session.questionAskedAtMilliseconds {
                                 Spacer(minLength: 6)
                                 QuestionAgeLabel(askedAtMilliseconds: questionAskedAt)
@@ -2060,7 +2113,7 @@ struct SessionRow: View, Equatable {
                             || !session.schedules.isEmpty
                             || session.inAutopilot
                             || showsUnreadIndicator {
-                            HStack(spacing: 6) {
+                            WrappingLine(spacing: 6) {
                                 if showsRunningElapsed,
                                    let startedAt = session.effectiveRunningStartedAtMilliseconds {
                                     RunningElapsedLabel(startedAtMilliseconds: startedAt)
@@ -2098,7 +2151,7 @@ struct SessionRow: View, Equatable {
                         let prKeys = drawnPullRequestKeys
                         let hostLabel = (hostDisplayName ?? session.hostId).flatMap { $0.isEmpty ? nil : $0 }
                         if hostLabel != nil || !prKeys.isEmpty {
-                            HStack(spacing: 5) {
+                            WrappingLine(spacing: 5) {
                                 if let hostLabel {
                                     HostBadge(name: hostLabel)
                                 }

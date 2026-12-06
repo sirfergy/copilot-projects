@@ -159,6 +159,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
   `ask-user`, a line that says how many prompts are queued for a session, and native
   notifications help you find the session that needs you. Pending
   questions keep the waiting indicator visible even while other activity continues.
+  Marks and pills that do not fit on their line go on to another, so a row grows taller
+  instead of wider.
 - **Session details.** Read each turn as Markdown in the
   [transcript view](#transcript-view), and see usage, background agents, and
   schedules when the connected Copilot CLI supports them.
