@@ -567,7 +567,7 @@ holds of each:
 | `parked` | `parking`, `parked`, `resuming`, or `failed` when it could not be started again | it is not parked |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
-| `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot never ran in it, or was exited there |
+| `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
 | `scheduledTurnActive` | Whether Copilot is in the turn of a scheduled prompt | no reading |
@@ -580,11 +580,11 @@ holds of each:
 | `contextTokens`, `contextTokenLimit` | The tokens in Copilot's context, and the size of that context | no reading, or Copilot has not reported them |
 
 "No reading" means the app holds nothing fresh from the session's tracker: the session is
-parked, runs no Copilot, its Copilot has stopped reporting, its tracker has lost its
-connection to Copilot, or its tracker's file does not name the Copilot recorded for the
-session. What comes from the tracker is then left out, and never printed as `0` or `false`,
-so a script can tell "none" from "not known". A key with no value is always left out; none
-is `null`.
+parked, runs no Copilot or one without its tracker, its Copilot has stopped reporting, its
+tracker has lost its connection to Copilot, or its tracker's file does not name the Copilot
+recorded for the session. What comes from the tracker is then left out, and never printed as
+`0` or `false`, so a script can tell "none" from "not known". A key with no value is always
+left out; none is `null`.
 
 A session that reads `idle` may not be done: `foregroundTurnActive`, `scheduledTurnActive`
 and `activeSubagentCount` say whether a turn is still open or subagents are running. One
