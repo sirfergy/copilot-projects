@@ -254,11 +254,9 @@ struct WindowConfigurator: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Roll-up of what every agent is doing, drawn as a trailing title-bar accessory:
-/// the running count (green), background-work sessions (purple), queued schedules
-/// (indigo), then the waiting (orange), failed (red), asking (orange), and ready (blue) counts;
-/// "all idle" when nothing is active. Clicking any active count jumps to the next
-/// session in that state across all projects.
+/// Roll-up of what every agent is doing, drawn as a trailing title-bar accessory: a count
+/// for each state that has sessions, and "all idle" when nothing is active. Clicking any
+/// active count jumps to the next session in that state across all projects.
 struct FleetStatusBar: View {
     @ObservedObject var model: AppModel
 

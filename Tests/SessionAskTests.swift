@@ -30,15 +30,14 @@ final class SessionAskTests: XCTestCase {
         /// The first session, which most tests ask from.
         var id: String { model.projects[0].sessions[0].id }
 
-        init(_ titles: [String] = ["Asking"], parentOfLast: Bool = false) throws {
+        init(_ titles: [String] = ["Asking"]) throws {
             _ = NSApplication.shared
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let sessions = root.appendingPathComponent("sessions")
             (self.root, self.sessions) = (root, sessions)
             try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
             setenv("COPILOT_PROJECTS_STATE_DIR", root.path, 1)
-            var made = titles.map { Session(title: $0, cwd: root.path) }
-            if parentOfLast { made[made.count - 1].parentSessionId = made[0].id }
+            let made = titles.map { Session(title: $0, cwd: root.path) }
             let project = Project(
                 id: "p1", name: "Alpha", cwd: root.path, sessions: made, selectedSessionId: made[0].id)
             repository = StateRepository(path: root.appendingPathComponent("state.json"))
@@ -65,13 +64,11 @@ final class SessionAskTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
 
-        func file(_ sessionId: String, _ suffix: String) -> URL {
-            sessions.appendingPathComponent("\(sessionId).\(suffix)")
+        func file(_ suffix: String) -> URL {
+            sessions.appendingPathComponent("\(id).\(suffix)")
         }
 
-        func session(_ sessionId: String? = nil) -> Session {
-            model.projects[0].sessions.first { $0.id == sessionId ?? id }!
-        }
+        func session() -> Session { model.projects[0].sessions[0] }
 
         /// Runs `ask-user` as a session's terminal does: with a line, or with `--clear`.
         @discardableResult
@@ -83,30 +80,22 @@ final class SessionAskTests: XCTestCase {
             return model.handle(request)
         }
 
-        /// Publishes a session's tracker snapshot, idle and taking a send unless `change` says
+        /// Publishes the session's tracker snapshot, idle and taking a send unless `change` says
         /// otherwise, and has the model read it. Any request the tracker was handed is gone, as
         /// when the tracker has taken it.
-        func heartbeat(_ sessionId: String? = nil, _ change: (inout AgentActivitySnapshot) -> Void = { _ in }) throws {
-            let sessionId = sessionId ?? id
-            let now = Date()
-            let milliseconds = Int64(now.timeIntervalSince1970 * 1_000)
-            var snapshot = AgentActivitySnapshot(
-                schemaVersion: 1, updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
-                foregroundTurnActive: false, scheduledTurnActive: false, activeSubagents: [], schedules: [],
-                idleGeneration: 0, lastIdleAborted: false, lastIdleTurnKind: nil, error: nil,
-                pendingPermissionRequestIds: [], copilotSessionId: sessionId,
-                conversationEpoch: "epoch-1", operationReceiptVersion: 1, operationReceipts: [],
-                workflow: RemoteSessionWorkflow(
-                    observedAtMilliseconds: milliseconds, capabilities: ["session-send", "session-abort"],
-                    sendReady: true, restartRequested: false
-                )
+        func heartbeat(_ change: (inout AgentActivitySnapshot) -> Void = { _ in }) throws {
+            var snapshot = AgentActivitySnapshot.tracker(processing: false, owner: id)
+            snapshot.conversationEpoch = "epoch-1"
+            snapshot.operationReceiptVersion = 1
+            snapshot.workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+                capabilities: ["session-send", "session-abort"], sendReady: true, restartRequested: false
             )
-            snapshot.runtimeActivity = RuntimeActivitySnapshot(processing: false, observedAtMilliseconds: milliseconds)
             change(&snapshot)
             for kind in ["session-send", "session-abort"] {
-                try? FileManager.default.removeItem(at: file(sessionId, "\(kind).json"))
+                try? FileManager.default.removeItem(at: file("\(kind).json"))
             }
-            try model.publishTracker(snapshot, sessionId: sessionId)
+            try model.publishTracker(snapshot, sessionId: id)
         }
 
         /// Waits until the app has handed an action to the session's tracker, then has the tracker
@@ -114,11 +103,11 @@ final class SessionAskTests: XCTestCase {
         func handedOver(
             _ kind: String = "session-send", then sending: Task<RemoteWorkflowActionResult, Never>
         ) async throws {
-            for _ in 0..<400 where !FileManager.default.fileExists(atPath: file(id, "\(kind).json").path) {
+            for _ in 0..<400 where !FileManager.default.fileExists(atPath: file("\(kind).json").path) {
                 try await Task.sleep(for: .milliseconds(5))
             }
-            XCTAssertTrue(FileManager.default.fileExists(atPath: file(id, "\(kind).json").path))
-            try FileManager.default.removeItem(at: file(id, "agent-activity.json"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file("\(kind).json").path))
+            try FileManager.default.removeItem(at: file("agent-activity.json"))
             _ = await sending.value
         }
     }
@@ -445,9 +434,9 @@ final class SessionAskTests: XCTestCase {
     }
 
     func testAChildThatAsksShowsOnItsOwnRowUnderACollapsedParent() throws {
-        let f = try Fixture(["Parent", "Other child", "Child"], parentOfLast: true)
+        let f = try Fixture(["Parent", "Other child", "Child"])
         defer { f.close() }
-        f.model.projects[0].sessions[1].parentSessionId = f.id
+        for child in [1, 2] { f.model.projects[0].sessions[child].parentSessionId = f.id }
         // Another session is on screen, so neither child shows for being selected.
         func shown() -> [String] { f.model.projects[0].sessionDisplayItems(expandedParentIds: []).map(\.session.title) }
         XCTAssertEqual(shown(), ["Parent"])
@@ -503,7 +492,7 @@ final class SessionAskTests: XCTestCase {
         // The turn over, and the tracker gone quiet.
         try f.heartbeat()
         XCTAssertEqual(f.session().status, .idle)
-        try FileManager.default.removeItem(at: f.file(f.id, "agent-activity.json"))
+        try FileManager.default.removeItem(at: f.file("agent-activity.json"))
         f.model.refreshAgentActivitySnapshots()
         XCTAssertNil(f.session().agentActivity)
         XCTAssertEqual(f.session().attention, .asks)
@@ -547,7 +536,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(f.model.sendPullRequestsSessionPrompt(
             requestId: UUID(), projectId: nil, sessionId: f.id, prompt: "Report: the run is green"
         ).ok)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: f.file(f.id, "session-send.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: f.file("session-send.json").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
         // The user's message from the transcript composer, typed or a quick reply: cleared as the
@@ -574,7 +563,7 @@ final class SessionAskTests: XCTestCase {
 
         // Copilot reports a restart as the same exit, and comes back idle: it would not ask again.
         f.model.sessionEnded(sessionId: f.id, copilotSessionId: f.id)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: f.file(f.id, "copilot-session").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.file("copilot-session").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
     }
 
