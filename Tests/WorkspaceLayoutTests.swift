@@ -462,14 +462,16 @@ final class WorkspaceLayoutTests: XCTestCase {
             let terminalX = terminalView.convert(terminalView.bounds, to: nil).minX
             let panes = "Projects \(projectsSplit.subviews[0].frame.width) wide, terminal from x \(terminalX)"
 
-            // The terminal shows an OSC 8 link, a bare URL, a path that does not exist (a link that
-            // a click does not open) and a path that exists (a link without a scheme) on its top
-            // row, and a link over its bottom quarter, where the drawer's controls cover it.
+            // The terminal shows an OSC 8 link, a bare URL, an OSC 8 link to a file that does not
+            // exist (a link that SwiftTerm's policy blocks) and a path that exists (a link without
+            // a scheme) on its top row, and a link over its bottom quarter, where the drawer's
+            // controls cover it.
             let grid = terminalView.terminalDimensions
             let gridSize = terminalView.getOptimalFrameSize().size
             let coveredRows = grid.rows / 4
             terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07}"
-                + " https://example.org/x /no-such-directory/file.txt /etc/hosts"
+                + " https://example.org/x \u{1b}]8;;file:///no-such-directory/file.txt\u{07}"
+                + "/no-such-directory/file.txt\u{1b}]8;;\u{07} /etc/hosts"
                 + "\u{1b}[\(grid.rows - coveredRows + 1);1H\u{1b}]8;;https://example.net/\u{07}"
                 + String(repeating: "x", count: grid.cols * coveredRows - 1) + "\u{1b}]8;;\u{07}")
             @MainActor func topRowPoint(column: CGFloat) -> NSPoint {

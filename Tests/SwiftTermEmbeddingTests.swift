@@ -438,9 +438,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         delegate.writes.removeAll()
         view.mouseDown(with: down)
         view.mouseUp(with: up)
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
-        }
+        await drainMainQueue()
         let native = delegate.writes
         XCTAssertEqual(native, [
             Array("\u{1b}[<0;\(col + 1);\(row + 1)M".utf8),
@@ -724,9 +722,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
             // A successful put proves the parser has the restored image bytes
             // in the active screen, including a freshly cleared alternate one.
             view.feed(text: "\u{1b}_Ga=p,U=1,i=8,p=9,c=1,r=1;\u{1b}\\")
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await drainMainQueue()
             let replies = delegate.writes.map { String(decoding: $0, as: UTF8.self) }
             XCTAssertEqual(replies, ["\u{1b}_Gi=8,p=9;OK\u{1b}\\"])
             XCTAssertEqual(view.kittyImageCapture.currentVersion(for: 8, placementId: 7), 321)
@@ -1123,7 +1119,6 @@ final class SwiftTermEmbeddingTests: XCTestCase {
             window.makeFirstResponder(nil)
             window.contentView = nil
         }
-
 
         container.sync(
             order: ["s1"],
