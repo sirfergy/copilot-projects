@@ -847,8 +847,9 @@ extension AppModel {
             return .failure("the session is the selected tab, has active or pending work, or is being parked; "
                 + "retry later", code: "busy")
         case .asks:
-            return .failure("the session asks the user, and closing it would drop the line; take the line back "
-                + "with ask-user --clear --session <id>, or end the session in the app", code: "busy")
+            return .failure("the session asks the user, and closing it would drop the line; when the line is "
+                + "answered or no longer needed, take it back with copilot-projects ask-user --clear --session <id>, "
+                + "or end the session in the app", code: "busy")
         case .unavailable:
             return .failure("the workspace state is unavailable; retry later", code: "unavailable")
         }

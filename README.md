@@ -838,9 +838,9 @@ never implied. Because no one confirms the close, a session that has active or
 pending work (running, waiting for input, background agents, or scheduled turns)
 or is the selected tab of the selected project is left alone and the command
 exits 8 (busy); retry later. A session whose line from `ask-user` still stands is left
-alone as well (exit 8), since ending it would drop the line: take the line back with
-`copilot-projects ask-user --clear --session <id>`, or end the session in the app. A
-session those rules would end is first asked, as a
+alone as well (exit 8), since ending it would drop the line: when the line is answered or
+no longer needed, take it back with `copilot-projects ask-user --clear --session <id>`, or
+end the session in the app. A session those rules would end is first asked, as a
 park asks it, whether its Copilot is idle. A shell Copilot started in the
 background and is still waiting on counts as work; one it started detached does
 not. The command waits for the answer, usually under a second and 20 at most, and

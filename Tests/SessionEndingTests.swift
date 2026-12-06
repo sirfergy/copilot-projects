@@ -239,9 +239,12 @@ final class SessionEndingTests: XCTestCase {
             XCTAssertEqual(response.ok, ok, code)
             XCTAssertEqual(response.code, code)
         }
-        // A session that asks is left alone like a busy one, and the answer says how to end it.
+        // A session that asks is left alone like a busy one, and the answer says when and how to end it.
         XCTAssertEqual(
-            AppModel.controlResponse(for: .asks).error?.contains("ask-user --clear --session <id>"), true)
+            AppModel.controlResponse(for: .asks).error?.contains(
+                "when the line is answered or no longer needed, take it back with copilot-projects ask-user --clear "
+                    + "--session <id>"),
+            true)
     }
 }
 
