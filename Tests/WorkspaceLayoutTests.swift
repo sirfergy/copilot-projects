@@ -471,7 +471,7 @@ final class WorkspaceLayoutTests: XCTestCase {
             let coveredRows = grid.rows / 4
             terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07}"
                 + " https://example.org/x \u{1b}]8;;file:///no-such-directory/file.txt\u{07}"
-                + "/no-such-directory/file.txt\u{1b}]8;;\u{07} /etc/hosts"
+                + "gone\u{1b}]8;;\u{07} /etc/hosts"
                 + "\u{1b}[\(grid.rows - coveredRows + 1);1H\u{1b}]8;;https://example.net/\u{07}"
                 + String(repeating: "x", count: grid.cols * coveredRows - 1) + "\u{1b}]8;;\u{07}")
             @MainActor func topRowPoint(column: CGFloat) -> NSPoint {
@@ -481,14 +481,14 @@ final class WorkspaceLayoutTests: XCTestCase {
             }
             // Asked without regard to what covers it, the terminal finds the link under the chip.
             let overChip = try XCTUnwrap(movePointer(to: NSPoint(x: 900, y: 102)))
-            XCTAssertTrue(terminalView.hasLink(at: overChip), panes)
+            XCTAssertTrue(terminalView.wantsPointingHand(at: overChip), panes)
 
             let points: [(String, NSPoint, NSCursor)] = [
                 ("terminal-uncovered", NSPoint(x: 420, y: 300), .iBeam),
                 ("terminal-explicit-link", topRowPoint(column: 1), .pointingHand),
                 ("terminal-bare-url", topRowPoint(column: 8), .pointingHand),
-                ("terminal-blocked-link", topRowPoint(column: 30), .iBeam),
-                ("terminal-existing-path", topRowPoint(column: 58), .iBeam),
+                ("terminal-blocked-link", topRowPoint(column: 28), .iBeam),
+                ("terminal-existing-path", topRowPoint(column: 35), .iBeam),
                 ("markdown-text", markdownPoint, .iBeam),
                 ("markdown-link", markdownLinkPoint, .pointingHand),
                 ("prompt-textfield", promptPoint, .iBeam),

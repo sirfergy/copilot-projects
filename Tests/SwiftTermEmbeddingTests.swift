@@ -891,7 +891,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         view.allowMouseReporting = true
         view.feed(text: "\u{1b}[?1003h\u{1b}[?1006hhttps://example.org/x")
         let overLink = NSPoint(x: 20, y: view.bounds.height - 5)
-        XCTAssertTrue(view.hasLink(at: try mouseEvent(.mouseMoved, at: overLink, in: view)))
+        XCTAssertTrue(view.wantsPointingHand(at: try mouseEvent(.mouseMoved, at: overLink, in: view)))
         // A report reaches the delegate on the next turn of the main queue.
         await drainMainQueue()
         XCTAssertTrue(delegate.writes.isEmpty)
@@ -926,7 +926,7 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         XCTAssertEqual(view.explicitLink(atCol: 2, row: 0), semicolonTarget)
         XCTAssertEqual(view.appDeepLink(atCol: 2, row: 0), expected)
         XCTAssertNil(view.appDeepLink(atCol: 9, row: 0))
-        XCTAssertTrue(view.hasLink(at: try mouseEvent(.mouseMoved, at: linkPoint, in: view)))
+        XCTAssertTrue(view.wantsPointingHand(at: try mouseEvent(.mouseMoved, at: linkPoint, in: view)))
 
         // 1. Plain click with allowMouseReporting enabled (including ?1003h all-motion):
         // intercepted before PTY reporting, and probe motion sends are suppressed.

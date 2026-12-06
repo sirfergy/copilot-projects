@@ -558,7 +558,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
 
-    private var linkUnderPointerOpens = false
+    private var linkWantsPointingHand = false
 
     /// The pointing hand shows over a link that has a URL scheme and that SwiftTerm's
     /// own click handling would open, and it is chosen when the mouse moves. This says
@@ -566,10 +566,10 @@ final class ProjectsTerminalView: ProcessTerminalView {
     /// the terminal there: the caller does. SwiftTerm has no public query: it answers
     /// through `pointerShowsHand` when asked to look. The look also moves the hover
     /// underline, and reports nothing to the program.
-    func hasLink(at event: NSEvent) -> Bool {
-        linkUnderPointerOpens = false
+    func wantsPointingHand(at event: NSEvent) -> Bool {
+        linkWantsPointingHand = false
         cursorUpdate(with: event)
-        return linkUnderPointerOpens
+        return linkWantsPointingHand
     }
 
     /// False, so that SwiftTerm sets no hand itself: it would also set it over a
@@ -579,7 +579,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
     /// A path has no scheme and gets no hand: where a program in the terminal takes
     /// the plain click, a click on a path opens nothing.
     override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
-        linkUnderPointerOpens = URL(string: link)?.scheme != nil
+        linkWantsPointingHand = URL(string: link)?.scheme != nil
             && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
         return false
     }

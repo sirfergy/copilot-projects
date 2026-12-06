@@ -205,7 +205,7 @@ final class TerminalsContainerView: NSView {
                     break
                 }
                 if let terminal = view as? ProjectsTerminalView {
-                    targetCursor = terminal.hasLink(at: event) ? .pointingHand : .iBeam
+                    targetCursor = terminal.wantsPointingHand(at: event) ? .pointingHand : .iBeam
                     break
                 }
                 if (view as? NSTextView).map({ $0.isEditable || $0.isSelectable }) == true
