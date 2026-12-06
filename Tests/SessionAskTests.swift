@@ -98,15 +98,18 @@ final class SessionAskTests: XCTestCase {
             try model.publishTracker(snapshot, sessionId: id)
         }
 
-        /// Waits until the app has handed an action to the session's tracker, then has the tracker
-        /// go, so that whoever sent it stops waiting for its answer.
+        /// Waits until the app has handed an action to the session's tracker, runs `check` while
+        /// whoever sent it still waits for the tracker's answer, then has the tracker go, so that
+        /// the wait ends.
         func handedOver(
-            _ kind: String = "session-send", then sending: Task<RemoteWorkflowActionResult, Never>
+            _ kind: String = "session-send", then sending: Task<RemoteWorkflowActionResult, Never>,
+            check: () -> Void = {}
         ) async throws {
             for _ in 0..<400 where !FileManager.default.fileExists(atPath: file("\(kind).json").path) {
                 try await Task.sleep(for: .milliseconds(5))
             }
             XCTAssertTrue(FileManager.default.fileExists(atPath: file("\(kind).json").path))
+            check()
             try FileManager.default.removeItem(at: file("agent-activity.json"))
             _ = await sending.value
         }
@@ -580,9 +583,10 @@ final class SessionAskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: f.file("session-send.json").path))
         XCTAssertEqual(f.session().ask, "Pick the rollout: a flag or a ramp")
 
-        // A message from the composer: cleared as the app accepts it.
+        // A message from the composer: cleared as the app accepts it, while Copilot's answer is
+        // still awaited, and it stays cleared when that answer never comes.
         try f.heartbeat()
-        try await f.handedOver(then: local(send, fromComposer: true))
+        try await f.handedOver(then: local(send, fromComposer: true)) { XCTAssertNil(f.session().ask) }
         XCTAssertNil(f.session().ask)
 
         // One the app does not accept: the tracker's folder takes no file.

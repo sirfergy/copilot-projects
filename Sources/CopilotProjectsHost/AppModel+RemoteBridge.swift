@@ -1842,7 +1842,7 @@ extension AppModel {
         guard performSessionAction(sessionId: sessionId, action: action, operation: operation) == .accepted else {
             return RemoteWorkflowActionResult(state: .rejected, message: "The session action was not accepted.")
         }
-        // The user's message from the transcript composer answers what the session asked.
+        // A message the user sends from the transcript composer counts as the answer.
         if fromUser, action.kind == .send { setAsk(nil, sessionId: sessionId) }
         guard let receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: action.kind.rawValue,
