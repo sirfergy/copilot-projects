@@ -3250,10 +3250,10 @@ extension AppModel {
     }
 
     /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
-    /// `send-session-prompt` hands it to one. A parked session is passed over, since a send to it is
-    /// refused and still starts its Copilot. One alert names the sessions that could not be handed the
-    /// prompt, and those whose answer could not be confirmed, each with the send's reason. Its title
-    /// counts the unconfirmed apart: they may have the prompt.
+    /// `send-session-prompt` hands it to one. A session in any state of parking is passed over: a send to
+    /// it is refused, and a send to a parked one still starts its Copilot. One alert names the sessions
+    /// that could not be handed the prompt, and those whose answer could not be confirmed, each with the
+    /// send's reason. Its title counts the unconfirmed apart: they may have the prompt.
     func sendToSeveralSessionsInteractive() {
         let editor = SendToSeveralEditor(
             projects: projects.map {

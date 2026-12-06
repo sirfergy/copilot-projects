@@ -242,12 +242,12 @@ final class SendToSeveralTests: XCTestCase {
 
     func testASendThatCouldNotBeConfirmedIsListedWithItsReasonAndCountedApart() throws {
         try start(twoProjects, ready: ["ship", "review", "fix", "docs"])
-        // With a ledger that cannot be read, no send can tell whether its prompt was handed over.
+        // A ledger that cannot be read makes every send answer "could not confirm", before anything is handed over.
         try Data("not a ledger".utf8).write(to: root.appendingPathComponent("ledger.json"))
         dialog = [{ [unowned self] alert in
             tick("Ship it", "Review", "Docs", in: alert)
             textView(alert).string = "Carry on"
-            // Review is parked meanwhile: that one is known not to have the prompt.
+            // Review is parked meanwhile: it is listed with the others, and not as unconfirmed.
             park("review", .parked)
             return .alertFirstButtonReturn
         }]
