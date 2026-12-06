@@ -226,10 +226,11 @@ begin with, and a parked session can't be checked. Each checked session gets the
 prompt as a script's `send-session-prompt` would give it: an idle session starts on
 it and a busy one queues it. A quick reply chosen from the pop-up fills in the
 prompt, and nothing is sent until you choose **Send**. When a session can't be
-handed the prompt, one alert names it and says why; a session whose answer could
-not be confirmed is listed there too. Every session the prompt reaches runs a turn
-on it. A prompt that decides something, such as approving a merge, decides it in
-every session you checked, including any you didn't read first.
+handed the prompt, one alert names it and says why. A session whose answer could
+not be confirmed is listed there too and counted apart, since it may have the
+prompt: look at it before you send again. Every session the prompt reaches runs a
+turn on it. A prompt that decides something, such as approving a merge, decides it
+in every session you checked, including any you didn't read first.
 
 ### Find a session
 

@@ -3252,7 +3252,8 @@ extension AppModel {
     /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
     /// `send-session-prompt` hands it to one. A parked session is passed over, since a send to it is
     /// refused and still starts its Copilot. One alert names the sessions that could not be handed the
-    /// prompt, and those whose answer could not be confirmed, each with the send's reason.
+    /// prompt, and those whose answer could not be confirmed, each with the send's reason. Its title
+    /// counts the unconfirmed apart: they may have the prompt.
     func sendToSeveralSessionsInteractive() {
         let editor = SendToSeveralEditor(
             projects: projects.map {
@@ -3261,21 +3262,27 @@ extension AppModel {
             quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies
         )
         guard let (sessions, prompt) = editor.run(present: runAlert) else { return }
-        var refused: [String] = []
+        var listed: [String] = []
+        var unconfirmed = 0
         for session in sessions {
             // The dialog offers no parked session, and one can be parked while it is open.
             if let parked = locateIndex(session.id).flatMap({ projects[$0.p].sessions[$0.s].parked }) {
-                refused.append("\(session.title): \(parked.label)")
+                listed.append("\(session.title): \(parked.label)")
                 continue
             }
             let response = sendPullRequestsSessionPrompt(
                 requestId: UUID(), projectId: nil, sessionId: session.id, prompt: prompt
             )
-            if !response.ok { refused.append("\(session.title): \(response.error ?? "")") }
+            guard !response.ok else { continue }
+            listed.append("\(session.title): \(response.error ?? "")")
+            if response.code == "indeterminate" { unconfirmed += 1 }
         }
-        guard !refused.isEmpty else { return }
-        let sent = "\(sessions.count - refused.count) of \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
-        presentAlert(title: "Sent to \(sent)", message: refused.joined(separator: "\n"))
+        guard !listed.isEmpty else { return }
+        let sent = "\(sessions.count - listed.count) of \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
+        presentAlert(
+            title: "Sent to \(sent)" + (unconfirmed == 0 ? "" : ", \(unconfirmed) unconfirmed"),
+            message: listed.joined(separator: "\n")
+        )
     }
 
     /// The line the app puts before a prompt that one session sends another: who sent it, and when by the

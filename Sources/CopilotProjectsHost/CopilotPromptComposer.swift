@@ -1597,7 +1597,8 @@ final class SendToSeveralEditor: NSObject {
                 bottom += 22
             }
         }
-        list.frame = NSRect(x: 0, y: 0, width: 440, height: bottom + 4)
+        // No wider than its rows, which fit what the scroll view shows: wider, a swipe moves the list sideways.
+        list.frame = NSRect(x: 0, y: 0, width: 420, height: bottom + 4)
         let listScrollView = NSScrollView()
         listScrollView.hasVerticalScroller = true
         listScrollView.borderType = .bezelBorder

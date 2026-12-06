@@ -89,14 +89,16 @@ final class SendToSeveralTests: XCTestCase {
         return try JSONDecoder().decode(Handoff.self, from: Data(contentsOf: slot(sessionId))).action
     }
 
+    /// The scroll view that holds the checklist.
+    private func checklist(_ alert: NSAlert) -> NSScrollView? {
+        alert.accessoryView?.subviews.compactMap { $0 as? NSScrollView }.first { !($0.documentView is NSTextView) }
+    }
+
     /// What the checklist holds, from the top of the dialog down: each project's name, then its sessions' checkboxes.
     private func list(_ alert: NSAlert) -> [NSView] {
         guard let accessory = alert.accessoryView else { return [] }
         func height(_ view: NSView) -> CGFloat { accessory.convert(view.bounds, from: view).midY }
-        return accessory.subviews
-            .compactMap { ($0 as? NSScrollView)?.documentView }
-            .first { !($0 is NSTextView) }?
-            .subviews.sorted { height($0) > height($1) } ?? []
+        return (checklist(alert)?.documentView?.subviews ?? []).sorted { height($0) > height($1) }
     }
 
     private func checkboxes(_ alert: NSAlert) -> [NSButton] {
@@ -114,6 +116,12 @@ final class SendToSeveralTests: XCTestCase {
 
     private func popUp(_ alert: NSAlert) -> NSPopUpButton? {
         alert.accessoryView?.subviews.compactMap { $0 as? NSPopUpButton }.first
+    }
+
+    /// Puts a session where `state` says it is in parking, or back out of it.
+    private func park(_ sessionId: String, _ state: ParkedSession.State?) {
+        guard let at = model.locateIndex(sessionId) else { return XCTFail("\(sessionId) is gone") }
+        model.projects[at.p].sessions[at.s].parked = state.map { ParkedSession(state: $0, sinceMilliseconds: 1) }
     }
 
     func testEachCheckedSessionIsHandedThePromptAsAPlainQueuedSendAndAnUncheckedOneNothing() throws {
@@ -162,6 +170,12 @@ final class SendToSeveralTests: XCTestCase {
             )
             XCTAssertGreaterThan(boxes[1].frame.minX, boxes[0].frame.minX)
             XCTAssertEqual(boxes[2].frame.minX, boxes[0].frame.minX)
+            // No swipe moves the list sideways: it is no wider than its scroll view shows beside a scroll bar.
+            let scrollView = checklist(alert)
+            scrollView?.scrollerStyle = .legacy
+            scrollView?.tile()
+            let shown = scrollView?.contentSize.width ?? 0
+            XCTAssertLessThanOrEqual(scrollView?.documentView?.frame.width ?? .infinity, shown)
             return .alertSecondButtonReturn
         }]
         model.sendToSeveralSessionsInteractive()
@@ -175,17 +189,12 @@ final class SendToSeveralTests: XCTestCase {
         stuck.parked = ParkedSession(state: .failed, sinceMilliseconds: 1)
         let sessions = [asleep, stuck, Session(id: "awake", title: "Awake", cwd: cwd)]
         try start([Project(id: "A", name: "Features", cwd: cwd, sessions: sessions)], ready: ["awake"])
-        /// Puts Awake where `state` says it is in parking, or back out of it.
-        func park(_ state: ParkedSession.State?) {
-            guard let at = model.locateIndex("awake") else { return XCTFail("Awake is gone") }
-            model.projects[at.p].sessions[at.s].parked = state.map { ParkedSession(state: $0, sinceMilliseconds: 1) }
-        }
         /// Checks Awake, which is then parked as far as `state` while the dialog is still open.
         func checkAwake(then state: ParkedSession.State) -> (NSAlert) -> NSApplication.ModalResponse {
             { [unowned self] alert in
                 tick("Awake", in: alert)
                 textView(alert).string = "Carry on"
-                park(state)
+                park("awake", state)
                 return .alertFirstButtonReturn
             }
         }
@@ -203,7 +212,7 @@ final class SendToSeveralTests: XCTestCase {
         XCTAssertEqual(model.parkedState("awake"), .parked)
 
         // On its way out of parking it is passed over too, and the alert says where it is.
-        park(nil)
+        park("awake", nil)
         dialog.append(checkAwake(then: .resuming))
         model.sendToSeveralSessionsInteractive()
         XCTAssertEqual(alerts.last, ["Sent to 0 of 1 session", "Awake: Resuming…"])
@@ -229,6 +238,25 @@ final class SendToSeveralTests: XCTestCase {
         XCTAssertNil(try handed("ship"))
         XCTAssertEqual(try handed("review")?.prompt, "Carry on")
         XCTAssertNil(try handed("docs"))
+    }
+
+    func testASendThatCouldNotBeConfirmedIsListedWithItsReasonAndCountedApart() throws {
+        try start(twoProjects, ready: ["ship", "review", "fix", "docs"])
+        // With a ledger that cannot be read, no send can tell whether its prompt was handed over.
+        try Data("not a ledger".utf8).write(to: root.appendingPathComponent("ledger.json"))
+        dialog = [{ [unowned self] alert in
+            tick("Ship it", "Review", "Docs", in: alert)
+            textView(alert).string = "Carry on"
+            // Review is parked meanwhile: that one is known not to have the prompt.
+            park("review", .parked)
+            return .alertFirstButtonReturn
+        }]
+        model.sendToSeveralSessionsInteractive()
+        let reason = "Could not confirm whether Copilot received the prompt. Inspect the terminal before trying again."
+        XCTAssertEqual(alerts, [[
+            "Sent to 0 of 3 sessions, 2 unconfirmed",
+            "Ship it: \(reason)\nReview: Parked\nDocs: \(reason)",
+        ]])
     }
 
     func testASendWithNoPromptOrNothingCheckedKeepsTheDialogOpenAndCancelSendsNothing() throws {
