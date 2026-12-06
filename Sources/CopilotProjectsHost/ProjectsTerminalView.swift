@@ -560,10 +560,11 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     private var linkUnderPointerOpens = false
 
-    /// Whether the terminal has, at this event's place, a link that SwiftTerm's own
-    /// click handling would open. It does not look at what covers the terminal there:
-    /// the caller does. SwiftTerm has no public query: it answers through
-    /// `pointerShowsHand` when asked to look. The look also moves the hover
+    /// The pointing hand shows over a link that has a URL scheme and that SwiftTerm's
+    /// own click handling would open, and it is chosen when the mouse moves. This says
+    /// whether such a link is at this event's place. It does not look at what covers
+    /// the terminal there: the caller does. SwiftTerm has no public query: it answers
+    /// through `pointerShowsHand` when asked to look. The look also moves the hover
     /// underline, and reports nothing to the program.
     func hasLink(at event: NSEvent) -> Bool {
         linkUnderPointerOpens = false
@@ -575,8 +576,11 @@ final class ProjectsTerminalView: ProcessTerminalView {
     /// view of ours that covers a link, and it chooses the hand after it has asked
     /// `pointerCursor(modifiers:)`. The container's monitor sets the hand, where
     /// SwiftTerm's own rule would: not over a link that its opening policy blocks.
+    /// A path has no scheme and gets no hand: where a program in the terminal takes
+    /// the plain click, a click on a path opens nothing.
     override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
-        linkUnderPointerOpens = super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
+        linkUnderPointerOpens = URL(string: link)?.scheme != nil
+            && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
         return false
     }
 

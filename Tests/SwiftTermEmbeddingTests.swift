@@ -36,6 +36,14 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         }
     }
 
+    /// Lets the blocks already on the main queue run, such as a terminal's send to its delegate.
+    @MainActor
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     @MainActor
     private func waitUntil(
         _ timeout: Duration = .seconds(5), _ condition: () -> Bool
@@ -888,8 +896,8 @@ final class SwiftTermEmbeddingTests: XCTestCase {
         view.feed(text: "\u{1b}[?1003h\u{1b}[?1006hhttps://example.org/x")
         let overLink = NSPoint(x: 20, y: view.bounds.height - 5)
         XCTAssertTrue(view.hasLink(at: try mouseEvent(.mouseMoved, at: overLink, in: view)))
-        // A report reaches the delegate on a later turn of the main queue.
-        try await waitUntil(.milliseconds(100)) { !delegate.writes.isEmpty }
+        // A report reaches the delegate on the next turn of the main queue.
+        await drainMainQueue()
         XCTAssertTrue(delegate.writes.isEmpty)
     }
 
@@ -917,16 +925,12 @@ final class SwiftTermEmbeddingTests: XCTestCase {
                 y: view.bounds.height - (CGFloat(row) + 0.5) * cellH
             )
         }
-        func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-        }
 
         let linkPoint = point(col: 2)
         XCTAssertEqual(view.explicitLink(atCol: 2, row: 0), semicolonTarget)
         XCTAssertEqual(view.appDeepLink(atCol: 2, row: 0), expected)
         XCTAssertNil(view.appDeepLink(atCol: 9, row: 0))
+        XCTAssertTrue(view.hasLink(at: try mouseEvent(.mouseMoved, at: linkPoint, in: view)))
 
         // 1. Plain click with allowMouseReporting enabled (including ?1003h all-motion):
         // intercepted before PTY reporting, and probe motion sends are suppressed.
@@ -1120,11 +1124,6 @@ final class SwiftTermEmbeddingTests: XCTestCase {
             window.contentView = nil
         }
 
-        func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-        }
 
         container.sync(
             order: ["s1"],
