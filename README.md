@@ -581,29 +581,30 @@ holds of each:
 
 "No reading" means the app holds nothing fresh from the session's tracker: the session is
 parked, runs no Copilot, its Copilot has stopped reporting, its tracker has lost its
-connection to Copilot, or its tracker's file is written by another Copilot than the one
-recorded for the session. What comes from the tracker is then left out, and never printed as
-`0` or `false`, so a script can tell "none" from "not known". A key with no value is always
-left out; none is `null`.
+connection to Copilot, or its tracker's file does not name the Copilot recorded for the
+session. What comes from the tracker is then left out, and never printed as `0` or `false`,
+so a script can tell "none" from "not known". A key with no value is always left out; none
+is `null`.
 
 A session that reads `idle` may not be done: `foregroundTurnActive`, `scheduledTurnActive`
 and `activeSubagentCount` say whether a turn is still open or subagents are running. One
 that reads `waiting` with both counts at `0` waits on something that is neither a question
 nor a permission request, such as a budget decision, unless `status` is keeping its last
-word (below). A count is of what the tracker lists, and it lists at most 32 queued prompts,
-50 questions, 50 forms and 64 permission requests.
+word (below). A count is of what the tracker lists. It lists at most a few dozen of each,
+so a count that high can be short, and `scheduleCount` and `queuedPromptCount` read `0`
+until the tracker has first read them from Copilot.
 
 Whether a reading counts is judged when the document is asked for: it counts until its
 tracker's last report is 15 seconds old, so a Copilot that has just stopped can still be
 printed for that long. What a reading says is what the app read at its last scan, normally
-under a second old and at most about ten. `status` keeps its last word while the app holds
-no reading it can use, or while the reading's own check of Copilot is not usable, so it can
-stand beside no tracker keys, or beside keys that disagree with it, until the app takes the
-session's Copilot as gone.
+under a second old and never older than those 15 seconds. `status` keeps its last word
+while the app holds no reading it can use, or while the reading's own check of Copilot is
+not usable, so it can stand beside no tracker keys, or beside keys that disagree with it,
+until the app takes the session's Copilot as gone.
 
-If the app could not load its saved workspace, the command prints no document and exits 1,
-saying that the workspace state is unavailable: an empty list would say that there are no
-sessions.
+If the app could not load its saved workspace, the command prints no document and exits
+non-zero, saying that the workspace state is unavailable: an empty list would say that
+there are no sessions.
 
 Keys may be added later; none is removed or changes its meaning, so ignore the ones you do
 not know. An app left running from before it learned `--json` prints the table instead, so
