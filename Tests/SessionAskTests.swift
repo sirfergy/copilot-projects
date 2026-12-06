@@ -544,7 +544,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertEqual(f.session().attention, .asks)
     }
 
-    func testTheUsersMessageFromTheTranscriptComposerClearsTheAskAndNoOtherSendDoes() async throws {
+    func testTheUsersMessageFromTheTranscriptComposerClearsTheAskAndNoSendTheAppCannotTellIsTheUsersDoes() async throws {
         let f = try Fixture()
         defer { f.close() }
         let bridge: any SessionHost = RemoteModelBridge(model: f.model)
