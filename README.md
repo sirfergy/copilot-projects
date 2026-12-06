@@ -590,9 +590,11 @@ A session that reads `idle` may not be done: `foregroundTurnActive`, `scheduledT
 and `activeSubagentCount` say whether a turn is still open or subagents are running. One
 that reads `waiting` with both counts at `0` waits on something that is neither a question
 nor a permission request, such as a budget decision, unless `status` is keeping its last
-word (below). A count is of what the tracker lists. It lists at most a few dozen of each,
-so a count that high can be short, and `scheduleCount` and `queuedPromptCount` read `0`
-until the tracker has first read them from Copilot.
+word (below). A count is of what the tracker lists. It lists at most a few dozen questions,
+forms, permission requests and queued prompts, so such a count that high can be short.
+Where they are printed, `scheduleCount` and `queuedPromptCount` are of the tracker's last
+successful read of them from Copilot: `0` until the first, and unchanged after one that
+fails.
 
 Whether a reading counts is judged when the document is asked for: it counts until its
 tracker's last report is 15 seconds old, so a Copilot that has just stopped can still be
