@@ -382,7 +382,7 @@ final class SessionAskTests: XCTestCase {
         XCTAssertFalse(row(session) == row(other))
         XCTAssertEqual(row(other).accessibilityStatus(nowMilliseconds: 0), "Idle, Autopilot")
 
-        // The mark adds orange to the row, and the line's text, in the label's colour, adds none:
+        // The mark adds orange to the row, and the line's text, in the label's color, adds none:
         // the orange does not grow with the line.
         var short = session
         short.ask = "W"
