@@ -83,6 +83,9 @@ final class AppModel: ObservableObject {
     private var defaultViewAppliedSessions: Set<String> = []
     @Published private(set) var recentlyClosedSessions: [RecentlyClosedSession] = [] { didSet { syncMenuState() } }
     @Published private(set) var hostHealth: [RemoteHostHealth] = []
+    /// When the pass that measured `hostHealth` began: the model's creation until one has. `hostHealth` is assigned
+    /// only when it changes, so this is the only record of how old a measurement is, which `list-hosts --json` prints.
+    private(set) var hostHealthMeasuredAt = Date()
     let menuState = WorkspaceMenuState()
     var requestMainWindow: (() -> Void)?
 
@@ -311,6 +314,7 @@ final class AppModel: ObservableObject {
             )
         },
         listHosts: { [unowned self] in self.renderHosts() },
+        listHostsJSON: { [unowned self] in self.listHostsJSON() },
         listStatusJSON: { [unowned self] in self.listStatusJSON() },
         setDefaultHost: { [unowned self] request in
             guard let pid = self.resolveProject(request) else { return .failure("no project") }
@@ -331,7 +335,7 @@ final class AppModel: ObservableObject {
             }
             let project = self.projects[loc.p]
             // The host its terminal is launched on: a session keeps it when its project's default changes.
-            let host = self.resolvedRemoteHost(for: project.sessions[loc.s])?.id ?? RemoteHostInfo.localId
+            let host = self.placement(of: project.sessions[loc.s], in: self.availableHosts).host
             let saved = self.effectiveHostId(forProjectId: project.id)
             return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
         },
@@ -2621,7 +2625,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealth() {
+    func refreshHostHealth(now: Date = Date()) {
         guard !isTerminating else { return }
         if let sessionMemoryProvider {
             applySessionMemoryUsage(sessionMemoryProvider())
@@ -2631,10 +2635,7 @@ final class AppModel: ObservableObject {
             hostHealthRefreshQueued = false
             hostHealthRefreshTask?.cancel()
             hostHealthRefreshTask = nil
-            let next = hostHealthProvider()
-            if hostHealth != next {
-                hostHealth = next
-            }
+            takeHostHealth(hostHealthProvider(), measuredAt: now)
             return
         }
         guard hostHealthRefreshTask == nil else {
@@ -2672,9 +2673,7 @@ final class AppModel: ObservableObject {
                   self.hostHealthGeneration == generation else {
                 return
             }
-            if self.hostHealth != sampled {
-                self.hostHealth = sampled
-            }
+            self.takeHostHealth(sampled, measuredAt: now)
             if let sampledMemory, self.sessionMemoryProvider == nil {
                 let localSessionIds = Set(self.projects.flatMap(\.sessions)
                     .filter { self.resolvedRemoteHost(for: $0) == nil }
@@ -2690,9 +2689,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealthNow() async {
+    /// Takes what the pass that began at `measuredAt` measured: the time moves when the measurement is the same.
+    private func takeHostHealth(_ measured: [RemoteHostHealth], measuredAt: Date) {
+        if hostHealth != measured { hostHealth = measured }
+        hostHealthMeasuredAt = measuredAt
+    }
+
+    func refreshHostHealthNow(now: Date = Date()) async {
         guard !isTerminating else { return }
-        refreshHostHealth()
+        refreshHostHealth(now: now)
         while let task = hostHealthRefreshTask {
             await task.value
         }

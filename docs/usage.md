@@ -474,6 +474,7 @@ Inside a copilot-projects terminal, `COPILOT_PROJECTS_PROJECT` / `COPILOT_PROJEC
 copilot-projects notify "Build finished" "All tests green"
 copilot-projects list-projects
 copilot-projects list-hosts                       # list This Mac + ~/.ssh/config hosts
+copilot-projects list-hosts --json                # every host's health and sessions as one line of JSON, for a script
 copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
 copilot-projects ask-user "<one line>"            # leave the user a line on this session's row; --clear takes it back
@@ -495,8 +496,10 @@ copilot-projects help
 Targeting flags (`--project`, `--session`) override the environment defaults.
 
 `list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
-session and none for what it does not know. [The README](../README.md#command-line-access)
-lists the keys and when each is absent; keys may be added later, and none is removed.
+session and none for what it does not know. `list-hosts --json` prints `{"hosts":[…]}` the
+same way: each host's health as the app last measured it, with the time of that
+measurement, and how many sessions it carries. [The README](../README.md#command-line-access)
+lists the keys of both and when each is absent; keys may be added later, and none is removed.
 
 `copilot-projects install-cli [--dir DIRECTORY]` installs a launcher pointing to the real
 running executable (default: `~/.local/bin`). It is safe to repeat through that launcher;

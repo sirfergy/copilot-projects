@@ -258,17 +258,21 @@ final class ListStatusJSONTests: XCTestCase {
             agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")))
 
-        let document = model.handle(request("list-status", action: "json"))
-        XCTAssertFalse(document.ok)
-        XCTAssertEqual(document.code, "unavailable")
-        XCTAssertNil(document.text)
-        // The table answers as it did.
+        for command in ["list-status", "list-hosts"] {
+            let document = model.handle(request(command, action: "json"))
+            XCTAssertFalse(document.ok, command)
+            XCTAssertEqual(document.code, "unavailable", command)
+            XCTAssertNil(document.text, command)
+        }
+        // The table and the list of hosts answer as they did.
         XCTAssertEqual(model.handle(request("list-status")).text, "(no sessions)")
+        XCTAssertEqual(model.handle(request("list-hosts")).text, "local  [local]  This Mac")
 
         // Nor is a workspace whose saved closes could not be recovered: its list may hold sessions that were closed.
         try startFleet()
         model.stateLoadFailure = "Could not recover session closes"
         XCTAssertEqual(model.handle(request("list-status", action: "json")).code, "unavailable")
+        XCTAssertEqual(model.handle(request("list-hosts", action: "json")).code, "unavailable")
     }
 
     func testWithoutTheActionTheTableIsWhatItWas() throws {
@@ -298,14 +302,17 @@ final class ListStatusJSONTests: XCTestCase {
         var environment = ProcessInfo.processInfo.environment
         environment["COPILOT_PROJECTS_SOCKET"] = socketPath
 
-        let cases: [([String], String?)] = [
-            (["list-status"], nil), (["list-status", "--json"], "json"), (["ls", "--json"], "json"),
+        let cases: [([String], String, String?)] = [
+            (["list-status"], "list-status", nil), (["list-status", "--json"], "list-status", "json"),
+            (["ls", "--json"], "list-status", "json"),
+            (["list-hosts"], "list-hosts", nil), (["list-hosts", "--json"], "list-hosts", "json"),
+            (["hosts", "--json"], "list-hosts", "json"),
         ]
-        for (arguments, action) in cases {
+        for (arguments, command, action) in cases {
             XCTAssertEqual(CLIMain.run(arguments, environment: environment), 0)
-            XCTAssertEqual(received.last?.command, "list-status")
+            XCTAssertEqual(received.last?.command, command)
             XCTAssertEqual(received.last?.action, action, arguments.joined(separator: " "))
         }
-        XCTAssertEqual(received.count, 3)
+        XCTAssertEqual(received.count, cases.count)
     }
 }
