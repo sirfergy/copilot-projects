@@ -78,7 +78,7 @@ let package = Package(
             path: "Sources/CopilotProjectsHost"
         ),
         // Shared PR and notifications engines and the helper apps' UI. The host
-        // uses only the read-only PR provider.
+        // uses only the read-only PR provider and the reader of pull requests' states.
         .target(
             name: "CopilotProjectsPullRequests",
             dependencies: [

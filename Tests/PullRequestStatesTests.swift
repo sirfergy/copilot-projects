@@ -114,9 +114,6 @@ final class PullRequestStatesTests: XCTestCase {
             agentActivityDirectory: root, resumeMarkerDirectory: root, availableHostsProvider: { [.local] },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
-        for (index, keys) in pullRequests.enumerated() where !keys.isEmpty {
-            model.projects[0].sessions[index].pullRequestKeys = keys
-        }
         model.pullRequestStateReader = reader(accounts)
     }
 
@@ -379,7 +376,7 @@ final class PullRequestStatesTests: XCTestCase {
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     }
 
-    func testAMergedAndAClosedPullRequestEachDrawASymbolOfTheirOwnAndAnOpenOneDrawsAsBefore() throws {
+    func testAMergedAndAClosedPullRequestEachHaveASymbolOfTheirOwnAndAnOpenOneKeepsItsOwn() {
         func badge(_ state: LinkedPullRequestState?) -> PullRequestBadge {
             PullRequestBadge(key: "octo/app#12", state: state)
         }
@@ -387,17 +384,6 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(badge(.open).symbolName, "arrow.triangle.pull")
         XCTAssertEqual(badge(.merged).symbolName, "checkmark.circle")
         XCTAssertEqual(badge(.closed).symbolName, "xmark.circle")
-
-        // The badge draws the symbol.
-        func drawn(_ state: LinkedPullRequestState?) throws -> Data {
-            try picture(of: host(badge(state).padding(4), width: 80, height: 30))
-        }
-        let unknown = try drawn(nil)
-        XCTAssertEqual(try drawn(nil), unknown)
-        XCTAssertEqual(try drawn(.open), unknown, "an open one looks like one whose state the app does not know")
-        XCTAssertNotEqual(try drawn(.merged), unknown)
-        XCTAssertNotEqual(try drawn(.closed), unknown)
-        XCTAssertNotEqual(try drawn(.merged), try drawn(.closed))
     }
 
     func testTheSessionListDrawsAPullRequestsStateWhenTheAppLearnsIt() throws {

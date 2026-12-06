@@ -15,8 +15,9 @@ extension AppModel {
     /// Asks GitHub for the state of every pull request a session holds, but for those known to be merged, which
     /// stay so. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads only when
     /// there is one to ask for, and starts no read while another runs. A failed read leaves what was known.
-    /// A read ends when its connection is silent for `GitHubGraphQL`'s timeout, 30 seconds. One that keeps
-    /// receiving is not ended, and no later read starts until the app is started again.
+    /// Each request of a read ends when its connection is silent for `GitHubGraphQL`'s timeout, and each `gh`
+    /// call at its deadline. A request that keeps receiving is never ended, and no later read starts until the
+    /// app is started again.
     func readPullRequestStates(now: Date) {
         guard let reader = pullRequestStateReader, now >= nextPullRequestStateRead else { return }
         let next = now.addingTimeInterval(Self.pullRequestStateReadInterval)

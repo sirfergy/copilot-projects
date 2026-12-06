@@ -1891,6 +1891,9 @@ struct SessionRow: View, Equatable {
             || !session.finishedUnseen || session.failedRequest != nil || session.markedUnread)
     }
 
+    /// The pull requests the row draws a pill for.
+    var drawnPullRequestKeys: [String] { Array(session.effectivePullRequestKeys.prefix(2)) }
+
     var accessibilityStatus: String { accessibilityStatus() }
 
     func accessibilityStatus(nowMilliseconds: Int64 = SessionArtifacts.currentStatusTimestamp()) -> String {
@@ -1915,8 +1918,8 @@ struct SessionRow: View, Equatable {
         if session.hasBackgroundWork { states.append("Background work active") }
         if !session.schedules.isEmpty { states.append("Scheduled work") }
         if session.inAutopilot { states.append("Autopilot") }
-        // Of the pull requests the row draws, as their symbols show it.
-        for key in session.effectivePullRequestKeys.prefix(2) {
+        // Only of the pull requests the row draws.
+        for key in drawnPullRequestKeys {
             if let state = pullRequestStates[key] { states.append("Pull request \(key) \(state.rawValue)") }
         }
         return states.joined(separator: ", ")
@@ -2007,7 +2010,7 @@ struct SessionRow: View, Equatable {
                                 .help("\(isExpanded ? "Collapse" : "Expand") (\(childSummary.label))")
                                 .accessibilityIdentifier("session-child-summary")
                         }
-                        let prKeys = Array(session.effectivePullRequestKeys.prefix(2))
+                        let prKeys = drawnPullRequestKeys
                         let hostLabel = (hostDisplayName ?? session.hostId).flatMap { $0.isEmpty ? nil : $0 }
                         if hostLabel != nil || !prKeys.isEmpty {
                             HStack(spacing: 5) {
@@ -2074,7 +2077,7 @@ struct SessionRow: View, Equatable {
                         .accessibilityValue(accessibilityStatus)
                         .accessibilityAddTraits(isActive ? .isSelected : [])
                 }
-                ForEach(Array(session.effectivePullRequestKeys.prefix(2)), id: \.self) { key in
+                ForEach(drawnPullRequestKeys, id: \.self) { key in
                     if let urlString = RemotePullRequestsContract.pullRequestURL(for: key),
                        let url = URL(string: urlString) {
                         Button("Open \(key) on GitHub") {
