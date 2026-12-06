@@ -569,9 +569,9 @@ follows: no Mac banner while that session is on screen. The same line again post
 
 The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
 again (the new line replaces it), until you send the session a message from the transcript
-composer, or until the session is ended. A scripted `close-session` leaves a session alone
-while its line stands. A quick reply sent from the composer counts as
-your message. The line goes when you send: a message that Copilot then does not take leaves
+composer, or until the session is ended (a scripted `close-session` leaves a session alone
+while its line stands). A quick reply sent from the composer counts as your message.
+The line goes when you send: a message that Copilot then does not take leaves
 it cleared. Nothing else clears it. A message typed into the session's terminal does not:
 the app cannot tell it from a prompt another session or a script sent. A message from a
 client connected through remote access does not either: the session clears the line when it
