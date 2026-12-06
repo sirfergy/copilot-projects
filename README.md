@@ -837,7 +837,8 @@ nothing otherwise. The time is the Mac's clock when the app hands the prompt to 
 receiver's tracker, as local time with its offset from UTC. The title is the
 sender's as `list-status` prints it, with control characters and line breaks made
 spaces and each run of spaces one, and cut to 80 bytes with `…` after it when it is
-longer. The line and the
+longer. A cut never ends inside a number: the digits it would end in are dropped.
+The line and the
 prompt share the 8,192 bytes a prompt may have, and a prompt that leaves the line no
 room is sent without it: with the app's own session ids the line has at most 178
 bytes, so a prompt of up to 8,000 bytes always has room. Replaying a `--request-id`
@@ -856,8 +857,7 @@ line is not thereby the user's own.
 The line is part of the prompt's text. The transcript and the list of queued prompts
 show it, **Take back** puts it in the composer with the prompt, and it begins a
 session's starting prompt when the prompt is the session's first. A pull request URL
-in the sender's title counts as one the prompt names, and a title cut inside such a
-URL's number names another pull request.
+in the sender's title counts as one the prompt names.
 
 To see the prompts a session's Copilot has not started yet, and to send one now or take
 it back, use `queued-prompts`:

@@ -275,6 +275,10 @@ class CoordinatorTests(unittest.TestCase):
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
 
+            # The first send runs in a session's terminal, the second outside any session.
+            session = mock.patch.dict(coordinator.os.environ, {"COPILOT_PROJECTS_SESSION": "TAB-1"})
+            session.start()
+            self.addCleanup(session.stop)
             res = coordinator.send_session_prompt(
                 session_id="S1",
                 project_id="P1",
@@ -283,6 +287,7 @@ class CoordinatorTests(unittest.TestCase):
             )
             t.join(timeout=2)
 
+            del coordinator.os.environ["COPILOT_PROJECTS_SESSION"]
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
             with contextlib.redirect_stdout(io.StringIO()):
@@ -302,6 +307,8 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotIn("promptMode", received[0])
             self.assertEqual(rc, 0)
             self.assertEqual(received[1].get("promptMode"), "immediate")
+            self.assertEqual(received[0].get("senderSessionId"), "TAB-1")
+            self.assertNotIn("senderSessionId", received[1])
         finally:
             if sock_file.exists():
                 sock_file.unlink()
@@ -387,19 +394,6 @@ class CoordinatorTests(unittest.TestCase):
         with mock.patch.object(coordinator, "control_socket_path", side_effect=["/first.sock", "/newer.sock"]):
             coordinator.send_session_prompt(session_id="S1", prompt="Go", sender=parked_once)
         self.assertEqual(sockets, ["/first.sock"] * 3)
-
-    def test_send_names_the_session_it_runs_in_and_none_outside_one(self) -> None:
-        sent: list[dict[str, object]] = []
-
-        def take(req: dict[str, object], _socket: object) -> dict[str, object]:
-            sent.append(req)
-            return {"ok": True, "code": "queued"}
-
-        for session in ("TAB-1", ""):
-            with mock.patch.dict(coordinator.os.environ, {"COPILOT_PROJECTS_SESSION": session}):
-                coordinator.send_session_prompt(session_id="S1", prompt="Go", sender=take)
-        self.assertEqual(sent[0].get("senderSessionId"), "TAB-1")
-        self.assertNotIn("senderSessionId", sent[1])
 
     def test_launch_session_resolves_parent_from_env(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

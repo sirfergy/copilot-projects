@@ -90,6 +90,32 @@ final class PullRequestsHostCommandTests: XCTestCase {
         ]
     }
 
+    /// What the tracker of a Copilot that takes a prompt now publishes.
+    private func sendReadySnapshot(at now: Date, copilotId: String) -> AgentActivitySnapshot {
+        AgentActivitySnapshot(
+            schemaVersion: 1,
+            updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
+            foregroundTurnActive: false,
+            scheduledTurnActive: false,
+            activeSubagents: [],
+            schedules: [],
+            idleGeneration: 0,
+            lastIdleAborted: false,
+            lastIdleTurnKind: nil,
+            error: nil,
+            copilotSessionId: copilotId,
+            conversationEpoch: "epoch-1",
+            operationReceiptVersion: 1,
+            operationReceipts: [],
+            workflow: RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
+                capabilities: [RemoteSessionActionKind.send.rawValue],
+                sendReady: true,
+                limitsKnown: true
+            )
+        )
+    }
+
     nonisolated private func request(_ command: String, project: String? = nil, session: String? = nil,
                          requestId: String? = nil, prompt: String? = nil, copilot: String? = nil) -> ControlRequest {
         var request = ControlRequest(command: command)
@@ -749,29 +775,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
             let copilotId = "0f1e2d3c-4b5a-4000-8000-000000000077"
             try Data("\(copilotId)\n".utf8).write(to: host.root.appendingPathComponent("a1.copilot-session"))
             let snapshotURL = host.root.appendingPathComponent("a1.agent-activity.json")
-            var snapshot = AgentActivitySnapshot(
-                schemaVersion: 1,
-                updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
-                foregroundTurnActive: false,
-                scheduledTurnActive: false,
-                activeSubagents: [],
-                schedules: [],
-                idleGeneration: 0,
-                lastIdleAborted: false,
-                lastIdleTurnKind: nil,
-                error: nil,
-                pendingPermissionRequestIds: ["pending-perm"],
-                copilotSessionId: copilotId,
-                conversationEpoch: "epoch-1",
-                operationReceiptVersion: 1,
-                operationReceipts: [],
-                workflow: RemoteSessionWorkflow(
-                    observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
-                    capabilities: [RemoteSessionActionKind.send.rawValue],
-                    sendReady: true,
-                    limitsKnown: true
-                )
-            )
+            var snapshot = sendReadySnapshot(at: now, copilotId: copilotId)
+            snapshot.pendingPermissionRequestIds = ["pending-perm"]
             try JSONEncoder().encode(snapshot).write(to: snapshotURL)
             XCTAssertEqual(send(UUID().uuidString, project: "A", session: "a1").code, "busy")
 
@@ -937,6 +942,7 @@ final class PullRequestsHostCommandTests: XCTestCase {
 
     func testAPromptSentFromInsideASessionIsHandedOverUnderOneLineNamingItsSenderAndTheTime() throws {
         let long = String(repeating: "a", count: 78)
+        let url = String(repeating: "a", count: 48) + " https://github.com/o/r/pull/"
         try withHost(projects: { root in
             let cwd = root.path
             return [
@@ -946,6 +952,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
                             parentSessionId: "parent"),
                     Session(id: "other", title: long + "aé tail", cwd: cwd),
                     Session(id: "exact", title: long + "é", cwd: cwd),
+                    Session(id: "short", title: url + "123456 after", cwd: cwd),
+                    Session(id: "taken", title: url + "123-notes", cwd: cwd),
                 ], selectedSessionId: "parent"),
                 Project(id: "B", name: "Ops", cwd: cwd, sessions: [Session(id: "far", title: "\n", cwd: cwd)],
                         selectedSessionId: "far"),
@@ -963,17 +971,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
                 let now = Date()
                 try Data("0f1e2d3c-4b5a-4000-8000-000000000077\n".utf8)
                     .write(to: host.root.appendingPathComponent("\(receiver).copilot-session"))
-                try JSONEncoder().encode(AgentActivitySnapshot(
-                    schemaVersion: 1, updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
-                    foregroundTurnActive: false, scheduledTurnActive: false, activeSubagents: [], schedules: [],
-                    idleGeneration: 0, lastIdleAborted: false, lastIdleTurnKind: nil, error: nil,
-                    copilotSessionId: "0f1e2d3c-4b5a-4000-8000-000000000077", conversationEpoch: "epoch-1",
-                    operationReceiptVersion: 1, operationReceipts: [],
-                    workflow: RemoteSessionWorkflow(
-                        observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
-                        capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true, limitsKnown: true
-                    )
-                )).write(to: host.root.appendingPathComponent("\(receiver).agent-activity.json"))
+                try JSONEncoder().encode(sendReadySnapshot(at: now, copilotId: "0f1e2d3c-4b5a-4000-8000-000000000077"))
+                    .write(to: host.root.appendingPathComponent("\(receiver).agent-activity.json"))
                 var request = request("send-session-prompt", session: receiver, requestId: id, prompt: prompt)
                 request.senderSessionId = sender
                 request.promptMode = mode
@@ -1030,6 +1029,10 @@ final class PullRequestsHostCommandTests: XCTestCase {
             try assertHanded("Wake up", to: "parent", from: "parent", as: "session parent", "Ship it - GitHub Copilot")
             // A title of over 80 bytes is cut before the character that passes them, and marked.
             try assertHanded("Hello", to: "parent", from: "other", as: "session other", long + "a…")
+            // A cut never ends inside a number: the digits it would end in are dropped. So the line names no
+            // pull request that the title does not, where the cut shortens a number and where it ends one.
+            try assertHanded("Hello", to: "parent", from: "short", as: "session short", url + "…")
+            try assertHanded("Hello", to: "parent", from: "taken", as: "session taken", url + "…")
 
             // A prompt from outside any session, and one that names a session the app does not have, go bare.
             XCTAssertEqual(try handed("Wake up", to: "parent", from: nil), "Wake up")
