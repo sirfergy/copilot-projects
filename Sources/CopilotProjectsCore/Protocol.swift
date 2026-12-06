@@ -25,6 +25,9 @@ public struct ControlRequest: Codable, Sendable {
     public var prompt: String?
     /// How `send-session-prompt` delivers its prompt. Absent means `.enqueue`.
     public var promptMode: RemotePromptMode?
+    /// The session whose terminal `send-session-prompt` was run in, which the app names in a
+    /// first line before the prompt. Absent for a prompt sent from outside any session.
+    public var senderSessionId: String?
     public var hostId: String?
     public var parentSessionId: String?
     /// The queued prompt `queued-prompts` acts on.

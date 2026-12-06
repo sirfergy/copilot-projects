@@ -495,6 +495,11 @@ copilot-projects help
 
 Targeting flags (`--project`, `--session`) override the environment defaults.
 
+Before a prompt that `send-session-prompt` sends from inside a session's terminal, the app
+puts one line that names that session, whether it is the receiver's parent or child, and the
+time. [The README](../README.md#command-line-access) gives the line's form and when a prompt
+goes without it. The line is no proof of who sent a prompt.
+
 `list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
 session and none for what it does not know. `list-hosts --json` prints `{"hosts":[…]}` the
 same way: each host's health as the app last measured it, with the time of that

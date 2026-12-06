@@ -818,6 +818,29 @@ final class SessionParkingTests: XCTestCase {
         XCTAssertEqual(parking.model.parkedState(parking.id), .parking)
     }
 
+    func testAPromptRefusedAsParkedIsHandedOverUnderItsSenderLineOnceWhenItIsSentAgain() throws {
+        let sender = Session(title: "Coordinator", cwd: "/tmp")
+        let f = try Fixture(parked: ParkedSession(state: .resuming, sinceMilliseconds: 1), others: [sender])
+        let slot = f.sessions.appendingPathComponent("\(f.id).session-send.json")
+        let id = UUID()
+        func send() -> String? {
+            f.model.sendPullRequestsSessionPrompt(
+                requestId: id, projectId: nil, sessionId: f.id, prompt: "Carry on", senderSessionId: sender.id
+            ).code
+        }
+        XCTAssertEqual(send(), "parked")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: slot.path))
+        // The resumed tracker reports in, and the same request is sent again.
+        try f.publish()
+        f.model.refreshAgentActivitySnapshots()
+        XCTAssertEqual(send(), "queued")
+        struct Handoff: Decodable { let action: RemoteSessionAction }
+        let prompt = try XCTUnwrap(JSONDecoder().decode(Handoff.self, from: Data(contentsOf: slot)).action.prompt)
+        XCTAssertTrue(prompt.hasPrefix("[from session \(sender.id) at "), prompt)
+        XCTAssertTrue(prompt.hasSuffix(": Coordinator]\nCarry on"), prompt)
+        XCTAssertEqual(prompt.components(separatedBy: "[from ").count, 2, prompt)
+    }
+
     // MARK: - park-session and unpark-session
 
     private func command(_ name: String, _ sessionId: String, project: String? = nil) -> ControlRequest {

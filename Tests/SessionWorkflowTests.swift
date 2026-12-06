@@ -673,6 +673,15 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertEqual(received.last?.requestId, explicitId.uuidString)
         XCTAssertEqual(received.last?.prompt, "Run full test suite")
 
+        // The request names the session whose terminal the command runs in, and none outside one.
+        for sender in ["tab-1", nil] {
+            environment["COPILOT_PROJECTS_SESSION"] = sender
+            XCTAssertEqual(CLIMain.run([
+                "send-session-prompt", "--session", "s1", "--prompt", "Round 1 is clean",
+            ], environment: environment), 0)
+            XCTAssertEqual(received.last?.senderSessionId, sender)
+        }
+
         // Validation failures return exit code 2 without hitting the server.
         let sentCount = received.count
         let rejected: [[String]] = [
