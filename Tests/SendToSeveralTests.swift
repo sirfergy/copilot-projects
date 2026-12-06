@@ -124,6 +124,11 @@ final class SendToSeveralTests: XCTestCase {
         model.projects[at.p].sessions[at.s].parked = state.map { ParkedSession(state: $0, sinceMilliseconds: 1) }
     }
 
+    /// The line the session asks the user with, or nil when it asks nothing.
+    private func ask(_ sessionId: String) -> String? {
+        model.locateIndex(sessionId).flatMap { model.projects[$0.p].sessions[$0.s].ask }
+    }
+
     func testEachCheckedSessionIsHandedThePromptAsAPlainQueuedSendAndAnUncheckedOneNothing() throws {
         try start(twoProjects, ready: ["ship", "review", "fix", "docs"])
         dialog = [{ [unowned self] alert in
@@ -257,6 +262,38 @@ final class SendToSeveralTests: XCTestCase {
             "Sent to 0 of 3 sessions, 2 unconfirmed",
             "Ship it: \(reason)\nReview: Parked\nDocs: \(reason)",
         ]])
+    }
+
+    func testOnlyACheckedSessionThatTakesThePromptLosesTheLineItAsksYouWith() throws {
+        // Docs has no tracker, so it refuses the prompt.
+        try start(twoProjects, ready: ["ship", "review", "fix"])
+        let line = "Merge now or after the release"
+        for sessionId in ["ship", "review", "fix", "docs"] { model.setAsk(line, sessionId: sessionId) }
+        dialog = [{ [unowned self] alert in
+            tick("Ship it", "Review", "Docs", in: alert)
+            textView(alert).string = "Merge now"
+            park("ship", .parked)
+            return .alertFirstButtonReturn
+        }]
+        model.sendToSeveralSessionsInteractive()
+        XCTAssertEqual(alerts.last?[0], "Sent to 1 of 3 sessions")
+        // The prompt is the user's own, so the session that took it has its answer.
+        XCTAssertNil(ask("review"))
+        // One parked meanwhile, one that refused and one left unchecked were not answered.
+        XCTAssertEqual(ask("ship"), line)
+        XCTAssertEqual(ask("docs"), line)
+        XCTAssertEqual(ask("fix"), line)
+
+        // A ledger that cannot be read makes a send answer "could not confirm": the user may not have been heard.
+        try Data("not a ledger".utf8).write(to: root.appendingPathComponent("ledger.json"))
+        dialog.append { [unowned self] alert in
+            tick("Fix the build", in: alert)
+            textView(alert).string = "Merge now"
+            return .alertFirstButtonReturn
+        }
+        model.sendToSeveralSessionsInteractive()
+        XCTAssertEqual(alerts.last?[0], "Sent to 0 of 1 session, 1 unconfirmed")
+        XCTAssertEqual(ask("fix"), line)
     }
 
     func testASendWithNoPromptOrNothingCheckedKeepsTheDialogOpenAndCancelSendsNothing() throws {

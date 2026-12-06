@@ -230,7 +230,10 @@ it and a busy one queues it. A quick reply chosen from the pop-up fills in the
 prompt, and nothing is sent until you choose **Send**. When a session can't be
 handed the prompt, one alert names it and says why. A session whose answer could
 not be confirmed is listed there too and counted apart, since it may have the
-prompt: look at it before you send again. Every session the prompt reaches runs a
+prompt: look at it before you send again. The prompt is yours, so a session that
+is handed it no longer shows the line it left you with `ask-user`, as after a
+message from its transcript composer; a session the alert names keeps its line.
+Every session the prompt reaches runs a
 turn on it. A prompt that decides something, such as approving a merge, decides it
 in every session you checked, including any you didn't read first.
 
@@ -674,10 +677,12 @@ follows: no Mac banner while that session is on screen. The same line again post
 
 The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
 again (the new line replaces it), until you send the session a message from the transcript
-composer, or until the session is ended (a scripted `close-session` leaves a session alone
-while its line stands). A quick reply sent from the composer counts as your message.
+composer or a prompt with **Send to Several Sessions…**, or until the session is ended (a
+scripted `close-session` leaves a session alone while its line stands). A quick reply sent
+from the composer counts as your message.
 The line goes when you send: a message that Copilot then does not take leaves
-it cleared. Nothing else clears it. A message typed into the session's terminal does not:
+it cleared. A session that the alert of **Send to Several Sessions…** names keeps its
+line. Nothing else clears it. A message typed into the session's terminal does not:
 the app cannot tell it from a prompt another session or a script sent. A message from a
 client connected through remote access does not either: the session clears the line when it
 has its answer. Neither do the buttons under **Usage and background work** that send a

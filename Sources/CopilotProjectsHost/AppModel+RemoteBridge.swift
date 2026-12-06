@@ -3273,7 +3273,11 @@ extension AppModel {
             let response = sendPullRequestsSessionPrompt(
                 requestId: UUID(), projectId: nil, sessionId: session.id, prompt: prompt
             )
-            guard !response.ok else { continue }
+            guard !response.ok else {
+                // The prompt is the user's own, so it counts as the answer, as a message from the composer does.
+                setAsk(nil, sessionId: session.id)
+                continue
+            }
             listed.append("\(session.title): \(response.error ?? "")")
             if response.code == "indeterminate" { unconfirmed += 1 }
         }
