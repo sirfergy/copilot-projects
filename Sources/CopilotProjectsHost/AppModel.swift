@@ -302,7 +302,8 @@ final class AppModel: ObservableObject {
                 projectId: request.projectId,
                 sessionId: sessionId,
                 prompt: prompt,
-                mode: request.promptMode ?? .enqueue
+                mode: request.promptMode ?? .enqueue,
+                senderSessionId: request.senderSessionId
             )
         },
         setParentSession: { [unowned self] request in
