@@ -15,6 +15,7 @@ public enum CLIMain {
         "set-default-host",
         "session-host",
         "set-pull-requests",
+        "ask-user",
         "list-status", "ls",
         "new-project",
         "new-session",
@@ -186,6 +187,19 @@ public enum CLIMain {
                 return 2
             }
             req.action = rest.contains("--add") ? "add" : nil
+            req.text = named.positionals.joined(separator: " ")
+        case "ask-user":
+            // `--clear` is a switch here: as a flag it would take the word after it as its value.
+            let named = parseFlags(rest.filter { $0 != "--clear" })
+            let clear = rest.contains("--clear")
+            // Any other flag would take a word of the line as its value, and a clear takes no line.
+            let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+            guard extras.isEmpty, clear == named.positionals.isEmpty else {
+                fail("ask-user: \(extras.isEmpty ? "give one line, or --clear" : "unexpected " + extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects ask-user \"<one line>\" | --clear [--session ID]")
+                return 2
+            }
+            req.action = clear ? "clear" : nil
             req.text = named.positionals.joined(separator: " ")
         case "rename-project":
             req.name = parsed.flags["name"] ?? parsed.positionals.first
@@ -872,6 +886,8 @@ public enum CLIMain {
               [--session ID]
           copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
               [--add] [URL | OWNER/REPO#N ...] [--session ID]
+          copilot-projects ask-user "<one line>"   Leave the user a line on a session's row, or take it back
+              | --clear   [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]

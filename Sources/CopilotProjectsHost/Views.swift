@@ -256,7 +256,7 @@ struct WindowConfigurator: NSViewRepresentable {
 
 /// Roll-up of what every agent is doing, drawn as a trailing title-bar accessory:
 /// the running count (green), background-work sessions (purple), queued schedules
-/// (indigo), then the waiting (orange), failed (red), and ready (blue) counts;
+/// (indigo), then the waiting (orange), failed (red), asking (orange), and ready (blue) counts;
 /// "all idle" when nothing is active. Clicking any active count jumps to the next
 /// session in that state across all projects.
 struct FleetStatusBar: View {
@@ -268,6 +268,7 @@ struct FleetStatusBar: View {
         let scheduled = model.totalScheduled
         let waiting = model.totalWaiting
         let failed = model.totalFailed
+        let asks = model.totalAsks
         let ready = model.totalReady
         HStack(spacing: 10) {
             if running > 0 {
@@ -315,6 +316,11 @@ struct FleetStatusBar: View {
                     fleetCount(failed, "exclamationmark.triangle.fill", .red)
                 }
             }
+            if asks > 0 {
+                pill(.asks, help: "Jump to next session that asks you (⇧⌘A)", accessibilityLabel: "\(asks) asking") {
+                    fleetCount(asks, "person.fill.questionmark", .orange)
+                }
+            }
             if ready > 0 {
                 pill(
                     .ready,
@@ -324,7 +330,7 @@ struct FleetStatusBar: View {
                     fleetCount(ready, "checkmark.circle.fill", .blue)
                 }
             }
-            if running == 0, background == 0, scheduled == 0, waiting == 0, failed == 0, ready == 0 {
+            if running == 0, background == 0, scheduled == 0, waiting == 0, failed == 0, asks == 0, ready == 0 {
                 Text("all idle")
                     .foregroundStyle(StudioStyle.secondaryText)
                     .allowsHitTesting(false)
@@ -339,7 +345,7 @@ struct FleetStatusBar: View {
         .fixedSize()
         .background(
             Group {
-                if running > 0 || background > 0 || scheduled > 0 || waiting > 0 || failed > 0 || ready > 0 || !model.hostHealth.isEmpty {
+                if running > 0 || background > 0 || scheduled > 0 || waiting > 0 || failed > 0 || asks > 0 || ready > 0 || !model.hostHealth.isEmpty {
                     FleetStatusBarHitArea()
                 }
             }
@@ -1099,7 +1105,8 @@ struct DetailView: View {
                             action: action,
                             expectedConversationEpoch: (action.kind == .send && action.attachmentIds?.isEmpty == false)
                                 ? (composer.attachedEpoch ?? operation.conversationEpoch)
-                                : operation.conversationEpoch
+                                : operation.conversationEpoch,
+                            fromUser: true
                         )
                     },
                     onAnswerUserInput: { answer in
@@ -1861,6 +1868,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.hasBackgroundWork == rhs.session.hasBackgroundWork
             && lhs.session.schedules == rhs.session.schedules
             && lhs.session.inAutopilot == rhs.session.inAutopilot
+            && lhs.session.ask == rhs.session.ask
     }
 
     var showsUnreadIndicator: Bool {
@@ -1882,6 +1890,7 @@ struct SessionRow: View, Equatable {
             RemotePullRequestsContract.formattedElapsedDuration(fromMilliseconds: $0, nowMilliseconds: nowMilliseconds)
         }
         states.append(elapsed.map { "\(stateLabel) \($0)" } ?? stateLabel)
+        if let ask = session.ask { states.append("Ask: \(ask)") }
         if let hostLabel = hostDisplayName ?? session.hostId, !hostLabel.isEmpty {
             states.append("Running on \(hostLabel)")
         }
@@ -1939,6 +1948,13 @@ struct SessionRow: View, Equatable {
                             .font(.body.weight(.medium))
                             .lineLimit(2)
                             .help(session.title)
+                        if let ask = session.ask {
+                            Label(ask, systemImage: "person.fill.questionmark")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                                .help("Asks you: \(ask)")
+                        }
                         let showsRunningElapsed = session.status == .running
                             && session.effectiveRunningStartedAtMilliseconds != nil
                         let showsBackgroundBadge = session.hasBackgroundWork

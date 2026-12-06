@@ -921,6 +921,7 @@ extension AppModel {
                             unreadMarker: session.offersMarkAsRead ? session.unreadMarker : nil,
                             // What the Mac's own sidebar, ⇧⌘A and End Session use.
                             attention: session.attention.map(RemoteSessionAttention.init),
+                            ask: session.ask,
                             needsEndConfirmation: session.requiresEndConfirmation,
                             hostId: remoteHost?.id,
                             hostDisplayName: remoteHost?.displayName,
@@ -1815,7 +1816,8 @@ extension AppModel {
         sessionId: String,
         action: RemoteSessionAction,
         expectedConversationEpoch: String? = nil,
-        pollInterval: Duration = .milliseconds(500)
+        pollInterval: Duration = .milliseconds(500),
+        fromUser: Bool = false
     ) async -> RemoteWorkflowActionResult {
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
@@ -1835,6 +1837,8 @@ extension AppModel {
         guard performSessionAction(sessionId: sessionId, action: action, operation: operation) == .accepted else {
             return RemoteWorkflowActionResult(state: .rejected, message: "The session action was not accepted.")
         }
+        // The user's message from the transcript composer answers what the session asked.
+        if fromUser, action.kind == .send { setAsk(nil, sessionId: sessionId) }
         guard let receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: action.kind.rawValue,
             pollInterval: pollInterval, adapter: adapter

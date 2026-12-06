@@ -154,8 +154,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
   reclaim space; background sessions keep running.
 - **Attention at a glance.** Running and waiting indicators (including a live
   turn elapsed timer while running and clickable `#PR` pills when linked to pull
-  requests), unread markers, failed-request markers, and native notifications help
-  you find the session that needs you. Pending
+  requests), unread markers, failed-request markers, a line a session leaves you with
+  `ask-user`, and native notifications help you find the session that needs you. Pending
   questions keep the waiting indicator visible even while other activity continues.
 - **Session details.** Read each turn as Markdown in the
   [transcript view](#transcript-view), and see usage, background agents, and
@@ -516,6 +516,7 @@ copilot-projects list-projects
 copilot-projects list-hosts
 copilot-projects session-host
 copilot-projects set-pull-requests https://github.com/owner/repo/pull/12
+copilot-projects ask-user "Pick the rollout: a flag or a ramp"
 copilot-projects list-status
 copilot-projects new-project myapp --default-host woodhaven
 copilot-projects set-default-host woodhaven --project <id>
@@ -546,6 +547,42 @@ are added to the ones it shows now. From then on the session shows what was set,
 nothing collected is added. A pull request opened through a script is not collected, so the
 script, or Copilot after it, runs the command. A name is one argument, and the command
 prints the pull requests it set. A flag it does not take, or a blank name, is refused.
+
+A session can leave you one line to decide on without stopping for it:
+`copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
+asks with its own question tool, it does not hold the turn: the session goes on, and its
+scheduled prompts and queued messages keep arriving. The line shows under the session's name
+in the sidebar (hover it for **Asks you** and the whole line), the status bar counts the
+session, and **Next Session Needing Attention** visits it after sessions that wait for input,
+beside failed requests, whether the session is running, idle or parked. A child session's
+line is on the child's own row, which shows under a collapsed parent. `list-status` prints
+it after the status, as `idle — Asks you: <line>`, and as `idle — Parked; asks you: <line>`
+for a parked session. The app keeps one line of at most 200 characters: line breaks,
+control characters and runs of blanks become single spaces, and a longer text is cut. The
+command prints the line it kept, and the line is saved with the session, so it is there
+after the app restarts. A new line (one where none stood, or one that differs from the line
+that stands) posts a notification titled **Asks you**, under the rule every notification of
+a session follows: no Mac banner while that session is on screen. The same line again posts
+nothing.
+
+The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
+again (the new line replaces it), until you send the session a message from the transcript
+composer, or until the session is ended. It goes when you send: a message that Copilot then
+does not take leaves the line cleared. Nothing else clears it. A message typed into the
+session's terminal does not: the app cannot tell it from a prompt another session or a
+script sent. A message from a client connected through remote access does not either: the
+session clears the line when it has its answer. Neither does a button that sends a fixed
+prompt, a scheduled prompt, a prompt sent with `send-session-prompt`, parking, or restarting
+or quitting Copilot in the tab. To take a line back yourself, run
+`copilot-projects ask-user --clear --session <id>` in any terminal (`list-status` prints the
+id). The command takes a line or `--clear`, not both, and `--session <id>` for another
+session; any other flag is refused, and a line that starts with two dashes goes after `--`.
+
+The mark shows only what sessions run, so a session's instructions should say when: run
+`ask-user` when a turn ends with a decision left for the user; run `ask-user --clear` when
+it is answered or the session has decided it; a step that is the user's by rule, such as
+a merge the user keeps, is not an ask. A session that follows this runs the command again
+when your message was not the answer.
 
 The automation command `new-session` still creates a plain shell. To start Copilot
 with a prompt from a script, use `new-copilot-session` (pass `--host <host>` to
