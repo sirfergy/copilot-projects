@@ -616,9 +616,10 @@ for it: it is told once it runs again.
 A watch does not hold off the timer of **After 4 Hours** and **After 24 Hours** as a
 scheduled prompt does, so with either set a session that only watches is parked once it has
 been idle that long. A session whose Copilot never takes a prompt from the app, such as one
-on a remote runtime, is never told. A state can be about 15 minutes old, so the prompt can
-come that long after the merge, and later while the app's reads fail (see
-`pullRequestStatesReadAt` below).
+on a remote runtime, is never told. A watched pull request that no account can read any
+longer stays watched and is not told; `pullRequestStates` keeps the last state read. A state
+can be about 15 minutes old, so the prompt can come that long after the merge, and later
+while the app's reads fail (see `pullRequestStatesReadAt` below).
 
 The pull requests a prompt names count as told once the app has handed the prompt to the
 session's tracker: it is not sent again, also when Copilot then does not take it. A session

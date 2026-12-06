@@ -67,14 +67,14 @@ extension AppModel {
     }
 
     /// Tells each session of its watched pull requests whose state is no longer the one it was last told: one
-    /// prompt with as many of them as always fit one, in fixed words that hold nothing a third party wrote, as
+    /// prompt with no more of them than always fit one, in fixed words that hold nothing a third party wrote, as
     /// a steer to a session that `takesPullRequestNews` and is not parked. Any other session keeps its watch
     /// and is tried again at each later scan, and one whose send is refused too. A pull request the session is
     /// told of is watched no longer. Runs with every tracker scan.
     func tellPullRequestWatches(now: Date) {
         for session in projects.flatMap(\.sessions) {
             guard let watch = session.pullRequestWatch else { continue }
-            // As many as fit a prompt when each has the longest name GitHub allows. The rest stay watched and follow.
+            // Few enough to fit a prompt when each has the longest name GitHub allows. The rest stay watched and follow.
             let news = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key].flatMap { $0.rawValue == watch[key] ? nil : (key: key, state: $0) }
             }.prefix(40)
