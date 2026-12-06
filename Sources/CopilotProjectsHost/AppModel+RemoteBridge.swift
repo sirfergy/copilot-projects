@@ -3249,6 +3249,42 @@ extension AppModel {
         )
     }
 
+    /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
+    /// `send-session-prompt` hands it to one. A session in any state of parking is passed over: a send to
+    /// it is refused, and a send to a parked one still starts its Copilot. One alert names the sessions
+    /// that could not be handed the prompt, and those whose answer could not be confirmed, each with the
+    /// send's reason. Its title counts the unconfirmed apart: they may have the prompt.
+    func sendToSeveralSessionsInteractive() {
+        let editor = SendToSeveralEditor(
+            projects: projects.map {
+                (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
+            },
+            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies
+        )
+        guard let (sessions, prompt) = editor.run(present: runAlert) else { return }
+        var listed: [String] = []
+        var unconfirmed = 0
+        for session in sessions {
+            // The dialog offers no parked session, and one can be parked while it is open.
+            if let parked = locateIndex(session.id).flatMap({ projects[$0.p].sessions[$0.s].parked }) {
+                listed.append("\(session.title): \(parked.label)")
+                continue
+            }
+            let response = sendPullRequestsSessionPrompt(
+                requestId: UUID(), projectId: nil, sessionId: session.id, prompt: prompt
+            )
+            guard !response.ok else { continue }
+            listed.append("\(session.title): \(response.error ?? "")")
+            if response.code == "indeterminate" { unconfirmed += 1 }
+        }
+        guard !listed.isEmpty else { return }
+        let sent = "\(sessions.count - listed.count) of \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
+        presentAlert(
+            title: "Sent to \(sent)" + (unconfirmed == 0 ? "" : ", \(unconfirmed) unconfirmed"),
+            message: listed.joined(separator: "\n")
+        )
+    }
+
     /// The line the app puts before a prompt that one session sends another: who sent it, and when by the
     /// app's clock. Nil for a sender the app does not have, and for a prompt that leaves the line no room.
     private func senderLine(from senderId: String?, to receiverId: String, at time: Date, prompt: String) -> String? {

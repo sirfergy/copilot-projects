@@ -253,6 +253,7 @@ private struct WorkspaceCommands: Commands {
                         model.globalSelectedSessionId.map(model.resumeParkedSession)
                     }
                 }
+                Button("Send to Several Sessions…") { model.sendToSeveralSessionsInteractive() }
                 Divider()
                 Button("Find Session…") { input.presentSessionFinder() }
                     .keyboardShortcut("k", modifiers: .command)
