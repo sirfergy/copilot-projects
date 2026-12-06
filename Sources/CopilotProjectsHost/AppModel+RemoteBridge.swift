@@ -3249,6 +3249,35 @@ extension AppModel {
         )
     }
 
+    /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
+    /// `send-session-prompt` hands it to one. A parked session is passed over, since a send to it is
+    /// refused and still starts its Copilot. One alert names the sessions that could not be handed the
+    /// prompt, and those whose answer could not be confirmed, each with the send's reason.
+    func sendToSeveralSessionsInteractive() {
+        let editor = SendToSeveralEditor(
+            projects: projects.map {
+                (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
+            },
+            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies
+        )
+        guard let (sessions, prompt) = editor.run(present: runAlert) else { return }
+        var refused: [String] = []
+        for session in sessions {
+            // The dialog offers no parked session, and one can be parked while it is open.
+            if let parked = locateIndex(session.id).flatMap({ projects[$0.p].sessions[$0.s].parked }) {
+                refused.append("\(session.title): \(parked.label)")
+                continue
+            }
+            let response = sendPullRequestsSessionPrompt(
+                requestId: UUID(), projectId: nil, sessionId: session.id, prompt: prompt
+            )
+            if !response.ok { refused.append("\(session.title): \(response.error ?? "")") }
+        }
+        guard !refused.isEmpty else { return }
+        let sent = "\(sessions.count - refused.count) of \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
+        presentAlert(title: "Sent to \(sent)", message: refused.joined(separator: "\n"))
+    }
+
     /// The line the app puts before a prompt that one session sends another: who sent it, and when by the
     /// app's clock. Nil for a sender the app does not have, and for a prompt that leaves the line no room.
     private func senderLine(from senderId: String?, to receiverId: String, at time: Date, prompt: String) -> String? {

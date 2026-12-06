@@ -220,6 +220,17 @@ accessibility labels.
 Hold `⌘` or `⌃` to reveal numbered navigation hints. Use **Show session details**
 in the session's heading to open the [transcript view](#transcript-view).
 
+**Send to Several Sessions…** in the Session menu sends one prompt to the sessions
+you check in a list of every session, under its project. Nothing is checked to
+begin with, and a parked session can't be checked. Each checked session gets the
+prompt as a script's `send-session-prompt` would give it: an idle session starts on
+it and a busy one queues it. A quick reply chosen from the pop-up fills in the
+prompt, and nothing is sent until you choose **Send**. When a session can't be
+handed the prompt, one alert names it and says why; a session whose answer could
+not be confirmed is listed there too. Every session the prompt reaches runs a turn
+on it. A prompt that decides something, such as approving a merge, decides it in
+every session you checked, including any you didn't read first.
+
 ### Find a session
 
 **Find Session…** (`⌘K`, also in the Session menu) lists every session across

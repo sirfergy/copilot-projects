@@ -1539,3 +1539,121 @@ enum PromptTemplateEditor {
         }
     }
 }
+
+/// The dialog of Send to Several Sessions…: a checkbox for every session under its
+/// project's name, the quick replies, and the prompt.
+@MainActor
+final class SendToSeveralEditor: NSObject {
+    /// Lays out from its top, so the list opens at its first row.
+    private final class Checklist: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private let alert = NSAlert()
+    private let textView: NSTextView
+    private var boxes: [(session: Session, box: NSButton)] = []
+
+    /// `projects` holds each project's name and its sessions as the session list orders them.
+    init(projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem]) {
+        let (editor, textView) = CopilotPromptComposer.makePromptEditorScrollView(
+            initialText: "",
+            font: .systemFont(ofSize: NSFont.systemFontSize)
+        )
+        self.textView = textView
+        super.init()
+        textView.setAccessibilityLabel("Prompt")
+        alert.messageText = "Send to Several Sessions"
+        alert.informativeText = "Each session you check gets the prompt and runs a turn on it. "
+            + "A busy session queues it. Return adds a line; Command-Return sends."
+        alert.addButton(withTitle: "Send")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].keyEquivalent = "\r"
+        alert.buttons[0].keyEquivalentModifierMask = [.command]
+        alert.buttons[1].keyEquivalent = "\u{1b}"
+
+        func label(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+            return label
+        }
+        let list = Checklist()
+        var bottom: CGFloat = 0
+        for project in projects {
+            let name = label(project.name)
+            name.textColor = .secondaryLabelColor
+            name.frame = NSRect(x: 8, y: bottom + 6, width: 412, height: 16)
+            list.addSubview(name)
+            bottom += 24
+            for item in project.sessions {
+                let title = item.session.parked.map { "\(item.session.title) — \($0.label)" } ?? item.session.title
+                let box = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+                box.isEnabled = item.session.parked == nil
+                // Tab moves from box to box past the project's name, so the box says it too.
+                box.setAccessibilityLabel("\(title), \(project.name)")
+                let indent: CGFloat = item.isChild ? 28 : 8
+                box.frame = NSRect(x: indent, y: bottom, width: 420 - indent, height: 20)
+                list.addSubview(box)
+                boxes.append((item.session, box))
+                bottom += 22
+            }
+        }
+        list.frame = NSRect(x: 0, y: 0, width: 440, height: bottom + 4)
+        let listScrollView = NSScrollView()
+        listScrollView.hasVerticalScroller = true
+        listScrollView.borderType = .bezelBorder
+        listScrollView.documentView = list
+
+        // From the bottom: the prompt, the quick replies when there are any, the list.
+        editor.frame = NSRect(x: 0, y: 0, width: 440, height: 120)
+        var top: CGFloat = 128
+        var views: [NSView] = [editor, listScrollView]
+        if !quickReplies.isEmpty {
+            let popUp = NSPopUpButton(frame: NSRect(x: 80, y: top, width: 220, height: 24), pullsDown: false)
+            popUp.addItem(withTitle: "None")
+            // `addItem(withTitle:)` removes an item with the same title, and a reply can be labelled "None".
+            for reply in quickReplies {
+                let item = NSMenuItem(title: reply.label, action: nil, keyEquivalent: "")
+                item.representedObject = reply.prompt
+                popUp.menu?.addItem(item)
+            }
+            popUp.target = self
+            popUp.action = #selector(quickReplyChosen(_:))
+            popUp.setAccessibilityLabel("Quick reply")
+            let title = label("Quick reply:")
+            title.frame = NSRect(x: 0, y: top + 2, width: 76, height: 20)
+            views += [title, popUp]
+            top += 32
+        }
+        listScrollView.frame = NSRect(x: 0, y: top, width: 440, height: 200)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: top + 200))
+        views.forEach(container.addSubview)
+        alert.accessoryView = container
+    }
+
+    /// Puts the chosen reply's prompt in the editor, as an edit of its own that Undo takes back.
+    /// Nothing is sent until Send.
+    @objc private func quickReplyChosen(_ sender: NSPopUpButton) {
+        guard let prompt = sender.selectedItem?.representedObject as? String else { return }
+        textView.breakUndoCoalescing()
+        let all = NSRange(location: 0, length: (textView.string as NSString).length)
+        textView.insertText(prompt, replacementRange: all)
+    }
+
+    /// The checked sessions in the list's order and the prompt, or nil when the dialog is cancelled.
+    /// A send with nothing checked, or with a prompt that can't be sent, says so and stays open.
+    func run(
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse
+    ) -> (sessions: [Session], prompt: String)? {
+        while true {
+            alert.layout()
+            alert.window.initialFirstResponder = textView
+            guard present(alert) == .alertFirstButtonReturn else { return nil }
+            let checked = boxes.filter { $0.box.state == .on }.map(\.session)
+            let problem = checked.isEmpty ? "Check at least one session."
+                : SessionInputValidation.isValidPrompt(textView.string) ? nil
+                : AppModel.CopilotSessionStartError.invalidPrompt.localizedDescription
+            guard let problem else { return (checked, textView.string) }
+            alert.informativeText = problem + " Command-Return sends."
+        }
+    }
+}
