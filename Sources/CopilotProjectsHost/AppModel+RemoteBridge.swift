@@ -1588,13 +1588,18 @@ extension AppModel {
         sessionId: String,
         action: RemoteSessionAction,
         operation: CLIOperationRequest,
-        now: Date = Date()
+        now: Date = Date(),
+        senderLine: String? = nil
     ) -> RemoteUserInputResult {
         let clock = advancingClock(from: now)
         guard locateIndex(sessionId) != nil, action.isValid,
               let kind = CLISDKOperationKind(rawValue: action.kind.rawValue) else {
             return .invalid
         }
+        // A prompt one session sends another is handed over under the app's line. The operation's
+        // fingerprint stays the bare action's, so a replay at a later time is the same request.
+        var handed = action
+        if let senderLine { handed.prompt = action.prompt.map { senderLine + "\n" + $0 } }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
             resumeMarkerDirectory: resumeMarkerDirectory
@@ -1659,7 +1664,7 @@ extension AppModel {
                     conversationEpoch: metadata.conversationEpoch,
                     kind: metadata.kind,
                     payloadFingerprint: metadata.payloadFingerprint,
-                    action: action
+                    action: handed
                 )
             }
         )
@@ -3042,6 +3047,7 @@ extension AppModel {
         sessionId: String,
         prompt: String,
         mode: RemotePromptMode = .enqueue,
+        senderSessionId: String? = nil,
         expectedConversationEpoch: String? = nil,
         now: Date = Date()
     ) -> ControlResponse {
@@ -3207,7 +3213,10 @@ extension AppModel {
                 )
             }
             let operation = CLIOperationRequest(operationId: requestId.uuidString, conversationEpoch: epoch)
-            switch performSessionAction(sessionId: sessionId, action: action, operation: operation, now: clock()) {
+            let line = senderLine(from: senderSessionId, to: sessionId, at: intentAt, prompt: normalizedPrompt)
+            switch performSessionAction(
+                sessionId: sessionId, action: action, operation: operation, now: clock(), senderLine: line
+            ) {
             case .accepted:
                 _ = rememberSentPullRequestsPrompt(
                     requestId: requestId,
@@ -3238,6 +3247,22 @@ extension AppModel {
             "That session can’t take a prompt from here right now. Check that Copilot is running in its terminal, or type the prompt there.",
             code: "no-copilot"
         )
+    }
+
+    /// The line the app puts before a prompt that one session sends another: who sent it, and when by the
+    /// app's clock. Nil for a sender the app does not have, and for a prompt that leaves the line no room.
+    private func senderLine(from senderId: String?, to receiverId: String, at time: Date, prompt: String) -> String? {
+        guard let senderId, let sender = locateIndex(senderId) else { return nil }
+        let project = projects[sender.p]
+        var title = RemoteSessionSearchContract.sanitizedTitle(project.sessions[sender.s].title) ?? ""
+        // A cut title would be text the sender never wrote, so a long one is left out.
+        if title.utf8.count > 80 { title = "" }
+        let relation = project.effectiveParentSessionId(for: receiverId) == senderId ? "your parent, "
+            : project.effectiveParentSessionId(for: senderId) == receiverId ? "your child, " : ""
+        let stamp = ISO8601DateFormatter()
+        stamp.timeZone = .current
+        let line = "[from \(relation)session \(senderId) at \(stamp.string(from: time)): \(title)]"
+        return line.utf8.count + 1 + prompt.utf8.count <= SessionInputValidation.maximumPromptBytes ? line : nil
     }
 
     private func resolveNativePullRequestsPrompt(

@@ -550,6 +550,12 @@ nothing collected is added. A pull request opened through a script is not collec
 script, or Copilot after it, runs the command. A name is one argument, and the command
 prints the pull requests it set. A flag it does not take, or a blank name, is refused.
 
+A pill shows what GitHub last said of its pull request: a merged one has a circled check
+mark in place of the pull request symbol, and one closed without merging a circled cross.
+An open one looks like one whose state the app does not know. VoiceOver says the state of
+each pill it knows, `open` too, with the session's status. How the app learns the states,
+and how old one can be, is under `pullRequestStates` below.
+
 A session can leave you one line to decide on without stopping for it:
 `copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot
 asks with its own question tool, it does not hold the turn: the session goes on, and its
@@ -596,7 +602,7 @@ same sessions in the same order as one line of JSON, `{"sessions":[…]}`, with 
 holds of each:
 
 ```json
-{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
+{"sessions":[{"activeSubagentCount":0,"contextTokenLimit":200000,"contextTokens":81234,"copilotSessionId":"0f1e2d3c-4b5a-4000-8000-000000000001","foregroundTurnActive":true,"host":"local","id":"<session id>","mode":"autopilot","oldestQuestionAt":"2026-12-05T21:02:11.000Z","openPermissionCount":0,"openQuestionCount":1,"parentSessionId":"<session id>","project":{"id":"<project id>","name":"Fleet"},"pullRequestStates":{"owner/repo#12":"open"},"pullRequests":["owner/repo#12"],"queuedPromptCount":1,"scheduleCount":1,"scheduledTurnActive":false,"status":"waiting","title":"Child","unread":true}]}
 ```
 
 | Key | Value | Absent when |
@@ -610,6 +616,7 @@ holds of each:
 | `ask` | The line it left you with `ask-user` | it asks nothing |
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
+| `pullRequestStates` | What GitHub last said of those pull requests: an object from each one's `owner/repo#N`, written as in `pullRequests`, to `open`, `merged` or `closed`. It holds only the ones whose state the app knows | the app knows the state of none of them |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |
@@ -646,6 +653,18 @@ under a second old and never older than those 15 seconds. `status` keeps its las
 while the app holds no reading it can use, or while the reading's own check of Copilot is
 not usable, so it can stand beside no tracker keys, or beside keys that disagree with it,
 until the app takes the session's Copilot as gone.
+
+`pullRequestStates` does not come from the tracker, so a parked session has it like any
+other. The app asks GitHub for the states when it starts and then at most every 15 minutes,
+with the accounts `gh` is signed in to, so a state can be about 15 minutes old. A read that
+fails keeps what was known, and a state is then older. `merged` is final, and the app does
+not ask for that pull request again while a session holds it. `closed` is closed without
+merging, and can be opened again. Each time it looks, the app forgets the state of a pull
+request that no session holds, so one that a session takes up later has no state until it
+is read. One that is given up and taken again before that look keeps what was last read
+until the look, which is still about 15 minutes old. A pull request that is missing from
+the object is not known to the app, which does not say that it is open: GitHub has not
+answered for it yet, or none of those accounts can read it.
 
 If the app could not load its saved workspace, the command prints no document and exits
 non-zero, saying that the workspace state is unavailable: an empty list would say that
@@ -918,6 +937,42 @@ does not send twice while the app remembers the request (about a week); replayin
 with a different prompt, session or `--steer` exits 3.
 An app left running from before it learned `--steer` ignores it and queues the
 prompt, so restart the app after updating.
+
+A prompt sent from inside a session's terminal reaches the other session under one
+line that the app puts before it, which says who sent it and when:
+
+```text
+[from your parent, session 6F9619FF-8B86-D011-B42D-00C04FC964FF at 2026-03-01T14:05:09-08:00: Ship the importer - GitHub Copilot]
+```
+
+So write neither a sender nor a time into such a prompt. The id is the sender's
+whole id, which a reply passes to `--session`. `your parent, ` or `your child, `
+stands before `session` when the sender is the receiver's parent or its child, and
+nothing otherwise. The time is the Mac's clock when the app hands the prompt to the
+receiver's tracker, as local time with its offset from UTC. The title is the
+sender's as `list-status` prints it, with control characters and line breaks made
+spaces and each run of spaces one. A title of over 80 bytes is left out, not cut;
+in a script of several bytes to the character that is fewer than 80 characters.
+The line and the
+prompt share the 8,192 bytes a prompt may have, and a prompt that leaves the line no
+room is sent without it: with the app's own session ids the line has at most 175
+bytes, so a prompt of up to 8,000 bytes always has room. Replaying a `--request-id`
+adds no second line. An app left running from before it learned to write the line
+sends the prompt without it, so restart the app after updating.
+
+The sender is the session that `COPILOT_PROJECTS_SESSION` names, which the app sets
+in each session's terminal. A session that sends itself a prompt is named as any
+other sender, with no words before `session`. A prompt sent from outside any
+session, or under a value the app has no session for, gets no line, and
+`env -u COPILOT_PROJECTS_SESSION copilot-projects send-session-prompt …` sends one
+without it from inside a session. The line is no proof of who sent a prompt: any
+program can set that variable or write such a line itself, and a prompt without the
+line is not thereby the user's own.
+
+The line is part of the prompt's text. The transcript and the list of queued prompts
+show it, **Take back** puts it in the composer with the prompt, and it begins a
+session's starting prompt when the prompt is the session's first. A pull request URL
+in the sender's title counts as one the prompt names.
 
 To see the prompts a session's Copilot has not started yet, and to send one now or take
 it back, use `queued-prompts`:

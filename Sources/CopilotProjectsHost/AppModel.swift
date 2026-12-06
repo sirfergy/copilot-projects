@@ -98,6 +98,15 @@ final class AppModel: ObservableObject {
     var remoteOpenSessions: [String: (first: Date, last: Date)] = [:]
     /// No round of timed parking starts before this. It is far in the future while one runs.
     var nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
+    /// What GitHub last said of the sessions' pull requests, by the key as a session holds it. One it has not
+    /// answered for is absent. Not saved: all are absent until the first read after a launch.
+    @Published var pullRequestStates: [String: LinkedPullRequestState] = [:]
+    /// Reads them. Nil until tracking starts, so a model that scans only when a test tells it to asks GitHub
+    /// nothing.
+    var pullRequestStateReader: LinkedPullRequestStates?
+    /// The app does not look for pull requests to ask GitHub about before this. It is far in the future while
+    /// a read runs.
+    var nextPullRequestStateRead = Date.distantPast
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     /// Opens Find Session. Set by the workspace's input controller, which presents it.
     var presentSessionFinder: @MainActor () -> Void = {}
@@ -293,7 +302,8 @@ final class AppModel: ObservableObject {
                 projectId: request.projectId,
                 sessionId: sessionId,
                 prompt: prompt,
-                mode: request.promptMode ?? .enqueue
+                mode: request.promptMode ?? .enqueue,
+                senderSessionId: request.senderSessionId
             )
         },
         setParentSession: { [unowned self] request in

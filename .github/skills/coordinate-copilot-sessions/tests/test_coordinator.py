@@ -295,6 +295,10 @@ class CoordinatorTests(unittest.TestCase):
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
 
+            # The first send runs in a session's terminal, the second outside any session.
+            session = mock.patch.dict(coordinator.os.environ, {"COPILOT_PROJECTS_SESSION": "TAB-1"})
+            session.start()
+            self.addCleanup(session.stop)
             res = coordinator.send_session_prompt(
                 session_id="S1",
                 project_id="P1",
@@ -303,6 +307,7 @@ class CoordinatorTests(unittest.TestCase):
             )
             t.join(timeout=2)
 
+            del coordinator.os.environ["COPILOT_PROJECTS_SESSION"]
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
             with contextlib.redirect_stdout(io.StringIO()):
@@ -322,6 +327,8 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotIn("promptMode", received[0])
             self.assertEqual(rc, 0)
             self.assertEqual(received[1].get("promptMode"), "immediate")
+            self.assertEqual(received[0].get("senderSessionId"), "TAB-1")
+            self.assertNotIn("senderSessionId", received[1])
         finally:
             if sock_file.exists():
                 sock_file.unlink()

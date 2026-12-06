@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsPullRequests
 
 struct RootView: View {
     @ObservedObject var model: AppModel
@@ -1219,7 +1220,8 @@ struct SessionBrowser: View {
                     model: model,
                     project: project,
                     showTabNumbers: model.numberHint == .tabs,
-                    expandedParentIds: model.expandedParentSessionIds
+                    expandedParentIds: model.expandedParentSessionIds,
+                    pullRequestStates: model.pullRequestStates
                 )
                     .id(project.id)
             } else {
@@ -1260,6 +1262,7 @@ private struct SessionList: View {
     let project: Project
     let showTabNumbers: Bool
     let expandedParentIds: Set<String>
+    let pullRequestStates: [String: LinkedPullRequestState]
     @AppStorage(SessionParking.settingKey) private var parkIdleSessions = SessionParking.off
     @State private var draggedSession: Session?
     @State private var dropTarget: SessionDropTarget?
@@ -1293,6 +1296,7 @@ private struct SessionList: View {
                             childSummary: item.childSummary,
                             isExpanded: item.isExpanded,
                             isDropTarget: dropTarget == .group(session.id),
+                            pullRequestStates: session.pullRequestStates(in: pullRequestStates),
                             onToggleExpand: item.childSummary != nil ? {
                                 model.toggleParentSessionExpanded(session.id)
                             } : nil,
@@ -1795,6 +1799,18 @@ struct RunningElapsedLabel: View, Equatable {
 
 struct PullRequestBadge: View, Equatable {
     let key: String
+    /// What GitHub last said of it: nil while the app does not know.
+    var state: LinkedPullRequestState? = nil
+
+    /// A merged one and a closed one each have a symbol of their own. An open one keeps the symbol of one whose
+    /// state the app does not know. At this size a merge arrow is not told from the pull request's own symbol.
+    var symbolName: String {
+        switch state {
+        case .merged: return "checkmark.circle"
+        case .closed: return "xmark.circle"
+        case .open, nil: return "arrow.triangle.pull"
+        }
+    }
 
     var body: some View {
         let shortLabel = RemotePullRequestsContract.shortDisplayLabel(for: key)
@@ -1805,7 +1821,7 @@ struct PullRequestBadge: View, Equatable {
             }
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.pull")
+                Image(systemName: symbolName)
                     .font(.system(size: 9, weight: .medium))
                 Text(shortLabel)
                     .font(.system(size: 10, weight: .medium))
@@ -1841,6 +1857,8 @@ struct SessionRow: View, Equatable {
     var childSummary: SessionChildSummary? = nil
     var isExpanded: Bool = false
     var isDropTarget: Bool = false
+    /// The states the app knows of this session's pull requests, by key.
+    var pullRequestStates: [String: LinkedPullRequestState] = [:]
     var onToggleExpand: (() -> Void)? = nil
     let onSelect: () -> Void
     let onClose: () -> Void
@@ -1862,6 +1880,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.status == rhs.session.status
             && lhs.session.effectiveRunningStartedAtMilliseconds == rhs.session.effectiveRunningStartedAtMilliseconds
             && lhs.session.effectivePullRequestKeys == rhs.session.effectivePullRequestKeys
+            && lhs.pullRequestStates == rhs.pullRequestStates
             && lhs.session.failedRequest == rhs.session.failedRequest
             && lhs.session.finishedUnseen == rhs.session.finishedUnseen
             && lhs.session.isUnread == rhs.session.isUnread
@@ -1880,6 +1899,9 @@ struct SessionRow: View, Equatable {
         return session.isUnread && (showNumber || session.status != .idle
             || !session.finishedUnseen || session.failedRequest != nil || session.markedUnread)
     }
+
+    /// The pull requests the row draws a pill for.
+    var drawnPullRequestKeys: [String] { Array(session.effectivePullRequestKeys.prefix(2)) }
 
     var accessibilityStatus: String { accessibilityStatus() }
 
@@ -1906,6 +1928,10 @@ struct SessionRow: View, Equatable {
         if session.hasBackgroundWork { states.append("Background work active") }
         if !session.schedules.isEmpty { states.append("Scheduled work") }
         if session.inAutopilot { states.append("Autopilot") }
+        // Only of the pull requests the row draws.
+        for key in drawnPullRequestKeys {
+            if let state = pullRequestStates[key] { states.append("Pull request \(key) \(state.rawValue)") }
+        }
         return states.joined(separator: ", ")
     }
 
@@ -2001,7 +2027,7 @@ struct SessionRow: View, Equatable {
                                 .help("\(isExpanded ? "Collapse" : "Expand") (\(childSummary.label))")
                                 .accessibilityIdentifier("session-child-summary")
                         }
-                        let prKeys = Array(session.effectivePullRequestKeys.prefix(2))
+                        let prKeys = drawnPullRequestKeys
                         let hostLabel = (hostDisplayName ?? session.hostId).flatMap { $0.isEmpty ? nil : $0 }
                         if hostLabel != nil || !prKeys.isEmpty {
                             HStack(spacing: 5) {
@@ -2009,7 +2035,7 @@ struct SessionRow: View, Equatable {
                                     HostBadge(name: hostLabel)
                                 }
                                 ForEach(prKeys, id: \.self) { key in
-                                    PullRequestBadge(key: key)
+                                    PullRequestBadge(key: key, state: pullRequestStates[key])
                                 }
                             }
                         }
@@ -2068,7 +2094,7 @@ struct SessionRow: View, Equatable {
                         .accessibilityValue(accessibilityStatus)
                         .accessibilityAddTraits(isActive ? .isSelected : [])
                 }
-                ForEach(Array(session.effectivePullRequestKeys.prefix(2)), id: \.self) { key in
+                ForEach(drawnPullRequestKeys, id: \.self) { key in
                     if let urlString = RemotePullRequestsContract.pullRequestURL(for: key),
                        let url = URL(string: urlString) {
                         Button("Open \(key) on GitHub") {
