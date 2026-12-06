@@ -36,6 +36,7 @@ struct DesktopUserInputCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(StudioStyle.secondaryText)
                 Spacer()
+                QuestionAgeLabel(cardAskedAt: request.requestedAt)
                 if request.agentId != nil {
                     Text("Subagent question")
                         .font(.caption2.weight(.semibold))
@@ -204,6 +205,7 @@ struct DesktopElicitationCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(StudioStyle.secondaryText)
                 Spacer()
+                QuestionAgeLabel(cardAskedAt: request.requestedAt)
                 if request.agentId != nil {
                     Text("Subagent question")
                         .font(.caption2.weight(.semibold))

@@ -123,6 +123,13 @@ struct Session: Identifiable, Codable, Equatable {
         status == .running ? runningStartedAtMilliseconds : nil
     }
 
+    /// When the earliest question the session waits on was asked. A session that does not wait has none, whatever
+    /// its tracker still lists, and neither has a wait on a permission request alone, which carries no time.
+    var questionAskedAtMilliseconds: Int64? {
+        guard status == .waiting, let asked = agentActivity?.oldestQuestionAskedAt else { return nil }
+        return Int64(asked.timeIntervalSince1970 * 1_000)
+    }
+
     static let activityPullRequestPolicyToken = "policy:strict-v1"
     static let pullRequestLimit = 3
 

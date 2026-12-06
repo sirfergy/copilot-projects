@@ -153,7 +153,8 @@ discards it. Closing the view or switching sessions dismisses that preview.
   sessions, and work in the terminal beside them. Hide the project column to
   reclaim space; background sessions keep running.
 - **Attention at a glance.** Running and waiting indicators (including a live
-  turn elapsed timer while running and clickable `#PR` pills when linked to pull
+  turn elapsed timer while running, the age of the question a waiting session waits
+  on, and clickable `#PR` pills when linked to pull
   requests), unread markers, failed-request markers, a line a session leaves you with
   `ask-user`, a line that says how many prompts are queued for a session, and native
   notifications help you find the session that needs you. Pending
@@ -1153,6 +1154,17 @@ fit the question, when another answer is on its way or got there first, when Cop
 it, and when the outcome is unknown. Both commands exit 9 for a parked session. They exit 8
 when the session's tracker is not ready: try again. Their other exit codes are those of
 `close-session`.
+
+While a session waits on a question or a form, its row in the sidebar says how long the
+oldest of them has been open, at the right end of the line that holds its name: `45m`, and
+after the first hour in whole hours, `3h` or `27h`; under a minute it counts seconds. The name gives the age its room, so a
+long name wraps or is cut a little sooner. The question's card in the transcript says
+`Asked 3h ago`, and VoiceOver says the age with the row's state, `Waiting for input 3h`. The
+time is the one Copilot's event carries, which `list-status --json` prints as
+`oldestQuestionAt`. A permission request carries no time, so a session that waits on one
+alone shows no age. A question stamped ahead of this Mac's clock shows no age until the
+clock passes it. The age is on the row whoever is to answer: it stays while the session's
+parent has the question.
 
 A session is told of the questions its child sessions ask, to answer them, unless you turn
 that off for it:

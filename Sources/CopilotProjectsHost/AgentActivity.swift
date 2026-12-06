@@ -130,6 +130,12 @@ struct AgentActivitySnapshot: Codable, Equatable {
         return processing ? .working : .idle
     }
 
+    /// When the earliest question or form the snapshot lists was asked, by the time Copilot's event carries.
+    var oldestQuestionAskedAt: Date? {
+        ((trackedUserInputs ?? []).map(\.requestedAt) + (trackedElicitations ?? []).map(\.requestedAt))
+            .compactMap(AgentTimestamp.parse).min()
+    }
+
     var hasPendingInput: Bool {
         trackedUserInputs?.isEmpty == false
             || trackedElicitations?.isEmpty == false
