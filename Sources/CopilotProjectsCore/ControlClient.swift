@@ -26,9 +26,6 @@ public struct ControlClient: Sendable {
     /// How long `close-session` waits: the app asks the session's Copilot whether it
     /// is idle before it ends the session, and ends nothing once this has passed.
     public static let closeSessionTimeout: TimeInterval = 30
-    /// How long `watch-pull-requests` waits: the app asks GitHub before it answers, and changes nothing once
-    /// this has passed.
-    public static let watchPullRequestsTimeout: TimeInterval = 30
 
     public init(socketPath: String = Paths.socketPath, timeout: TimeInterval = 3) {
         self.socketPath = socketPath

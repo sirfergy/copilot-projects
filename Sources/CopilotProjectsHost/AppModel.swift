@@ -112,6 +112,9 @@ final class AppModel: ObservableObject {
     /// The pull requests a session began to watch since the read that runs began. That read does not store
     /// its answer for them: it can be older than what the session was told.
     var pullRequestKeysWatchedSinceRead: Set<String> = []
+    /// How many times each session ended its watch with `--off`. A `watch-pull-requests` that asked GitHub
+    /// meanwhile stores nothing: it would bring back what the session ended. Not saved.
+    var pullRequestWatchesEnded: [String: Int] = [:]
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
     /// Opens Find Session. Set by the workspace's input controller, which presents it.
     var presentSessionFinder: @MainActor () -> Void = {}
@@ -798,11 +801,7 @@ final class AppModel: ObservableObject {
                 }
             }
             if req.command == "watch-pull-requests" {
-                // Taken here, as for `close-session`.
-                let deadline = Date().addingTimeInterval(ControlClient.watchPullRequestsTimeout - 5)
-                return { [weak self] in
-                    await self?.watchPullRequestsCommand(req, before: deadline) ?? .failure("app shutting down")
-                }
+                return { [weak self] in await self?.watchPullRequestsCommand(req) ?? .failure("app shutting down") }
             }
             if req.command == "list-session-models" || req.command == "set-session-model" {
                 return { [weak self] in await self?.sessionModelCommand(req) ?? .failure("app shutting down") }

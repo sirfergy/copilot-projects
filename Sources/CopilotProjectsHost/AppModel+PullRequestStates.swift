@@ -12,9 +12,9 @@ extension Session {
 
 extension AgentActivitySnapshot {
     /// Whether the session can be told of a pull request at `now`: its tracker's reading finds it in no turn
-    /// with nothing pending, by the rule for every prompt the app offers to send, and its tracker takes a
-    /// prompt, which it does not while the session asks something. A send refuses such a session too, once it
-    /// has read the prompt ledger and the session's files; this asks them nothing.
+    /// with nothing pending, as `remotePromptable` asks, and its tracker takes a prompt, which it does not
+    /// while the session asks something. A send refuses a session that asks something too, once it has read
+    /// the prompt ledger and the session's files; this asks them nothing.
     func takesPullRequestNews(at now: Date) -> Bool {
         AppModel.trackerOnly(self, held: .idle, gone: false, now: now).sendReady
             && workflow.map { $0.supports(.send, at: now) && $0.sendReady } == true
@@ -84,7 +84,7 @@ extension AppModel {
             // A pull request is named by its key: its URL in a prompt would make it one of the session's own.
             let prompt = "[Copilot Projects, pull request watch] What GitHub last told the app:\n"
                 + news.map { "- \($0.key) \($0.state.news)\n" }.joined()
-                + "This session asked to be told. It is all the app knows: read the pull request before you act. "
+                + "This session was to be told. It is all the app knows: read the pull request before you act. "
                 + "These are no longer watched. If a schedule in this session still polls them, stop it."
             // Each telling is a request of its own: one that repeated an earlier id would be taken for that one,
             // already delivered, when the same pull request is closed a second time.
@@ -114,10 +114,9 @@ extension AppModel {
     /// one the session was told, which the answer prints; it joins those the session watches already, and the
     /// app holds no state of it until a read that begins after. One that is merged, or that no account can
     /// read, is refused with its reason and is watched no longer if it was. When GitHub could not be asked
-    /// about one of them, the command is refused and nothing changes. Nothing changes after `deadline` either,
-    /// when the command's client has stopped waiting: the session can have ended its watch since, and a watch
-    /// stored then would bring it back.
-    func watchPullRequestsCommand(_ request: ControlRequest, before deadline: Date) async -> ControlResponse {
+    /// about one of them, the command is refused and nothing changes. Nothing changes either when the session
+    /// ended its watch with `--off` while GitHub was asked: the later command wins.
+    func watchPullRequestsCommand(_ request: ControlRequest) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         guard let session = locateIndex(sessionId).map({ projects[$0.p].sessions[$0.s] }) else {
             return .failure("no target session")
@@ -133,7 +132,11 @@ extension AppModel {
             guard !keys.isEmpty else {
                 return .failure("The session has no pull request: name the ones to watch.", code: "bad-request")
             }
+            let ended = pullRequestWatchesEnded[sessionId]
             let read = await (pullRequestStateReader ?? LinkedPullRequestStates()).read(keys)
+            guard pullRequestWatchesEnded[sessionId] == ended else {
+                return .failure("The watch was ended with --off while GitHub was asked, so nothing is changed.", code: "conflict")
+            }
             guard read.unreached.isEmpty else {
                 return .failure(
                     "GitHub could not be asked about \(read.unreached.sorted().joined(separator: ", ")): it did "
@@ -148,9 +151,6 @@ extension AppModel {
                 }
             }
         }
-        guard Date() < deadline else {
-            return .failure("The answer came too late, so nothing is changed. Try again.", code: "unavailable")
-        }
         // The session can have ended while GitHub was asked, and another moved to its place.
         guard let location = locateIndex(sessionId) else { return .failure("The session has ended.", code: "gone") }
         let before = projects[location.p].sessions[location.s].pullRequestWatch
@@ -164,6 +164,7 @@ extension AppModel {
             projects[location.p].sessions[location.s].pullRequestWatch = before
             return .failure("The workspace could not be saved, so the watch is as it was.", code: "persistence-unavailable")
         }
+        if request.action == "off" { pullRequestWatchesEnded[sessionId, default: 0] += 1 }
         // What the app held of the ones it starts to watch, and what a read that runs answers for them, can be
         // older than what the session is told, and would read as a change. Only a read that begins from now on
         // says what they are.

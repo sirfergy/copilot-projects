@@ -464,15 +464,13 @@ final class PullRequestStatesTests: XCTestCase {
 
     // MARK: - watch-pull-requests
 
-    /// Runs `watch-pull-requests` for a session, naming `names`, or with `--off`. Its client waits until `deadline`.
-    private func watch(
-        _ session: String = "s0", _ names: String? = nil, off: Bool = false, before deadline: Date = .distantFuture
-    ) async -> ControlResponse {
+    /// Runs `watch-pull-requests` for a session, naming `names`, or with `--off`.
+    private func watch(_ session: String = "s0", _ names: String? = nil, off: Bool = false) async -> ControlResponse {
         var request = ControlRequest(command: "watch-pull-requests")
         request.sessionId = session
         request.text = names
         request.action = off ? "off" : nil
-        return await model.watchPullRequestsCommand(request, before: deadline)
+        return await model.watchPullRequestsCommand(request)
     }
 
     /// What each session watches, as the app holds it and as the saved workspace does.
@@ -636,28 +634,37 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(watched, [nil])
     }
 
-    func testAnAnswerThatComesAfterTheCommandsClientStoppedWaitingChangesNothing() async throws {
+    func testAnOffWhileACommandStillAsksGitHubWins() async throws {
         try startModel([[]])
         model.projects[0].sessions[0].pullRequestWatch = ["octo/app#2": "open"]
-        // The client of a command stops waiting while GitHub is asked, and the session ends its watch.
+        // A command still asks GitHub, whether or not its client still waits, when the session ends its watch.
         let release = holdTheFirstRead(answers: ["OPEN"])
-        async let late = watch("s0", "octo/app#1", before: Date())
+        async let overtaken = watch("s0", "octo/app#1")
         try await heldReadStarts()
         let off = await watch("s0", off: true)
         XCTAssertTrue(off.ok)
         release.yield()
-        let response = await late
-        XCTAssertEqual(response.code, "unavailable")
-        XCTAssertEqual(response.error, "The answer came too late, so nothing is changed. Try again.")
+        let response = await overtaken
+        XCTAssertEqual(response.code, "conflict")
+        XCTAssertEqual(response.error, "The watch was ended with --off while GitHub was asked, so nothing is changed.")
         XCTAssertEqual(asked.all.map(\.keys), [["octo/app#1"]], "GitHub answered")
         XCTAssertEqual(watched, [nil], "the watch the session ended is not back")
         XCTAssertEqual(try saved(), watched)
+    }
 
-        // An `--off` that reaches the app too late ends nothing either.
-        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#2": "open"]
-        let lateOff = await watch("s0", off: true, before: Date())
-        XCTAssertEqual(lateOff.code, "unavailable")
-        XCTAssertEqual(watched, [["octo/app#2": "open"]])
+    func testOnlyAnOffOfItsOwnSessionSinceItBeganHoldsACommandBack() async throws {
+        try startModel([[], []])
+        // One session's command still asks GitHub when another session ends its watch and then watches again.
+        let release = holdTheFirstRead(answers: ["OPEN"])
+        async let asking = watch("s1", "octo/app#1")
+        try await heldReadStarts()
+        _ = await watch("s0", off: true)
+        let again = await watch("s0", "octo/app#1")
+        XCTAssertEqual(again.text, "octo/app#1 open", "a command that begins after the `--off`")
+        release.yield()
+        let response = await asking
+        XCTAssertEqual(response.text, "octo/app#1 open", "the `--off` was another session's")
+        XCTAssertEqual(watched, [["octo/app#1": "open"], ["octo/app#1": "open"]])
     }
 
     func testTheCommandLineSendsTheWatchToTheAppAndWaitsForItsAnswer() async throws {
@@ -717,15 +724,18 @@ final class PullRequestStatesTests: XCTestCase {
     // MARK: - what a watching session is told
 
     private static let told = "[Copilot Projects, pull request watch] What GitHub last told the app:\n"
-    private static let asksToRead = "This session asked to be told. It is all the app knows: read the pull request "
+    private static let asksToRead = "This session was to be told. It is all the app knows: read the pull request "
         + "before you act. These are no longer watched. If a schedule in this session still polls them, stop it."
 
     /// What a session's tracker reads at `now`: a session between turns whose tracker takes a prompt, unless
-    /// `turn` or `scheduled` puts it in a turn, its tracker offers no send, or it is not `ready` for one.
+    /// `turn` or `scheduled` puts it in a turn, its tracker offers no send, it is not `ready` for one, or it
+    /// asks `question`.
     private nonisolated static func reading(
-        turn: Bool = false, scheduled: Bool = false, sends: Bool = true, ready: Bool = true, at now: Date
+        turn: Bool = false, scheduled: Bool = false, sends: Bool = true, ready: Bool = true, question: String? = nil,
+        at now: Date
     ) -> AgentActivitySnapshot {
-        var snapshot = AgentActivitySnapshot.tracker(processing: turn || scheduled, scheduled: scheduled, at: now)
+        var snapshot = AgentActivitySnapshot.tracker(
+            processing: turn || scheduled, scheduled: scheduled, question: question, at: now)
         snapshot.operationReceiptVersion = 1
         snapshot.operationReceipts = []
         snapshot.workflow = RemoteSessionWorkflow(
@@ -738,15 +748,11 @@ final class PullRequestStatesTests: XCTestCase {
     /// the read that scan began, if it began one.
     private func track(
         _ session: String = "s0", after seconds: TimeInterval, turn: Bool = false, scheduled: Bool = false,
-        ready: Bool = true, question: Bool = false
+        question: Bool = false
     ) async throws {
         let now = start.addingTimeInterval(seconds)
-        var snapshot = Self.reading(turn: turn, scheduled: scheduled, ready: ready && !question, at: now)
-        if question {
-            snapshot.trackedUserInputs = [TrackedUserInput(
-                requestId: "question", question: "Which one?", choices: [], allowFreeform: true,
-                requestedAt: now.ISO8601Format())]
-        }
+        let snapshot = Self.reading(
+            turn: turn, scheduled: scheduled, ready: !question, question: question ? "Which one?" : nil, at: now)
         try model.publishTracker(snapshot, sessionId: session, now: now)
         try await readEnds()
     }

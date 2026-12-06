@@ -23,7 +23,7 @@ extension AppModel {
         let pullRequests: [String]
         // What GitHub last said of each of them, in its word: absent while the app knows the state of none.
         let pullRequestStates: [String: String]?
-        // The pull requests it asked to be told about, each with the state it was last told: absent when none.
+        // The pull requests it is to be told about, each with the state it was last told: absent when none.
         let pullRequestWatch: [String: String]?
         let copilotSessionId: String?
         // What the session's tracker says: all absent while the app holds no reading of it.

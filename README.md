@@ -566,15 +566,17 @@ GitHub for each one once, with the accounts `gh` is signed in to, and watches th
 open or closed. The command prints each with the state it read, one to a line as
 `owner/repo#12 open`: that is the state the session has been told. They join the ones the
 session watches already, and one named again is watched from the state read now. A pull
-request that is already merged, and a name that none of those accounts can read or that is
+request that is already merged, or a name that none of those accounts can read or that is
 not a pull request, is not watched, and no longer if the session watched it: the command
 says which and why, lists those of them it does watch after `Watched:`, and exits 7. When
 GitHub could not be asked about one of them, because it did not answer for it or `gh` is
 signed in to no account, the command changes nothing, says so and exits 5. A name that is
 neither a URL nor `owner/repo#N`, and a session with no pull request when none is named,
-exits 2 and asks GitHub nothing. The command waits for GitHub's answer for up to 30
-seconds, and the app changes nothing once 25 have passed since the command reached it: the
-command then fails, with exit 5, or with exit 1 when it has waited the 30. Run it again.
+exit 2 and ask GitHub nothing. The command waits for GitHub's answer for up to 30 seconds.
+It can fail at its client, when the answer takes longer or the command is interrupted,
+while the app still stores the watch once GitHub answers: `list-status --json` shows
+whether it did. An `--off` that is run for the session meanwhile wins: the command it
+overtook changes nothing, and exits 3 if it still waits.
 
 The app then reads the state of a watched pull request with the others, also when it is not
 one of the session's own (how and how often is under `pullRequestStates` below). A pull
@@ -590,13 +592,13 @@ app sends the session one prompt:
 [Copilot Projects, pull request watch] What GitHub last told the app:
 - owner/repo#12 merged
 - owner/repo#15 closed without merging
-This session asked to be told. It is all the app knows: read the pull request before you act. These are no longer watched. If a schedule in this session still polls them, stop it.
+This session was to be told. It is all the app knows: read the pull request before you act. These are no longer watched. If a schedule in this session still polls them, stop it.
 ```
 
 A pull request is `merged`, `closed without merging`, or `open again` for one that was
-closed when the session asked. The prompt holds those words and the names the session gave,
-and nothing that anyone wrote on GitHub. One prompt names every such pull request of the
-session, forty at most, with the rest in a prompt that follows once the session is free
+closed when the watch was set. The prompt holds those words and the names the command was
+given, and nothing that anyone wrote on GitHub. One prompt names every such pull request of
+the session, forty at most, with the rest in a prompt that follows once the session is free
 again. Each one a prompt names is watched no longer: run the command again to hear of it
 again. The prompt is sent as `send-session-prompt --steer` sends one, and only to a session
 that the app's last reading found between turns and whose Copilot takes a prompt: a turn
@@ -621,7 +623,11 @@ between handing a prompt over and saving the shorter watch sends it again when i
 
 The watch is saved with the session, each pull request with the state the session was told,
 so it is there after the app restarts, and a change from while the app was not running is
-told after its first read. `list-status --json` has it as `pullRequestWatch`.
+told after its first read. `list-status --json` has it as `pullRequestWatch`. The watch
+belongs to the session in the app, not to its Copilot conversation: it stays when the
+conversation changes, as with Copilot's `/new` or `/resume`, and the prompt then reaches a
+conversation that did not ask, as it does when another session set the watch with
+`--session`.
 `copilot-projects watch-pull-requests --off` ends the session's watch of every pull request
 and takes no name; ending the session ends it too. An older build of the app does not read
 the watch and drops it the next time it saves the workspace, with nothing said: after going
@@ -691,7 +697,7 @@ requests' states:
 | `unread` | Whether it shows as unread, the table's `[unread]` | never |
 | `pullRequests` | Its pull requests as `owner/repo#N`, set or collected; `[]` when it has none | never |
 | `pullRequestStates` | What GitHub last said of those pull requests: an object from each one's `owner/repo#N`, written as in `pullRequests`, to `open`, `merged` or `closed`. It holds only the ones whose state the app knows | the app knows the state of none of them |
-| `pullRequestWatch` | The pull requests it asked to be told about with `watch-pull-requests`: an object from each one's `owner/repo#N` to the state it was last told, `open` or `closed` | it watches none |
+| `pullRequestWatch` | The pull requests it is to be told about, set with `watch-pull-requests`: an object from each one's `owner/repo#N` to the state it was last told, `open` or `closed` | it watches none |
 | `copilotSessionId` | The Copilot session recorded for it | none is recorded: Copilot's tracker never ran in it, or Copilot was exited there |
 | `mode` | Copilot's mode in its own word: `interactive`, `plan` or `autopilot` | no reading, or Copilot names none |
 | `foregroundTurnActive` | Whether Copilot is in a foreground turn, which the turn of a scheduled prompt is not | no reading |

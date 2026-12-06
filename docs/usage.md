@@ -502,7 +502,8 @@ puts one line that names that session, whether it is the receiver's parent or ch
 time. [The README](../README.md#command-line-access) gives the line's form and when a prompt
 goes without it. The line is no proof of who sent a prompt.
 
-`list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
+`list-status --json` prints `{"sessions":[…]}`, and `pullRequestStatesReadAt` beside it once
+the app has read the pull requests' states, with a key for each fact the app holds of a
 session and none for what it does not know. `list-hosts --json` prints `{"hosts":[…]}` the
 same way: each host's health as the app last measured it, with the time of that
 measurement, and how many sessions it carries. [The README](../README.md#command-line-access)
