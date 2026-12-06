@@ -207,10 +207,10 @@ public enum CLIMain {
                     + "usage: copilot-projects session-host [--session ID]")
                 return 2
             }
-        case "list-status":
-            // An app from before `--json` ignores the action and answers the table.
+        case "list-status", "list-hosts":
+            // An app from before a command's `--json` ignores the action and answers its text.
             if parsed.flags["json"] != nil { req.action = "json" }
-        case "focus", "list-projects", "list-hosts", "ping":
+        case "focus", "list-projects", "ping":
             break
         default:
             fail("unknown command: \(command)")
@@ -870,7 +870,8 @@ public enum CLIMain {
           copilot-projects notify <title> [body]   Post a macOS notification
               [--title T] [--body B] [--session ID] [--project ID]
           copilot-projects list-projects           List projects and their status
-          copilot-projects list-hosts              List available execution hosts
+          copilot-projects list-hosts              List available execution hosts, or each host's health and sessions as JSON
+              [--json]
           copilot-projects session-host            Print the host a session runs on and its project's default host
               [--session ID]
           copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones

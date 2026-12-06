@@ -35,10 +35,36 @@ extension AppModel {
         let contextTokenLimit: Int?
     }
 
+    /// One host of `list-hosts --json`, under the rules of `SessionFacts`.
+    private struct HostFacts: Encodable {
+        struct Health: Encodable {
+            let measuredAt: String
+            let reachable: Bool
+            let level: String
+            let cpuUsagePercent, memoryUsagePercent, latencyMilliseconds: Int?
+            let diskAvailableBytes, diskTotalBytes: Int64?
+        }
+
+        let id, name: String
+        let local: Bool
+        let sessionCount, parkedSessionCount: Int
+        let health: Health?
+        // This Mac's, read when the document is asked for: `health.measuredAt` is not their time.
+        let loadAverage: [Double]?
+        let swapUsedBytes: UInt64?
+    }
+
+    /// The `host` and the `parked` that `list-status --json` prints for a session. `list-hosts --json` counts a
+    /// host's sessions by them, so the two documents cannot disagree.
+    private func placement(of session: Session) -> (host: String, parked: String?) {
+        (resolvedRemoteHost(for: session)?.id ?? RemoteHostInfo.localId, session.parked?.state.rawValue)
+    }
+
     /// `list-status --json`: every session in the table's order, with the facts the app holds of it at `now`.
     func listStatusJSON(now: Date = Date()) -> ControlResponse {
-        // A workspace the app could not load holds no sessions, which does not say that there are none.
-        guard !didFailToLoadWorkspaceState, stateLoadFailure == nil else {
+        // A workspace the app could not load holds no sessions, which does not say that there are none. Its failure
+        // is recorded whether the load failed or the saved closes could not be recovered.
+        guard stateLoadFailure == nil else {
             return Self.controlResponse(for: AutomationSessionCloseResult.unavailable)
         }
         let sessions = projects.flatMap { project in
@@ -62,14 +88,15 @@ extension AppModel {
                     }
                     return inputs.map(\.requestedAt) + forms.map(\.requestedAt)
                 }
+                let placement = placement(of: session)
                 return SessionFacts(
                     id: session.id,
                     title: session.title,
                     project: .init(id: project.id, name: project.name),
                     parentSessionId: parents[session.id],
-                    host: resolvedRemoteHost(for: session)?.id ?? RemoteHostInfo.localId,
+                    host: placement.host,
                     status: session.status.rawValue,
-                    parked: session.parked?.state.rawValue,
+                    parked: placement.parked,
                     unread: session.isUnread,
                     pullRequests: session.effectivePullRequestKeys,
                     copilotSessionId: marker,
@@ -90,5 +117,41 @@ extension AppModel {
         }
         return Self.sortedJSON(["sessions": sessions]).map { .success($0) }
             ?? .failure("could not encode the sessions")
+    }
+
+    /// This Mac's load averages over 1, 5 and 15 minutes and the swap it uses, each nil when it cannot be read.
+    private nonisolated static func localLoad() -> (average: [Double]?, swapUsedBytes: UInt64?) {
+        var average = [Double](repeating: 0, count: 3)
+        var swap = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        return (
+            getloadavg(&average, 3) == 3 ? average : nil,
+            sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 ? swap.xsu_used : nil)
+    }
+
+    /// `list-hosts --json`: every host of the list in its order, with the health the app holds of it and the
+    /// sessions it carries. `load` is this Mac's, as of now.
+    func listHostsJSON(load: (average: [Double]?, swapUsedBytes: UInt64?) = localLoad()) -> ControlResponse {
+        // As for `list-status --json`: such a workspace does not say that a host carries no session.
+        guard stateLoadFailure == nil else {
+            return Self.controlResponse(for: AutomationSessionCloseResult.unavailable)
+        }
+        let placements = projects.flatMap(\.sessions).map(placement(of:))
+        let measuredAt = hostHealthMeasuredAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let hosts = availableHosts.map { host in
+            let sessions = placements.filter { $0.host == host.id }
+            return HostFacts(
+                id: host.id, name: host.displayName, local: host.isLocal,
+                sessionCount: sessions.count, parkedSessionCount: sessions.filter { $0.parked != nil }.count,
+                health: hostHealth.first { $0.hostId == host.id }.map {
+                    .init(
+                        measuredAt: measuredAt, reachable: $0.reachable, level: $0.level.rawValue,
+                        cpuUsagePercent: $0.cpuUsagePercent, memoryUsagePercent: $0.memoryUsagePercent,
+                        latencyMilliseconds: $0.latencyMilliseconds,
+                        diskAvailableBytes: $0.diskAvailableBytes, diskTotalBytes: $0.diskTotalBytes)
+                },
+                loadAverage: host.isLocal ? load.average : nil, swapUsedBytes: host.isLocal ? load.swapUsedBytes : nil)
+        }
+        return Self.sortedJSON(["hosts": hosts]).map { .success($0) } ?? .failure("could not encode the hosts")
     }
 }
