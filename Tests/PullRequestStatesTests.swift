@@ -439,9 +439,6 @@ final class PullRequestStatesTests: XCTestCase {
             return (try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])?["pullRequestStatesReadAt"]
                 as? String
         }
-        func stamp(_ seconds: TimeInterval) -> String {
-            start.addingTimeInterval(seconds).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        }
         answer(["first": ["octo/app#1": "OPEN"]])
         try startModel([["octo/app#1", "octo/app#2"]], accounts: ["first", "second"])
         XCTAssertNil(try readAt(), "nothing was read yet")
@@ -453,13 +450,16 @@ final class PullRequestStatesTests: XCTestCase {
 
         answer(["first": ["octo/app#1": "OPEN"], "second": ["octo/app#2": "CLOSED"]])
         try await scan(after: 16 * minutes)
-        XCTAssertEqual(try readAt(), stamp(16 * minutes), "the start of the read")
+        // The read began at the scan's time and what the scan took before it, which a slow machine makes longer.
+        let printed = try XCTUnwrap(readAt())
+        let began = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(printed)
+        XCTAssertTrue((0..<5).contains(began.timeIntervalSince(start.addingTimeInterval(16 * minutes))), printed)
 
         // A read that fails leaves the time of the last that did not.
         answer([:])
         try await scan(after: 32 * minutes)
         XCTAssertEqual(asked.all.count, 6)
-        XCTAssertEqual(try readAt(), stamp(16 * minutes))
+        XCTAssertEqual(try readAt(), printed)
     }
 
     // MARK: - watch-pull-requests
@@ -996,6 +996,24 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(try handed("s0")?.prompt, Self.told + "- octo/app#1 closed without merging\n" + Self.asksToRead)
         XCTAssertNil(try handed("s1"))
         XCTAssertEqual(watched, [nil, ["octo/app#1": "closed"]])
+    }
+
+    func testTwoOverlappingCommandsOfOneSessionAreStoredInTheOrderGitHubAnswersThem() async throws {
+        try startModel([[]])
+        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#2": "open"]
+        // The first command names one pull request and is answered last. The second names that one and the one
+        // the session watches, which no account can read now, and is answered first.
+        let release = holdTheFirstRead(answers: ["CLOSED", "OPEN"])
+        async let first = watch("s0", "octo/app#1")
+        try await heldReadStarts()
+        let second = await watch("s0", "octo/app#1 octo/app#2")
+        XCTAssertEqual(second.code, "invalid")
+        XCTAssertEqual(watched, [["octo/app#1": "closed"]], "the one no account can read is watched no longer")
+        release.yield()
+        let last = await first
+        XCTAssertEqual(last.text, "octo/app#1 open")
+        XCTAssertEqual(watched, [["octo/app#1": "open"]], "the last answer decides, and what the other took out is not back")
+        XCTAssertEqual(try saved(), watched)
     }
 
     func testAPromptNamesAtMostFortyPullRequestsAndTheRestFollow() async throws {

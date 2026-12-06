@@ -757,7 +757,8 @@ pull request, as an ISO 8601 time in UTC. A read could not ask about one when no
 gave its state and GitHub did not tell each account that it cannot read it, because a
 request failed or GitHub answered with an error of its own for that pull request, or when
 `gh` is signed in to no account; an account that got no answer does not count when another
-account gave the state.
+account gave the state. The accounts are those `gh` lists as good at that moment; one whose
+check by `gh` fails or times out is not asked.
 It is absent until the first such read after the app starts. The app reads only while a
 session holds or watches a pull request that is not merged, so the time stands still while
 there is none to ask for, and a session that then takes one up is beside that old time
