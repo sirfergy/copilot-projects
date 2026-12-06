@@ -569,7 +569,8 @@ follows: no Mac banner while that session is on screen. The same line again post
 
 The line stays until the session runs `copilot-projects ask-user --clear`, until it asks
 again (the new line replaces it), until you send the session a message from the transcript
-composer, or until the session is ended. A quick reply sent from the composer counts as
+composer, or until the session is ended. A scripted `close-session` leaves a session alone
+while its line stands. A quick reply sent from the composer counts as
 your message. The line goes when you send: a message that Copilot then does not take leaves
 it cleared. Nothing else clears it. A message typed into the session's terminal does not:
 the app cannot tell it from a prompt another session or a script sent. A message from a
@@ -836,7 +837,10 @@ dialog. The session is always named explicitly; the calling terminal's session i
 never implied. Because no one confirms the close, a session that has active or
 pending work (running, waiting for input, background agents, or scheduled turns)
 or is the selected tab of the selected project is left alone and the command
-exits 8 (busy); retry later. A session those rules would end is first asked, as a
+exits 8 (busy); retry later. A session whose line from `ask-user` still stands is left
+alone as well (exit 8), since ending it would drop the line: take the line back with
+`copilot-projects ask-user --clear --session <id>`, or end the session in the app. A
+session those rules would end is first asked, as a
 park asks it, whether its Copilot is idle. A shell Copilot started in the
 background and is still waiting on counts as work; one it started detached does
 not. The command waits for the answer, usually under a second and 20 at most, and
