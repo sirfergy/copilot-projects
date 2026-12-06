@@ -480,6 +480,7 @@ copilot-projects list-hosts --json                # every host's health and sess
 copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
 copilot-projects ask-user "<one line>"            # leave the user a line on this session's row; --clear takes it back
+copilot-projects watch-pull-requests <url>…       # have this session told when a pull request is merged or closed; --off ends it
 copilot-projects list-status
 copilot-projects list-status --json               # every session's facts as one line of JSON, for a script
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
@@ -503,9 +504,11 @@ time. [The README](../README.md#command-line-access) gives the line's form and w
 goes without it. The line is no proof of who sent a prompt.
 
 `list-status --json` prints `{"sessions":[…]}` with a key for each fact the app holds of a
-session and none for what it does not know. `list-hosts --json` prints `{"hosts":[…]}` the
-same way: each host's health as the app last measured it, with the time of that
-measurement, and how many sessions it carries. [The README](../README.md#command-line-access)
+session and none for what it does not know, and beside `sessions` it prints
+`pullRequestStatesReadAt` once a read of the pull requests' states has reached all of them.
+`list-hosts --json` prints `{"hosts":[…]}` the same way: each host's health as the app last
+measured it, with the time of that measurement, and how many sessions it carries.
+[The README](../README.md#command-line-access)
 lists the keys of both and when each is absent; keys may be added later, and none is removed.
 
 `copilot-projects install-cli [--dir DIRECTORY]` installs a launcher pointing to the real
