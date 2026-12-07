@@ -54,8 +54,8 @@ extension AppModel {
         let kind = CLISDKOperationKind.sessionSideQuestion
         guard snapshot.workflow?.capabilities.contains(kind.rawValue) == true else {
             // A tracker reloads only when its session is idle, so one from before an update is still there
-            // while the session works. Run /restart is said only where the app's own /restart may run;
-            // anywhere else the caller is told to ask again, and not to restart the session's work.
+            // while the session works. Run /restart is said only for a session the app finds settled idle, by
+            // the check its own /restart uses: there a restart stops no work. Anywhere else, ask again.
             guard let workflow = snapshot.workflow, sessionIsSettledIdle(
                 sessionId: sessionId, snapshot: snapshot, workflow: workflow, now: Date(), allowingSchedules: true
             ) else {

@@ -309,7 +309,8 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual([response.code, response.error], ["busy", notReady])
 
         // One that offers other requests and not this one will not until its Copilot is restarted. That is
-        // said where the app's own /restart may run: Copilot is alive and idle, though a schedule waits.
+        // said only for a session the app finds settled idle, by the check its own /restart uses: Copilot
+        // is alive and idle, though a schedule waits.
         f.model.setLiveAgentSessionsForTesting([f.id])
         try f.publish {
             $0.workflow?.capabilities = ["session-send"]
@@ -712,11 +713,16 @@ final class ComposerSideQuestionTests: XCTestCase {
         let note = root.appendingPathComponent("note.md")
         try Data("# Note\n".utf8).write(to: note)
         // A file still being attached is not on the draft yet, and the question waits for it all the same.
+        // Tasks of the main actor run in the order they were made: the second looks after the first has
+        // begun to attach and before its end can be queued.
         composer.prompt = "/ask Are we done?"
         let attach = Task { await composer.attachFiles([note], workflow: attaching, operation: operation) }
-        for _ in 0..<10_000 where !composer.isAttaching && composer.attachments.isEmpty { await Task.yield() }
-        XCTAssertTrue(composer.isAttaching && composer.attachments.isEmpty)
-        XCTAssertEqual(composer.slashCommandBlockedReason, ComposerSlashCommand.askTakesNoAttachments)
+        let whileAttaching = Task {
+            (composer.isAttaching && composer.attachments.isEmpty, composer.slashCommandBlockedReason)
+        }
+        let (stillAttaching, refusal) = await whileAttaching.value
+        XCTAssertTrue(stillAttaching)
+        XCTAssertEqual(refusal, ComposerSlashCommand.askTakesNoAttachments)
         await attach.value
         XCTAssertEqual(composer.attachments.count, 1)
 
