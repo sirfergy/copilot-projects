@@ -24,8 +24,17 @@ extension AppModel {
     /// leaves it as it was, and answers with what Copilot said. `takeUp` is how long the tracker has to say
     /// that it took the question up, and `wait` how long it then has for its last word: 5 seconds more than
     /// it gives Copilot. `ControlClient.askSessionTimeout` covers both.
+    ///
+    /// `asked` is a remote client's own operation for the question: its id, and the conversation of the
+    /// session as the client showed it. While the tracker keeps what became of an operation it took up,
+    /// the same operation asked again with the same question is not handed over again: it waits with the
+    /// first while that is being answered, and reads its outcome afterwards. The session's state is
+    /// looked at before the operation, and the answer file holds the session's last answer only, which
+    /// is why `SessionHost.askSideQuestion` says when asking again reads the answer. Without `asked` the
+    /// question is a new operation in the conversation the session is in.
     func askSessionCommand(
-        _ request: ControlRequest, pollInterval: Duration = .milliseconds(500),
+        _ request: ControlRequest, operation asked: CLIOperationRequest? = nil,
+        pollInterval: Duration = .milliseconds(500),
         wait: Duration = .seconds(125), takeUp: Duration = .seconds(15)
     ) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
@@ -77,10 +86,15 @@ extension AppModel {
                 + "offer them. Run /restart in it first; a Copilot that still does not offer them after that "
                 + "needs updating.", code: "invalid")
         }
-        let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: epoch)
+        let operation = asked ?? CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: epoch)
         // One handoff per session: a second question is refused while the first's is there.
         let handed = adapter.submitHostRequest(
             sessionId: sessionId, kind: kind, operation: operation, prompt: question)
+        // A client's question names the conversation its row showed, which the session may have left.
+        if asked != nil, handed == .epochMismatch {
+            return .failure(
+                "the session is no longer in the conversation the question names", code: "conversation-changed")
+        }
         guard handed == .accepted else {
             return .failure(
                 handed == .conflict ? Self.anotherSideQuestion : "the session's tracker is not ready; try again",

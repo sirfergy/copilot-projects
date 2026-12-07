@@ -304,6 +304,14 @@ final class ProtocolContractTests: XCTestCase {
         }
     }
 
+    func testSideQuestionContractIsNotAdvertisedByTheHostProtocol() {
+        // Remote clients mirror these strings.
+        XCTAssertEqual(RemoteSideQuestionContract.capability, "ask-session-v1")
+        XCTAssertEqual(RemoteSideQuestionContract.controlType, "ask-session")
+        // Only a gateway that routes the control advertises it.
+        XCTAssertFalse(RemoteProtocolInfo.current.supports(RemoteSideQuestionContract.capability))
+    }
+
     func testUnreadMarkerIsOptionalOnTheSnapshotAndTheMarkReadControl() throws {
         let read = RemoteSessionSnapshot(
             id: "s", title: "t", status: "idle", statusText: nil,

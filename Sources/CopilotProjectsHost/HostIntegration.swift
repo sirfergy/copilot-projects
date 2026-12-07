@@ -94,6 +94,25 @@ public protocol SessionHost: AnyObject, Sendable {
     /// running, or `.parked` once Copilot has exited or 20 seconds after it was
     /// told to stop.
     func parkSession(sessionId: String) async -> RemoteSessionParkResult
+    /// Whether `askSideQuestion` is implemented. A gateway routes
+    /// `RemoteSideQuestionContract.controlType` and advertises its capability only when true.
+    var supportsSideQuestions: Bool { get }
+    /// Has the session's Copilot answer `question` as `ask-session` does, with the same rules:
+    /// from the conversation, which is left as it was, and never as a prompt. `operation` is
+    /// the client's own id for this question, which it makes anew for each one, and the
+    /// conversation epoch of the session as the client showed it. While the session's tracker
+    /// holds what became of an operation, asking it again with the same question does not put
+    /// it to Copilot again: it waits for that answer, or reads the one already given. So a
+    /// client whose request ended before the answer came asks again to read it. The answer is
+    /// read only while the session is not parked, its tracker is ready, it is in the same
+    /// conversation, and no later side question to it has been answered: otherwise asking
+    /// again is refused. Of these refusals the one for a tracker that is not ready (`busy`)
+    /// passes, and the same operation asked again then reads its answer; after the others
+    /// the question needs a new operation. An operation asked again with another question is
+    /// refused. Returns once Copilot has answered, which can take more than two minutes.
+    func askSideQuestion(
+        sessionId: String, question: String, operation: CLIOperationRequest
+    ) async -> RemoteSideQuestionResult
     var supportsReopenClosedSession: Bool { get }
     func reopenClosedSession(id: String?) -> RemoteReopenSessionResult
     func moveSession(sessionId: String, toProjectId: String) -> RemoteSessionMoveResult
@@ -153,6 +172,14 @@ public extension SessionHost {
 
     func parkSession(sessionId: String) async -> RemoteSessionParkResult {
         .refused("Parking is not available on this Mac.")
+    }
+
+    var supportsSideQuestions: Bool { false }
+
+    func askSideQuestion(
+        sessionId: String, question: String, operation: CLIOperationRequest
+    ) async -> RemoteSideQuestionResult {
+        .refused(code: "unsupported", reason: "Side questions are not available on this Mac.")
     }
 
     /// Conformers without markers apply every receipt, as before markers existed.
