@@ -179,6 +179,13 @@ final class SlashCommandTests: XCTestCase {
                 view.sendRemoteInput("\u{4}")
                 var read = Data()
                 while read.last != 4 {
+                    // The terminal writes from a worker thread. When the process had none left, this
+                    // read waited without end, so it waits for the pipe with a deadline first.
+                    var pipe = pollfd(fd: typed.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                    guard poll(&pipe, 1, 5_000) > 0 else {
+                        XCTFail("the terminal did not write what was typed into it within 5 seconds")
+                        return ""
+                    }
                     let more = typed.availableData
                     if more.isEmpty { break }
                     read.append(more)
