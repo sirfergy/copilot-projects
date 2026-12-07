@@ -1658,7 +1658,7 @@ final class SendToSeveralEditor: NSObject {
     /// `projects` holds each project's name and its sessions as the session list orders them. `asks` makes
     /// it the dialog of Ask Several Sessions….
     init(
-        projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem], asks: Bool = false
+        projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem], asks: Bool
     ) {
         let (editor, textView) = CopilotPromptComposer.makePromptEditorScrollView(
             initialText: "",

@@ -160,8 +160,8 @@ extension AppModel {
             code: "rejected")
     }
 
-    /// Asks a session's Copilot a side question as `ask-session` does: the composer's `/ask`, each session
-    /// of Ask Several Sessions…, and a remote client, which gives its own `operation` for the question.
+    /// Asks a session's Copilot a side question as `ask-session` does. A remote client gives its own
+    /// `operation` for the question.
     func askSideQuestion(
         _ question: String, sessionId: String, operation: CLIOperationRequest? = nil,
         pollInterval: Duration = .milliseconds(500)
@@ -184,7 +184,9 @@ extension AppModel {
                 title: "The last question is still being answered",
                 message: "Ask the next when every session in the list has its answer, or the reason it has none.")
         }
-        guard let (sessions, question) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
+        guard let (sessions, typed) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
+        // With plain line ends, as the dialog measured it and as Send to Several… sends its prompt.
+        let question = typed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         severalAnswers.rows = sessions.map { session in
             let project = locateIndex(session.id).map { projects[$0.p].name }
             return .init(

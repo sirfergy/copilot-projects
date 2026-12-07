@@ -114,9 +114,9 @@ final class WorkspaceLayoutTests: XCTestCase {
         try await body(model, navigation, window)
     }
 
-    /// The terminal's width once the column is in the window, or out of it, and the terminal has kept that
-    /// width through three rounds of layout: a column slides in and out. Waits 5 s at most, and a failure
-    /// says how wide the window was and is, the terminal's width, and how many displays there are.
+    /// The terminal's width once the column is in the window, or out of it, and that width has come to rest:
+    /// a column slides in and out. When that takes too long, the failure says how wide the window was and
+    /// is, the terminal's width, and how many displays there are.
     @MainActor
     private func restingWidth(
         of terminal: NSView, in window: NSWindow, column: Bool, line: UInt = #line

@@ -493,6 +493,7 @@ struct SeveralAnswersView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(answers.rows.first?.panel.title ?? "")
                         .font(.headline)
+                        .lineLimit(2)
                     Spacer(minLength: 0)
                     Button("Close", action: close)
                         .buttonStyle(.borderless)

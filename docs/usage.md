@@ -291,8 +291,9 @@ then shows the answer, drawn as Copilot's replies are: it stays while you type a
 the transcript updates, scrolls when it is long, and its text can be selected. **Copy**
 copies the answer, and **Close** or Escape in the composer closes the panel; the next
 answer replaces it. `/ask` on its own reopens the last answer to a question asked from the
-composer or with `ask-session` (one typed in the session's terminal is not kept) if it was
-given in the conversation the session is in now, and otherwise says so. Before you run a question the
+composer, with **Ask Several Sessions…** or with `ask-session` (one typed in the session's
+terminal is not kept) if it was given in the conversation the session is in now, and
+otherwise says so. Before you run a question the
 composer says how many tokens Copilot's context holds, which is about what the question
 reads, when the session's tracker has counted them; it has not before a conversation's
 first turn or just after the tracker restarted. One question at a time: until the first is
@@ -307,8 +308,9 @@ command's costs and limits in the README's
 **Ask Several Sessions…** in the Session menu asks one such question of every session you
 check, all at once, and lists their answers in a column at the right of the window: a row
 for each session, in the dialog's order, with the session's title and its project over
-what its composer's panel would show. **Copy** in a row takes its answer, or the question
-to ask again when it has none. The column stays while you work, until its **Close**. A
+what its composer's panel would show. **Copy** in a row takes its answer or, when it
+has none, `/ask` with the question, to ask that session again from its composer. The
+column stays while you work, until its **Close**. A
 session that is being asked from its own composer, or with `ask-session`, has that
 command's reason in its row, and the others are still asked.
 

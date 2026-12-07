@@ -129,14 +129,14 @@ final class SendToSeveralTests: XCTestCase {
         }
     }
 
-    /// Waits, at most ten seconds, until the list is `expected`.
+    /// Waits, for a limited time, until the list is `expected`.
     private func waitForList(_ expected: [String], file: StaticString = #filePath, line: UInt = #line) async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while list != expected, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(list, expected, file: file, line: line)
     }
 
-    /// Waits, at most ten seconds, until each of `sessions` has been handed a question.
+    /// Waits, for a limited time, until each of `sessions` has been handed a question.
     private func waitUntilAsked(
         _ sessions: String..., file: StaticString = #filePath, line: UInt = #line
     ) async throws {
@@ -488,7 +488,7 @@ final class SendToSeveralTests: XCTestCase {
         // order and named with its project, each counting.
         XCTAssertTrue(model.showsSeveralAnswers)
         let asking = "/ask Are we done? is asked"
-        await waitForList(["Ship it — Features: \(asking)", "Docs — Website: \(asking)"])
+        XCTAssertEqual(list, ["Ship it — Features: \(asking)", "Docs — Website: \(asking)"])
         try await waitUntilAsked("ship", "docs")
         // Each was handed the question as `ask-session` hands it, and no prompt; the others nothing.
         XCTAssertEqual([try asked("ship"), try asked("docs")], ["Are we done?", "Are we done?"])
@@ -560,7 +560,8 @@ final class SendToSeveralTests: XCTestCase {
             },
             { [unowned self] alert in
                 tick("Docs", in: alert)
-                textView(alert).string = "And now?"
+                // Pasted with a CR LF line end: one byte over the limit as it is, and at it once that is plain.
+                textView(alert).string = String(repeating: "a", count: 8_190) + "\r\n?"
                 return .alertFirstButtonReturn
             },
         ]
@@ -576,7 +577,7 @@ final class SendToSeveralTests: XCTestCase {
         // Asked, the column is shown in the main window, which is opened if it was closed.
         model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         XCTAssertEqual(windows, 1)
-        await waitForList(["Ship it — Features: /ask Are we done? is asked"])
+        XCTAssertEqual(list, ["Ship it — Features: /ask Are we done? is asked"])
         // While that one is being answered the command asks nothing: it says so without the dialog, and
         // shows the column again, in the main window, when either had been closed.
         model.showsSeveralAnswers = false
@@ -594,12 +595,14 @@ final class SendToSeveralTests: XCTestCase {
         await waitForList(["Ship it — Features: Yes."])
 
         // Every row is done, so the next question is asked: its list replaces the first, and the column
-        // that was closed is shown again.
+        // that was closed is shown again. It is asked with its line end plain, as the dialog measured it.
+        let plain = String(repeating: "a", count: 8_190) + "\n?"
         model.showsSeveralAnswers = false
         model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         XCTAssertTrue(model.showsSeveralAnswers)
-        await waitForList(["Docs — Website: /ask And now? is asked"])
+        XCTAssertEqual(list, ["Docs — Website: /ask \(plain) is asked"])
         try await waitUntilAsked("docs")
+        XCTAssertEqual(try asked("docs"), plain)
         try answer("docs", "Still yes.")
         await waitForList(["Docs — Website: Still yes."])
         XCTAssertEqual([shown, alerts.count], [5, 1])
