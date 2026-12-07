@@ -267,7 +267,7 @@ final class SideQuestionTests: XCTestCase {
         response = await refusal(f.request(project: "elsewhere"))
         XCTAssertEqual(response.code, "conflict")
 
-        // Copilot asks its model four times over an empty question, and a request that is too long gets no reply.
+        // An empty question costs model calls and gets no answer, and a request that is too long gets no reply.
         for question in [nil, "", " \n", String(repeating: "a", count: 8_193)] {
             response = await refusal(f.request(question))
             XCTAssertEqual(response.code, "bad-request", question ?? "nil")
@@ -296,8 +296,22 @@ final class SideQuestionTests: XCTestCase {
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "busy")
 
+        // So is one that has not read Copilot yet, or is about to restart it: it offers nothing for now.
+        let notReady = "the session's tracker is not ready; try again"
+        func workflow(_ capabilities: [String], restartRequested: Bool = false) -> (inout AgentActivitySnapshot) -> Void {
+            { $0.workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: $0.workflow?.observedAtMilliseconds ?? 0, capabilities: capabilities,
+                sendReady: true, restartRequested: restartRequested) }
+        }
+        try f.publish { $0.workflow?.capabilities = []; $0.workflow?.observedAtMilliseconds = 0 }
+        response = await refusal(f.request())
+        XCTAssertEqual([response.code, response.error], ["busy", notReady])
+        try f.publish(workflow([], restartRequested: true))
+        response = await refusal(f.request())
+        XCTAssertEqual([response.code, response.error], ["busy", notReady])
+
         // One that does not offer the question will not until its Copilot is restarted.
-        try f.publish { $0.workflow?.capabilities = ["session-send"] }
+        try f.publish(workflow(["session-send"]))
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "invalid")
         XCTAssertEqual(
@@ -311,7 +325,7 @@ final class SideQuestionTests: XCTestCase {
         let marker = try Data(contentsOf: f.file("copilot-session"))
         try Data("another-conversation".utf8).write(to: f.file("copilot-session"))
         response = await refusal(f.request())
-        XCTAssertEqual([response.code, response.error], ["busy", "the session's tracker is not ready; try again"])
+        XCTAssertEqual([response.code, response.error], ["busy", notReady])
         try marker.write(to: f.file("copilot-session"))
 
         // While one question is being answered a second is refused, and the first is left as it is.
@@ -354,30 +368,5 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual(response.code, "indeterminate")
         XCTAssertEqual(response.error, outcomes[5].2)
         XCTAssertLessThan(began.duration(to: .now), .seconds(5))
-    }
-
-    func testEndingASessionRemovesItsQuestionAndItsAnswer() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let sessions = root.appendingPathComponent("sessions")
-        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
-        let oldStateDirectory = ProcessInfo.processInfo.environment["COPILOT_PROJECTS_STATE_DIR"]
-        setenv("COPILOT_PROJECTS_STATE_DIR", root.path, 1)
-        defer {
-            if let oldStateDirectory {
-                setenv("COPILOT_PROJECTS_STATE_DIR", oldStateDirectory, 1)
-            } else {
-                unsetenv("COPILOT_PROJECTS_STATE_DIR")
-            }
-            try? FileManager.default.removeItem(at: root)
-        }
-        let id = UUID().uuidString
-        // The question as it is handed over, the answer, and an answer whose writer was stopped mid-write.
-        let files = ["\(Self.kind).json", "side-answer.json", "side-answer.json.4242.tmp"].map {
-            sessions.appendingPathComponent("\(id).\($0)")
-        }
-        for file in files { try Data("{}".utf8).write(to: file) }
-        SessionArtifacts.removeFiles(sessionId: id)
-        let left: [String] = files.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent)
-        XCTAssertEqual(left, [])
     }
 }

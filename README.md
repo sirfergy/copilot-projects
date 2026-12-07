@@ -1171,8 +1171,9 @@ longer the conversation, the more a question costs and the longer it takes.
 
 The command waits for the answer. Copilot is given 120 seconds: a long session answers
 slowly, and a question that times out still costs. For as long as a question is being
-answered, that session's Copilot is not restarted or parked, its MCP servers are not
-reloaded, and its tracker does not reload.
+answered, the app does not restart or park that session's Copilot or reload its MCP
+servers, and its tracker does not reload. That lasts as long as Copilot's own call does,
+which can be longer than the 120 seconds.
 
 One question at a time is answered for a session. A second is refused until the first has
 been answered (exit 8), so nothing is read twice. Copilot itself keeps one side question
@@ -1186,7 +1187,7 @@ output:
 
 | Exit | When |
 | --- | --- |
-| 1 | Copilot did not answer: it gave no answer, a newer question replaced this one, no answer came in 120 seconds, or the answer could not be confirmed |
+| 1 | Copilot did not answer: it gave no answer, a newer question replaced this one, no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7) |
 | 2 | The question is empty, or longer than 8,192 bytes |
 | 7 | The session runs on another host, or its Copilot started before side questions were available or does not offer them: run `/restart` in it |
 | 8 | Another side question to the session is being answered, or its tracker is not ready: try again |

@@ -2523,7 +2523,7 @@ if (validSessionId && socketPath) {
                 && (action.additionalAiCredits == null
                     || (finiteNonnegative(action.additionalAiCredits) && action.additionalAiCredits > 0));
         case "session-side-question":
-            // Copilot asked its model four times over an empty question before it failed.
+            // An empty question costs model calls and gets no answer.
             return typeof action.prompt === "string" && action.prompt.trim().length > 0;
         default:
             return false;
@@ -2786,8 +2786,10 @@ if (validSessionId && socketPath) {
                 if (error?.code === -32601) throw error;
                 console.error("[copilot-projects] side question failed:", error);
             }
-            // An answer that comes after the question's limit, or after the conversation changed, is not filed.
-            if (operationReceipts.get(context.operationId)?.state !== "accepted") return null;
+            // An answer is not filed after the question's limit, after the conversation changed, or by a
+            // tracker that another has displaced from the session's files.
+            if (!operationAuthorityCurrent(context)
+                    || operationReceipts.get(context.operationId)?.state !== "accepted") return null;
             const answer = typeof result?.answer === "string" ? result.answer : "";
             if (answer.trim().length === 0) {
                 return { state: "rejected", errorCode: sideQuestionEnd === "aborted" ? "replaced" : "no-answer" };

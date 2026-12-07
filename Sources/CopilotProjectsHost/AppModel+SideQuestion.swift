@@ -22,7 +22,7 @@ extension AppModel {
     ) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
-        // Copilot asks its model four times over an empty question, and a longer request gets no reply.
+        // An empty question costs model calls and gets no answer, and a longer request gets no reply.
         guard let question = request.prompt,
               !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               question.utf8.count <= CLIMain.maximumPromptBytes else {
@@ -41,8 +41,10 @@ extension AppModel {
         }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
+        // A tracker that has not read Copilot yet, or is about to restart it, offers nothing for now.
         guard let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
-              let epoch = snapshot.remoteOperationProjection().conversationEpoch else {
+              let epoch = snapshot.remoteOperationProjection().conversationEpoch,
+              snapshot.workflow?.observedAtMilliseconds != 0, snapshot.workflow?.restartRequested != true else {
             return .failure("the session's tracker is not ready; try again", code: "busy")
         }
         let kind = CLISDKOperationKind.sessionSideQuestion
