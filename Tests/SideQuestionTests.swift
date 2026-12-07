@@ -212,7 +212,7 @@ final class SideQuestionTests: XCTestCase {
                 CLIMain.run(["ask-session", "--session", id, "--question", "Are we done?"], environment: environment)
             }
             _ = try await f.handedOver()
-            // Copilot takes longer than the 3 seconds the command line waits for any other answer.
+            // Copilot takes longer than the default 3 seconds the command line waits for an answer.
             try await Task.sleep(for: .milliseconds(3_300))
             try await f.answer(.applied) { ["operationId": $0, "answer": "Not yet: two tests fail."] }
             exit = await client.value

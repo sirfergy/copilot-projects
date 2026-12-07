@@ -1181,7 +1181,10 @@ that is still running. Copilot itself keeps one side question going and ends the
 it, whichever way each was asked. A `/ask` typed in the session's terminal ends a question
 asked here, which then exits 1 and says that Copilot gave no answer or a newer question
 replaced it. A question asked here ends one that the terminal is still answering, and that
-`/ask` box then says its query failed; a box that already shows its answer is left as it is.
+`/ask` box then says its query failed. While such a box stays open, Copilot's terminal (seen
+in 1.0.121's code) keeps the answer to the question asked here as the answer to the box's
+own question, and `/ask` typed alone shows it. A box that already shows its answer is left
+as it is.
 
 The command exits 0 with the answer. Otherwise it says why, and prints nothing on standard
 output:
