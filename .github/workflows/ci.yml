@@ -52,6 +52,38 @@ jobs:
           swift build --target CopilotProjectsUI --triple arm64-apple-ios17.0
           --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"
       - name: Test
-        run: swift test
+        run: |
+          # A watchdog for a suite that sits: after 8 minutes it says where, ends the tests and fails.
+          swift test &
+          tests=$!
+          (
+            sleep 480 &
+            wait $!
+            echo "The tests have run for 8 minutes. The processes under them:"
+            ps -axo pid=,ppid=,etime=,command= | awk -v root="$tests" '
+              { pid[NR] = $1; parent[$1] = $2; line[$1] = $0 }
+              END {
+                for (i = 1; i <= NR; i++) {
+                  p = pid[i]
+                  while (p != "" && p != root && p != 1 && p != 0) p = parent[p]
+                  if (p == root) print substr(line[pid[i]], 1, 220)
+                }
+              }'
+            for test_process in $(pgrep -x xctest); do
+              echo "Standard input, output and error of test process $test_process:"
+              lsof -a -p "$test_process" -d 0,1,2 || true
+              echo "A 5 second sample of test process $test_process:"
+              sample "$test_process" 5 -file "$RUNNER_TEMP/tests-sample.txt" > /dev/null 2>&1 || true
+              head -n 600 "$RUNNER_TEMP/tests-sample.txt" || true
+            done
+            pkill -x xctest || true
+            kill "$tests" 2> /dev/null || true
+          ) &
+          watchdog=$!
+          status=0
+          wait "$tests" || status=$?
+          pkill -P "$watchdog" 2> /dev/null || true
+          kill "$watchdog" 2> /dev/null || true
+          exit "$status"
       - name: Release session-close and notifications tests
         run: swift test -c release --filter 'SessionCloseIntegrationTests|NotificationsTests'
