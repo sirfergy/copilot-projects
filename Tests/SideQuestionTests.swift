@@ -655,8 +655,8 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertTrue(host.supportsSideQuestions)
         let answered = RemoteSideQuestionResult.answered("Not yet: two tests fail.")
 
-        // The tracker takes the question up. The client's request ends before the answer comes, and it
-        // asks again while Copilot answers.
+        // The tracker takes the question up. The client asks again while Copilot answers and the host
+        // still waits for the first ask, as it does after a client's request has ended.
         async let first = remoteAsk(f)
         let handed = try await f.handedOver()
         XCTAssertEqual(handed["operationId"] as? String, "client-1")

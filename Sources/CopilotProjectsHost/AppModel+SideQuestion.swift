@@ -26,13 +26,12 @@ extension AppModel {
     /// it gives Copilot. `ControlClient.askSessionTimeout` covers both.
     ///
     /// `asked` is a remote client's own operation for the question: its id, and the conversation of the
-    /// session as the client showed it. The tracker keeps what became of an operation it took up under
-    /// its id, so the same operation asked again with the same question is not handed over again: it
-    /// waits with the first while that is being answered, and reads its outcome afterwards. The session's
-    /// state is looked at before the operation, and the answer file holds the session's last answer only.
-    /// So an answered operation asked again is refused once the session is parked, its tracker is not
-    /// ready, it has left the conversation, or a later side question to it has been answered. Without
-    /// `asked` the question is a new operation in the conversation the session is in.
+    /// session as the client showed it. While the tracker keeps what became of an operation it took up,
+    /// the same operation asked again with the same question is not handed over again: it waits with the
+    /// first while that is being answered, and reads its outcome afterwards. The session's state is
+    /// looked at before the operation, and the answer file holds the session's last answer only, which
+    /// is why `SessionHost.askSideQuestion` says when asking again reads the answer. Without `asked` the
+    /// question is a new operation in the conversation the session is in.
     func askSessionCommand(
         _ request: ControlRequest, operation asked: CLIOperationRequest? = nil,
         pollInterval: Duration = .milliseconds(500),

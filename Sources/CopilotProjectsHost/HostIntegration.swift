@@ -106,9 +106,10 @@ public protocol SessionHost: AnyObject, Sendable {
     /// client whose request ended before the answer came asks again to read it. The answer is
     /// read only while the session is not parked, its tracker is ready, it is in the same
     /// conversation, and no later side question to it has been answered: otherwise asking
-    /// again is refused, and the question needs a new operation. An operation asked again
-    /// with another question is refused. Returns once Copilot has answered, which can take
-    /// more than two minutes.
+    /// again is refused. Of these refusals the one for a tracker that is not ready (`busy`)
+    /// passes, and the same operation asked again then reads its answer; after the others
+    /// the question needs a new operation. An operation asked again with another question is
+    /// refused. Returns once Copilot has answered, which can take more than two minutes.
     func askSideQuestion(
         sessionId: String, question: String, operation: CLIOperationRequest
     ) async -> RemoteSideQuestionResult
