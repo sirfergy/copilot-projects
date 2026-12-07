@@ -273,7 +273,7 @@ final class SideQuestionTests: XCTestCase {
             XCTAssertEqual(response.code, "bad-request", question ?? "nil")
         }
 
-        // A parked session stays parked: handing it a request would start its Copilot.
+        // A parked session stays parked: its Copilot is stopped, and a question does not start it.
         f.model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "parked")
@@ -296,22 +296,15 @@ final class SideQuestionTests: XCTestCase {
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "busy")
 
-        // So is one that has not read Copilot yet, or is about to restart it: it offers nothing for now.
+        // So is one that offers nothing for now: it has not read Copilot yet, is about to restart it,
+        // or cannot read it.
         let notReady = "the session's tracker is not ready; try again"
-        func workflow(_ capabilities: [String], restartRequested: Bool = false) -> (inout AgentActivitySnapshot) -> Void {
-            { $0.workflow = RemoteSessionWorkflow(
-                observedAtMilliseconds: $0.workflow?.observedAtMilliseconds ?? 0, capabilities: capabilities,
-                sendReady: true, restartRequested: restartRequested) }
-        }
-        try f.publish { $0.workflow?.capabilities = []; $0.workflow?.observedAtMilliseconds = 0 }
-        response = await refusal(f.request())
-        XCTAssertEqual([response.code, response.error], ["busy", notReady])
-        try f.publish(workflow([], restartRequested: true))
+        try f.publish { $0.workflow?.capabilities = [] }
         response = await refusal(f.request())
         XCTAssertEqual([response.code, response.error], ["busy", notReady])
 
-        // One that does not offer the question will not until its Copilot is restarted.
-        try f.publish(workflow(["session-send"]))
+        // One that offers other requests and not this one will not until its Copilot is restarted.
+        try f.publish { $0.workflow?.capabilities = ["session-send"] }
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "invalid")
         XCTAssertEqual(

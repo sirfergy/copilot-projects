@@ -29,7 +29,7 @@ extension AppModel {
             return .failure(
                 "ask-session takes a question of at most \(CLIMain.maximumPromptBytes) bytes", code: "bad-request")
         }
-        // A parked session is refused here: handing its tracker a request resumes it.
+        // A parked session's Copilot is stopped, so the caller is told what to run first.
         guard parkedState(sessionId) == nil else {
             return .failure("The session is parked, so its Copilot cannot be asked. Run copilot-projects "
                 + "unpark-session --session \(sessionId), then ask again.", code: "parked")
@@ -41,10 +41,11 @@ extension AppModel {
         }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
-        // A tracker that has not read Copilot yet, or is about to restart it, offers nothing for now.
+        // The tracker says what it offers. It offers nothing while it has not read Copilot yet, is about
+        // to restart it or cannot read it, and may offer this again.
         guard let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
               let epoch = snapshot.remoteOperationProjection().conversationEpoch,
-              snapshot.workflow?.observedAtMilliseconds != 0, snapshot.workflow?.restartRequested != true else {
+              snapshot.workflow?.capabilities.isEmpty != true else {
             return .failure("the session's tracker is not ready; try again", code: "busy")
         }
         let kind = CLISDKOperationKind.sessionSideQuestion
@@ -53,7 +54,7 @@ extension AppModel {
                 + "offer them. Run /restart in it first.", code: "invalid")
         }
         let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: epoch)
-        // The tracker holds one question at a time, so a second waits for the first to be answered.
+        // One handoff per session: a second question is refused while the first's is there.
         let handed = adapter.submitHostRequest(
             sessionId: sessionId, kind: kind, operation: operation, prompt: question)
         guard handed == .accepted else {
