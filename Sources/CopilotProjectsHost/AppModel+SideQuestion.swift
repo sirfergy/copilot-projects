@@ -103,10 +103,8 @@ extension AppModel {
     func lastSideAnswer(sessionId: String) -> (question: String, answer: String)? {
         struct Filed: Decodable { let copilotSessionId, question, answer: String }
         let file = agentActivityDirectory.appendingPathComponent("\(sessionId).side-answer.json")
-        let adapter = CLIOperationAdapter(
-            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
         guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
-              let snapshot = adapter.loadReceiptBoundSnapshot(sessionId: sessionId, now: { Date() }),
+              let snapshot = receiptBoundSnapshot(sessionId: sessionId, now: { Date() }),
               filed.copilotSessionId == snapshot.copilotSessionId else { return nil }
         return (filed.question, filed.answer)
     }

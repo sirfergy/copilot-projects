@@ -298,9 +298,9 @@ first turn or just after the tracker restarted. One question at a time: until th
 answered a second is refused, and so is `/ask` on its own; a panel closed before then opens
 again with the answer. A draft with attachments, or with one still being attached, is
 refused and keeps them, since a side question carries none. A question that is not
-answered says why in the panel, in the words of `ask-session`, and returns to the field
-when that is empty and no message is on its way; that command's costs and limits in the
-README's [Command-line access](../README.md#command-line-access) hold here too.
+answered stays in the panel, which says why in the words of `ask-session`: type it again
+to ask again. That command's costs and limits in the README's
+[Command-line access](../README.md#command-line-access) hold here too.
 
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the

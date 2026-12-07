@@ -140,7 +140,7 @@ struct TranscriptPromptComposerView: View {
                 }
             }
             .padding(8)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 6))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("desktop-side-answer")
         }

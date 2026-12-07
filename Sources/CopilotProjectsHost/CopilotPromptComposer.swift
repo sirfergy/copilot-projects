@@ -992,8 +992,8 @@ final class DesktopSessionPromptComposer: ObservableObject {
             if command.asksSideQuestion {
                 // Refused, the draft and its attachments stay, and the composer says why.
                 guard slashCommandBlockedReason == nil else { return }
-                let draft = prompt
-                // The field is free at once for the next message.
+                // The field is free at once for the next message, and is the person's from here on: a
+                // question writes it this once, and never the status line.
                 prompt = ""
                 guard !argument.isEmpty else {
                     sidePanel = lastSideAnswer().map { .answered(question: $0.question, answer: $0.answer) }
@@ -1004,13 +1004,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
                 sidePanel = .asking(question: argument, since: Date())
                 let response = await ask(argument)
                 isAsking = false
-                if response.ok, let answer = response.text {
-                    sidePanel = .answered(question: argument, answer: answer)
+                // Not answered, the panel keeps the question and says why in the command's own words.
+                sidePanel = if response.ok, let answer = response.text {
+                    .answered(question: argument, answer: answer)
                 } else {
-                    // The command's own words, in the panel: the status line and a field that waits for a
-                    // message's outcome are the message's. Otherwise the question returns, to be run again.
-                    sidePanel = .failed(question: argument, reason: response.error ?? "")
-                    if prompt.isEmpty, !isSending { prompt = draft }
+                    .failed(question: argument, reason: response.error ?? "")
                 }
                 return
             }
