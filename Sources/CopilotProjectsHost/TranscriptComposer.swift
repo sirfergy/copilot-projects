@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsUI
 
 extension RemotePromptMode {
     var sendButtonTitle: String {
@@ -98,13 +99,50 @@ struct TranscriptPromptComposerView: View {
                     .accessibilityLabel(suggestion.command)
                     .accessibilityHint(suggestion.summary)
                 }
-            // One row when the buttons fit, as in a full-width transcript, and two columns when they do not.
+            // One row when the buttons fit, as in a wide transcript, and two columns when they do not.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
                 let columns = Array(repeating: GridItem(spacing: 8, alignment: .leading), count: 2)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 8) { buttons }
             }
             .accessibilityIdentifier("desktop-slash-suggestions")
+        }
+    }
+
+    /// A side question's panel: the question with Copy and Close, and the answer or why there is none.
+    @ViewBuilder
+    private var sideQuestionPanel: some View {
+        if let panel = composer.sidePanel {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(panel.title)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    if let copied = panel.copied {
+                        Button("Copy") { SideAnswerView.copy(copied) }
+                    }
+                    Button("Close", action: composer.closeSidePanel)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                if case .asking(_, let since) = panel {
+                    Text("Copilot is answering... \(Text(since, style: .timer))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if case .answered(_, let answer) = panel {
+                    SideAnswerView(answer: answer)
+                } else if case .failed(_, let reason) = panel {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(8)
+            .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("desktop-side-answer")
         }
     }
 
@@ -162,6 +200,8 @@ struct TranscriptPromptComposerView: View {
                     .accessibilityIdentifier("desktop-screenshot-previews")
                 }
 
+                sideQuestionPanel
+
                 if let message = blockedMessage(now: now) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(message)
@@ -180,6 +220,12 @@ struct TranscriptPromptComposerView: View {
                             .accessibilityLabel("Dismiss attachment status")
                         }
                     }
+                }
+
+                if let cost = composer.sideQuestionCost(workflow: currentWorkflow) {
+                    Text(cost)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 let configuredReplies = showQuickReplyChips
@@ -304,6 +350,7 @@ struct TranscriptPromptComposerView: View {
                 }
             }
             .padding(12)
+            .onExitCommand(perform: composer.closeSidePanelOnEscape)
         }
         .onPasteCommand(of: [.image, .fileURL]) { _ in
             pasteScreenshots()
@@ -316,6 +363,9 @@ struct TranscriptPromptComposerView: View {
         }
         .onDisappear {
             composer.isPromptFieldFocused = false
+        }
+        .onChange(of: composer.sidePanel) { _, panel in
+            if let said = panel?.announcement { AccessibilityNotification.Announcement(said).post() }
         }
         .onChange(of: composer.shouldFocusOnAppear) { _, _ in
             focusPromptIfNeeded()
@@ -386,6 +436,28 @@ struct TranscriptPromptComposerView: View {
         Task { @MainActor in
             await composer.attachFiles(urls, workflow: liveWorkflow, operation: liveOperation)
         }
+    }
+}
+
+/// A side question's answer, drawn as Copilot's replies are.
+struct SideAnswerView: View {
+    static let maxHeight: CGFloat = 220
+    let answer: String
+
+    static func copy(_ answer: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(answer, forType: .string)
+    }
+
+    var body: some View {
+        // In a scroll view of its own at every height: the text selects among the texts of the scroll view
+        // it is in, and without one it would take the transcript's. As tall as the answer up to the limit.
+        ScrollView(.vertical) {
+            MarkdownText(text: answer)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: Self.maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

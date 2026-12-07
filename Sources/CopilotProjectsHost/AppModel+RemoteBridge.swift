@@ -1736,6 +1736,13 @@ extension AppModel {
         }
         composer.resume = { [weak self] in self?.resumeCopilotSession($0, typedInSessionId: sessionId) }
         composer.findSession = { [weak self] in self?.presentSessionFinder() }
+        composer.ask = { [weak self] question in
+            var request = ControlRequest(command: "ask-session")
+            request.sessionId = sessionId
+            request.prompt = question
+            return await self?.askSessionCommand(request) ?? .failure("app shutting down")
+        }
+        composer.lastSideAnswer = { [weak self] in self?.lastSideAnswer(sessionId: sessionId) }
         if locateIndex(sessionId) != nil {
             sessionPromptComposers[sessionId] = composer
         }
