@@ -4,10 +4,10 @@ import XCTest
 /// Sets the test process up before any other test runs, which is why its name sorts first.
 ///
 /// AppKit animates every window a test shows, on worker threads, and one animation per window never
-/// ends: it keeps its thread for the rest of the process. A process gets five such threads per core
-/// and at least 64, so on a Mac with twelve cores or fewer the 64th window left none, and the next
-/// test that needed one waited without end. A run filtered to other classes does not come here and
-/// keeps the animations, which matters only to a run that shows that many windows.
+/// ends: it keeps its thread for the rest of the process. A process has a limit of such threads, which
+/// the test below reads; once a run had shown that many windows none was left, and the next test that
+/// needed one waited without end. A run filtered to other classes does not come here and keeps the
+/// animations, which matters only to a run that shows that many windows.
 final class AAATestProcessTests: XCTestCase {
     override class func setUp() {
         // In the argument domain the setting comes before the user's own and is not written to disk.

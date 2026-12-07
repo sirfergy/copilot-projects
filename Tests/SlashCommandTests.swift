@@ -170,7 +170,8 @@ final class SlashCommandTests: XCTestCase {
                 kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")), view: view
             )
             return {
-                // A terminal that isn't running writes nothing, and the read would never end.
+                // A terminal that isn't running writes nothing. This says so at once, where the read's
+                // deadline would give another reason, later.
                 guard view.process.running else {
                     XCTFail("the terminal's shell is not running")
                     return ""
