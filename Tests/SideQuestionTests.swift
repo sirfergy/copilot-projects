@@ -79,6 +79,8 @@ final class SideQuestionTests: XCTestCase {
         let model: AppModel
         /// The conversation the session's tracker says it is in.
         let conversation: String
+        /// The receipts the tracker still holds of requests it finished before the question.
+        var finished: [TrackedOperationReceipt] = []
         private var snapshot: AgentActivitySnapshot
 
         var id: String { model.projects[0].sessions[0].id }
@@ -181,9 +183,9 @@ final class SideQuestionTests: XCTestCase {
             try publish(receipt: .accepted, nil, of: try await handedOver())
         }
 
-        private func publish(receipt state: RemoteOperationState, _ errorCode: String?, of handed: [String: Any]) throws {
+        func publish(receipt state: RemoteOperationState, _ errorCode: String?, of handed: [String: Any]) throws {
             try publish {
-                $0.operationReceipts = [TrackedOperationReceipt(
+                $0.operationReceipts = finished + [TrackedOperationReceipt(
                     operationId: handed["operationId"] as? String, conversationEpoch: "epoch-1",
                     kind: SideQuestionTests.kind, state: state,
                     updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
@@ -401,22 +403,12 @@ final class SideQuestionTests: XCTestCase {
 
     func testASessionOnAnotherHostIsAskedAndAnsweredAsOneOnThisMacIs() async throws {
         let f = try Fixture()
-        // Whether the session or only its marker names the host.
-        let marks: [() throws -> Void] = [
-            { f.model.projects[0].sessions[0].hostId = "builder.example" },
-            {
-                f.model.projects[0].sessions[0].hostId = nil
-                try Data("builder.example".utf8).write(to: f.file("remote-host"))
-            },
-        ]
-        for mark in marks {
-            try mark()
-            async let asked = f.ask(f.request())
-            let handed = try await f.answer(.applied) { ["operationId": $0, "answer": "Not yet: two tests fail."] }
-            let response = await asked
-            XCTAssertEqual([response.text, response.error], ["Not yet: two tests fail.", nil])
-            XCTAssertEqual(handed["action"] as? [String: String], ["kind": Self.kind, "prompt": "Are we done?"])
-        }
+        f.model.projects[0].sessions[0].hostId = "builder.example"
+        async let asked = f.ask(f.request())
+        let handed = try await f.answer(.applied) { ["operationId": $0, "answer": "Not yet: two tests fail."] }
+        let response = await asked
+        XCTAssertEqual([response.text, response.error], ["Not yet: two tests fail.", nil])
+        XCTAssertEqual(handed["action"] as? [String: String], ["kind": Self.kind, "prompt": "Are we done?"])
     }
 
     func testAQuestionTheTrackerDoesNotTakeUpIsTakenBack() async throws {
@@ -432,8 +424,29 @@ final class SideQuestionTests: XCTestCase {
         )
         // Left there, it would be asked whenever a tracker found it, and the next question would be refused.
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
+        // For a session on another host only this Mac's copy is taken back: one that what mirrors its
+        // files had carried there may still be answered, so the caller is sent to the answer file first.
+        f.model.projects[0].sessions[0].hostId = "builder.example"
+        response = await f.ask(f.request(), wait: .seconds(3), takeUp: .milliseconds(100))
+        XCTAssertEqual(response.code, "rejected")
+        XCTAssertEqual(
+            response.error,
+            "The session's tracker did not take the question in time, so it was taken back on this Mac. What "
+                + "mirrors the session's files may not carry side questions yet. If it had carried this one, the "
+                + "session's host may still answer it: look in the session's answer file before asking again."
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
+        f.model.projects[0].sessions[0].hostId = nil
 
-        // A tracker that says it has taken the question up is waited for past that limit.
+        // A tracker that says it has taken the question up is waited for past that limit. It says so among
+        // the receipts of the requests it finished before, of which it holds 64: as many as the app's view
+        // of a tracker's receipts keeps, with the finished ones first.
+        let earlier = Int64(Date().timeIntervalSince1970 * 1_000) - 1_000
+        f.finished = (0..<64).map {
+            TrackedOperationReceipt(
+                operationId: "earlier-\($0)", conversationEpoch: "epoch-1", kind: "session-send", state: .applied,
+                updatedAtMilliseconds: earlier, errorCode: nil, payloadFingerprint: nil)
+        }
         async let asked = f.ask(f.request("And now?"), takeUp: .milliseconds(500))
         try await f.takeUp()
         try await Task.sleep(for: .milliseconds(800))
@@ -461,6 +474,18 @@ final class SideQuestionTests: XCTestCase {
         response = await again
         XCTAssertEqual([response.code, response.error], ["indeterminate", unconfirmed])
         XCTAssertEqual(try Data(contentsOf: f.handoff), another)
+        try FileManager.default.removeItem(at: f.handoff)
+
+        // The clock counts on while this Mac sleeps. The tracker's word that it took the question up is
+        // then read when the whole wait is over: no time is left, and the question ends as any other
+        // whose wait has.
+        async let asleep = f.ask(f.request(), wait: .milliseconds(400), takeUp: .milliseconds(300))
+        let handed = try await f.handedOver()
+        try f.publish(receipt: .accepted, nil, of: handed)
+        usleep(600_000)
+        response = await asleep
+        XCTAssertEqual([response.code, response.error], ["indeterminate", unconfirmed])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
     }
 
     func testAnAnswerThatComesAfterItsReceiptIsLookedForAgainOnlyForASessionOnAnotherHost() async throws {
@@ -484,8 +509,9 @@ final class SideQuestionTests: XCTestCase {
         ])
 
         // What mirrors the files of a session on another host brings them one after another, and the answer
-        // can be the later one. The file still holds the earlier answer when the receipt is here.
-        f.model.projects[0].sessions[0].hostId = "builder.example"
+        // can be the later one. The file still holds the earlier answer when the receipt is here. The
+        // session's marker alone names its host.
+        try Data("builder.example".utf8).write(to: f.file("remote-host"))
         async let there = f.ask(f.request(), every: .milliseconds(100))
         try await receipt(thenAnswer: "Not yet: two tests fail.")
         response = await there
@@ -500,7 +526,9 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual(
             response.error,
             "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from the "
-                + "session's host, or a newer side question's answer replaced it. Ask again."
+                + "session's host, or a newer side question's answer replaced it. It may still arrive in the "
+                + "session's answer file, which /ask on its own in the composer shows: look there before asking "
+                + "again."
         )
         XCTAssertLessThan(began.duration(to: .now), .seconds(5))
     }
@@ -527,7 +555,7 @@ final class SideQuestionTests: XCTestCase {
         // says, and no longer: not the 20 seconds any other request is given.
         let began = ContinuousClock.now
         async let asked = f.ask(f.request(), wait: .milliseconds(300))
-        _ = try await f.handedOver()
+        try await f.takeUp()
         let response = await asked
         XCTAssertEqual(response.code, "indeterminate")
         XCTAssertEqual(response.error, outcomes[4].2)

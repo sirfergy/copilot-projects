@@ -300,8 +300,9 @@ struct CLIOperationAdapter {
         )
     }
 
-    /// Takes back a request whose caller has stopped waiting for it: removes its handoff while the file
-    /// still names that operation, so that no tracker takes it up later. Another operation's is left.
+    /// Takes back a request whose caller has stopped waiting for it: removes its handoff from this Mac's
+    /// files while the file still names that operation, so that no tracker takes it up from there later.
+    /// Another operation's is left, and a copy already carried to another host is not recalled.
     func takeBack(sessionId: String, kind: CLISDKOperationKind, operation: CLIOperationRequest) {
         let url = SessionArtifacts.cliOperationHandoffURL(
             sessionId: sessionId, suffix: "\(kind.rawValue).json", sessionsDirectory: activityDirectory)

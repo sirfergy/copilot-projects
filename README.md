@@ -1198,11 +1198,13 @@ next question would be refused.
 A session on another host is asked the same way. Its tracker runs on that host, and the
 question and the answer travel with what mirrors that session's files to and from this Mac.
 Where that does not carry side questions the question stays on this Mac, and is taken back
-after those 15 seconds. The answer can reach this Mac after the word that Copilot has
-answered, so for such a session the command looks for it again every half second, for up to
-2.5 seconds, before it says that the answer could not be confirmed. The answer may still
-arrive in the session's answer file a moment later, where it can be read, so a caller need
-not pay for the same question twice. The answer file is on that host too.
+after those 15 seconds. Taking a question back removes this Mac's copy: one that had already
+reached the host is not recalled, and its tracker there may still ask it and file the answer.
+The answer can reach this Mac after the word that Copilot has answered, so for such a session
+the command looks for it again every half second, for up to 2.5 seconds, before it says that
+the answer could not be confirmed. The answer may still arrive in the session's answer file a
+moment later, where it can be read, so a caller need not pay for the same question twice. The
+answer file is on that host too.
 
 The command exits 0 with the answer. Otherwise it says why, and prints nothing on standard
 output:

@@ -86,24 +86,28 @@ extension AppModel {
         // up in `takeUp` is taken back: left there it would be asked whenever a tracker found it, with nobody
         // waiting for the answer, and until then the next question would be refused.
         let ends = ContinuousClock.now.advanced(by: wait)
-        var receipt: RemoteOperationReceipt?
-        if takeUp < wait {
-            receipt = await terminalReceipt(
-                sessionId: sessionId, operation: operation, kind: kind.rawValue,
-                pollInterval: pollInterval, adapter: adapter, wait: takeUp, orTakenUp: true
-            )
-            guard receipt != nil else {
-                adapter.takeBack(sessionId: sessionId, kind: kind, operation: operation)
-                return .failure(
-                    "The session's tracker did not take the question, so it was taken back. Ask again; for a "
+        var receipt = await terminalReceipt(
+            sessionId: sessionId, operation: operation, kind: kind.rawValue,
+            pollInterval: pollInterval, adapter: adapter, wait: takeUp, orTakenUp: true
+        )
+        guard receipt != nil else {
+            adapter.takeBack(sessionId: sessionId, kind: kind, operation: operation)
+            // Only this Mac's copy is taken back: one already carried to another host may be answered there.
+            return .failure(
+                elsewhere
+                    ? "The session's tracker did not take the question in time, so it was taken back on this Mac. "
+                        + "What mirrors the session's files may not carry side questions yet. If it had carried "
+                        + "this one, the session's host may still answer it: look in the session's answer file "
+                        + "before asking again."
+                    : "The session's tracker did not take the question, so it was taken back. Ask again; for a "
                         + "session on another host, what mirrors its files may not carry side questions yet.",
-                    code: "rejected")
-            }
+                code: "rejected")
         }
         if receipt?.state.isTerminal != true {
+            // The clock counts on while this Mac sleeps, so the time left can be less than none.
             receipt = await terminalReceipt(
-                sessionId: sessionId, operation: operation, kind: kind.rawValue,
-                pollInterval: pollInterval, adapter: adapter, wait: ContinuousClock.now.duration(to: ends)
+                sessionId: sessionId, operation: operation, kind: kind.rawValue, pollInterval: pollInterval,
+                adapter: adapter, wait: max(.zero, ContinuousClock.now.duration(to: ends))
             )
         }
         guard receipt?.state == .applied else {
@@ -126,8 +130,7 @@ extension AppModel {
         var answered = answer()
         // On this Mac the tracker files the answer before the receipt, so a file that does not name the
         // request was replaced. The files of a session on another host come one after another, and the
-        // answer can come after the receipt that speaks of it: it is looked for again, with the command's
-        // half second between two looks for 2.5 seconds.
+        // answer can come after the receipt that speaks of it: it is looked for again.
         var looks = elsewhere ? 5 : 0
         while answered == nil, looks > 0 {
             looks -= 1
@@ -138,7 +141,9 @@ extension AppModel {
             return .failure(
                 elsewhere
                     ? "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from "
-                        + "the session's host, or a newer side question's answer replaced it. Ask again."
+                        + "the session's host, or a newer side question's answer replaced it. It may still arrive "
+                        + "in the session's answer file, which /ask on its own in the composer shows: look there "
+                        + "before asking again."
                     : "A newer side question's answer replaced this one before it was read. Ask again.",
                 code: "rejected")
         }

@@ -1942,7 +1942,14 @@ extension AppModel {
             catch { break }
             guard let fresh = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
                   fresh.conversationEpoch == operation.conversationEpoch else { break }
-            if let receipt = fresh.remoteOperationProjection().receipts?.first(where: {
+            // The projection keeps 64 receipts, final ones first. The word that an operation was taken up
+            // is not among them once the tracker holds that many final ones, so it is read from its own list.
+            let receipts = orTakenUp
+                ? (fresh.operationReceipts ?? []).compactMap {
+                    $0.remoteReceipt(expectedEpoch: operation.conversationEpoch)
+                }
+                : fresh.remoteOperationProjection().receipts ?? []
+            if let receipt = receipts.first(where: {
                 $0.operationId == operation.operationId && $0.kind == kind
             }), orTakenUp || receipt.state.isTerminal {
                 return receipt
