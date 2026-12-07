@@ -57,12 +57,16 @@ Copilot is working and any messages Copilot has not taken yet. In the view you c
   is working too; see [Native session workflows](docs/usage.md#native-session-workflows).
 - **Open an ended session** in a new tab with `/resume <session id>`, or find one with
   `/resume`; see [Native session workflows](docs/usage.md#native-session-workflows).
+- **Ask a side question** with `/ask <question>` or `/btw <question>`, while Copilot is
+  working too: Copilot answers from the conversation and nothing is added to it. The answer
+  shows by the composer until you close it; see
+  [Native session workflows](docs/usage.md#native-session-workflows).
 - **Select and copy text** across messages, and open an image in a larger preview;
   see [Transcript images](#transcript-images).
 
 Permission prompts stay in the terminal. So do other slash commands: the composer
-sends anything but `/restart`, `/rename`, those three forms of `/autopilot` and those two
-of `/resume` to Copilot as a message. A tool's output is
+sends anything but `/restart`, `/rename`, `/ask`, `/btw`, those three forms of `/autopilot`
+and those two of `/resume` to Copilot as a message. A tool's output is
 not shown, apart from images it returned. The view holds at most 200 turns of a
 conversation. It needs the session's tracker, which requires Copilot CLI experimental
 extensions, so a plain shell or another command-line tool has no transcript.
@@ -1182,7 +1186,7 @@ it, whichever way each was asked. A `/ask` typed in the session's terminal ends 
 asked here, which then exits 1 and says that Copilot gave no answer or a newer question
 replaced it. A question asked here ends one that the terminal is still answering, and that
 `/ask` box then says its query failed. While such a box stays open, Copilot's terminal (seen
-in 1.0.121's code) keeps the answer to the question asked here as the answer to the box's
+in 1.0.121) keeps the answer to the question asked here as the answer to the box's
 own question, and `/ask` typed alone shows it. A box that already shows its answer is left
 as it is.
 
@@ -1205,7 +1209,8 @@ conversation it was asked in (`copilotSessionId`), the question, the answer, and
 was asked. The command prints an answer only when the file names its own request. The file
 is replaced by the session's next answer and removed when the session is ended. Nothing
 else removes it: it is still there after `/clear`, `/new` or a restart, so read it as the
-session's answer only while the conversation it names is the one the session is in.
+session's answer only while the conversation it names is the one the session is in, as
+`/ask` on its own in the composer does.
 
 The request is experimental in Copilot's SDK and was run on Copilot CLI 1.0.121; a Copilot
 without it refuses the first question, and its tracker stops offering it.

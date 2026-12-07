@@ -3,6 +3,10 @@ import CopilotProjectsCore
 import CopilotProjectsProtocol
 
 extension AppModel {
+    /// Said by `ask-session`, and by the composer, of a question asked while another is in flight.
+    static let anotherSideQuestion =
+        "Another side question to this session is being answered. Try again when it has been."
+
     /// What the app says of a side question that Copilot did not answer, by its tracker's error code.
     private static let unansweredSideQuestions = [
         "no-answer": "Copilot gave no answer, or a newer question to this session replaced this one.",
@@ -59,9 +63,8 @@ extension AppModel {
             sessionId: sessionId, kind: kind, operation: operation, prompt: question)
         guard handed == .accepted else {
             return .failure(
-                handed == .conflict
-                    ? "Another side question to this session is being answered. Try again when it has been."
-                    : "the session's tracker is not ready; try again", code: "busy")
+                handed == .conflict ? Self.anotherSideQuestion : "the session's tracker is not ready; try again",
+                code: "busy")
         }
         let receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: kind.rawValue,
@@ -83,5 +86,18 @@ extension AppModel {
                 "A newer side question's answer replaced this one before it was read. Ask again.", code: "rejected")
         }
         return .success(filed.answer)
+    }
+
+    /// The session's last side answer, when it was given in the conversation the session is in now.
+    /// The file outlives `/clear`, `/new` and a restart, and names the conversation it was asked in.
+    func lastSideAnswer(sessionId: String) -> (question: String, answer: String)? {
+        struct Filed: Decodable { let copilotSessionId, question, answer: String }
+        let file = agentActivityDirectory.appendingPathComponent("\(sessionId).side-answer.json")
+        let adapter = CLIOperationAdapter(
+            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
+        guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
+              let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
+              filed.copilotSessionId == snapshot.copilotSessionId else { return nil }
+        return (filed.question, filed.answer)
     }
 }

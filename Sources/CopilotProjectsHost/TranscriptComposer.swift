@@ -108,6 +108,39 @@ struct TranscriptPromptComposerView: View {
         }
     }
 
+    /// A side question's panel: the question with Copy and Close, and the answer in its own view.
+    @ViewBuilder
+    private var sideQuestionPanel: some View {
+        if let panel = composer.sidePanel {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(panel.title)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    if case .answered(_, let answer) = panel {
+                        Button("Copy") { SideAnswerView.copy(answer) }
+                    }
+                    Button("Close", action: composer.closeSidePanel)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                if case .asking = panel {
+                    Text("Copilot is answering...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if case .answered(_, let answer) = panel {
+                    SideAnswerView(answer: answer)
+                        .equatable()
+                }
+            }
+            .padding(8)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("desktop-side-answer")
+        }
+    }
+
     @ViewBuilder
     private func quickReplyStrip(replies: [QuickReplyItem]) -> some View {
         QuickReplyFlowLayout {
@@ -162,6 +195,8 @@ struct TranscriptPromptComposerView: View {
                     .accessibilityIdentifier("desktop-screenshot-previews")
                 }
 
+                sideQuestionPanel
+
                 if let message = blockedMessage(now: now) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(message)
@@ -180,6 +215,12 @@ struct TranscriptPromptComposerView: View {
                             .accessibilityLabel("Dismiss attachment status")
                         }
                     }
+                }
+
+                if let cost = composer.sideQuestionCost(workflow: currentWorkflow) {
+                    Text(cost)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 let configuredReplies = showQuickReplyChips
@@ -304,6 +345,7 @@ struct TranscriptPromptComposerView: View {
                 }
             }
             .padding(12)
+            .onExitCommand(perform: composer.closeSidePanelOnEscape)
         }
         .onPasteCommand(of: [.image, .fileURL]) { _ in
             pasteScreenshots()
@@ -386,6 +428,31 @@ struct TranscriptPromptComposerView: View {
         Task { @MainActor in
             await composer.attachFiles(urls, workflow: liveWorkflow, operation: liveOperation)
         }
+    }
+}
+
+/// A side question's answer. It is its own view, equal by its text, so the composer's redraw with
+/// every snapshot leaves where it is scrolled to and what is selected in it.
+struct SideAnswerView: View, Equatable {
+    static let maxHeight: CGFloat = 220
+    let answer: String
+
+    static func copy(_ answer: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(answer, forType: .string)
+    }
+
+    var body: some View {
+        let text = Text(answer)
+            .font(.callout)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        // As tall as the answer up to the limit, and scrolling past it.
+        ViewThatFits(in: .vertical) {
+            text
+            ScrollView(.vertical) { text }
+        }
+        .frame(maxHeight: Self.maxHeight)
     }
 }
 

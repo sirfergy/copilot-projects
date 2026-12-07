@@ -702,7 +702,8 @@ final class SlashCommandTests: XCTestCase {
 
     func testSuggestionsAreOfferedWhileTheDraftCouldStillBecomeTheCommand() {
         XCTAssertEqual(
-            ComposerSlashCommand.suggestions(for: "/").map(\.command), ["/restart", "/rename", "/autopilot", "/resume"]
+            ComposerSlashCommand.suggestions(for: "/").map(\.command),
+            ["/restart", "/rename", "/autopilot", "/resume", "/ask", "/btw"]
         )
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: " /RES").map(\.command), ["/restart", "/resume"])
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/restart").map(\.summary), [

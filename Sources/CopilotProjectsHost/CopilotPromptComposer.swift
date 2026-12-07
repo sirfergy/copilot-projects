@@ -406,12 +406,22 @@ struct ComposerSlashCommand: Identifiable, Equatable {
     static let autopilotUnavailable = "Autopilot can't be switched from here. Run /autopilot in the session's terminal."
     static let resume = ComposerSlashCommand(
         command: "/resume", summary: "Open an ended Copilot session in a new tab", argument: "session id")
+    static let ask = ComposerSlashCommand(
+        command: "/ask", summary: "Ask a side question without adding to history", argument: "question")
+    static let btw = ComposerSlashCommand(command: "/btw", summary: ask.summary, argument: "question")
+    static let askTakesNoAttachments =
+        "A side question takes no attachments. Remove them, or send the draft as a message."
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
         autopilot,
         resume,
+        ask,
+        btw,
     ]
+
+    /// Whether the command asks Copilot a side question, or on its own reopens the last answer.
+    var asksSideQuestion: Bool { self == .ask || self == .btw }
 
     /// The known command `draft` starts with, whatever its case, and what follows
     /// it. A command that takes nothing is one only on its own; `/autopilot` is also
@@ -494,6 +504,28 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var resume: @MainActor (String) -> String? = { _ in "This session is no longer open" }
     var findSession: @MainActor () -> Void = {}
 
+    /// What the panel by the composer shows of a side question.
+    enum SidePanel: Equatable {
+        case asking(question: String)
+        case answered(question: String, answer: String)
+        /// `/ask` on its own found no answer given in the conversation the session is in.
+        case noAnswer
+
+        var title: String {
+            switch self {
+            case .asking(let question), .answered(let question, _): "/ask \(question)"
+            case .noAnswer: "No side answer in this conversation yet. Type /ask and a question."
+            }
+        }
+    }
+    /// The panel, which outlives the composer's redraws; nil when it is closed.
+    @Published private(set) var sidePanel: SidePanel?
+    @Published private(set) var isAsking = false
+    /// Set by the model: asks the session's Copilot a side question as `ask-session` does, and
+    /// reads the last answer given in the conversation the session is in.
+    var ask: @MainActor (String) async -> ControlResponse = { _ in .failure("This session is no longer open") }
+    var lastSideAnswer: @MainActor () -> (question: String, answer: String)? = { nil }
+
     /// The slash command the draft is. Send runs it rather than sending the
     /// draft to Copilot as a message.
     var slashCommand: ComposerSlashCommand? {
@@ -503,6 +535,10 @@ final class DesktopSessionPromptComposer: ObservableObject {
     /// Why the draft's slash command can't run right now; nil when it can.
     var slashCommandBlockedReason: String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
+        if command.asksSideQuestion {
+            if !attachments.isEmpty { return ComposerSlashCommand.askTakesNoAttachments }
+            return isAsking && !argument.isEmpty ? AppModel.anotherSideQuestion : nil
+        }
         if command == .autopilot { return autopilotBlockedReason() }
         if command == .resume { return nil }
         return command == .rename ? renameBlockedReason(argument) : restartBlockedReason()
@@ -902,6 +938,22 @@ final class DesktopSessionPromptComposer: ObservableObject {
         statusMessage = nil
     }
 
+    func closeSidePanel() {
+        sidePanel = nil
+    }
+
+    /// What Escape does in the composer. Without a panel to close it stays the field's own.
+    var closeSidePanelOnEscape: (() -> Void)? {
+        sidePanel == nil ? nil : { [weak self] in self?.closeSidePanel() }
+    }
+
+    /// What the draft's side question will read, when the tracker has counted the conversation.
+    func sideQuestionCost(workflow: RemoteSessionWorkflow?) -> String? {
+        guard let (command, argument) = ComposerSlashCommand.parse(prompt), command.asksSideQuestion,
+              !argument.isEmpty, let tokens = workflow?.contextTokens else { return nil }
+        return "Copilot reads the conversation again to answer: about \(tokens.formatted()) tokens."
+    }
+
     /// Shows a queue action waiting (`nil`) and then its outcome. A taken-back prompt
     /// returns to the field ahead of any draft, as a refused send does.
     func showQueueAction(_ result: RemoteWorkflowActionResult?, takenBack text: String? = nil) {
@@ -931,6 +983,32 @@ final class DesktopSessionPromptComposer: ObservableObject {
             // The request waits for the tracker's answer: a second Run in that time
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
+            if command.asksSideQuestion {
+                // Refused, the draft and its attachments stay.
+                if let blocked = slashCommandBlockedReason { return statusMessage = blocked }
+                let draft = prompt
+                // The field is free at once for the next message.
+                statusMessage = nil
+                prompt = ""
+                guard !argument.isEmpty else {
+                    sidePanel = lastSideAnswer().map { .answered(question: $0.question, answer: $0.answer) }
+                        ?? .noAnswer
+                    return
+                }
+                isAsking = true
+                sidePanel = .asking(question: argument)
+                let response = await ask(argument)
+                isAsking = false
+                if response.ok, let answer = response.text {
+                    sidePanel = .answered(question: argument, answer: answer)
+                } else {
+                    // The command's own words. The question returns to an empty field, to be run again.
+                    sidePanel = nil
+                    statusMessage = response.error
+                    if prompt.isEmpty { prompt = draft }
+                }
+                return
+            }
             // /resume asks no tracker: with a session id it opens that session in a new tab, and
             // on its own it opens Find Session.
             if command == .resume {

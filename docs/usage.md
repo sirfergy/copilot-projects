@@ -281,6 +281,25 @@ lists recent ended sessions. Anything else after `/resume` goes to Copilot as a 
 Copilot's own `/resume`, which replaces a tab's conversation, is still what the session's
 terminal runs.
 
+`/ask <question>` in the composer, or `/btw <question>`, asks the session's Copilot a side
+question as `copilot-projects ask-session` does: Copilot answers from the conversation
+while it is idle, working or waiting on a form, and the question and the answer are not
+added to it. Sent as a message instead, the same text would start a turn and stay in the
+history. The field is free at once for the next message, and the answer shows in a panel
+by the composer: it stays while you type and while the transcript updates, scrolls when it
+is long, and its text can be selected. **Copy** copies the answer, and **Close** or Escape
+in the composer closes the panel; the next answer replaces it. `/ask` on its own reopens
+the last answer if it was given in the conversation the session is in now, and otherwise
+says so. Before you run a question the composer says how many tokens the conversation
+holds, which is about what the question reads, when the session's tracker has counted
+them; it has not before a conversation's first turn or just after the tracker restarted.
+One question at a time: a second is refused until the first is answered, and a panel closed
+before then opens again with the answer. A draft with attachments is refused and keeps
+them, since a side question carries none. A session that cannot be asked says why in the
+words of `ask-session`, and the question returns to the field; that command's costs and
+limits in the README's [Command-line access](../README.md#command-line-access) hold here
+too.
+
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
 title, description, default, and limits the schema gives. Where the question allows
