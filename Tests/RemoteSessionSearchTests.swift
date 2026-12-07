@@ -602,6 +602,7 @@ final class RemoteSessionSearchTests: XCTestCase {
         XCTAssertFalse(host.supportsMarkUnread)
         host.markUnread(sessionId: "s")
         XCTAssertFalse(host.supportsSessionParking)
+        XCTAssertFalse(host.supportsSideQuestions)
         XCTAssertFalse(host.supportsQuickReplies)
         XCTAssertNil(host.quickReplies())
         XCTAssertEqual(host.updateQuickReplies(.init(items: nil)), .unsupported)

@@ -635,6 +635,77 @@ final class SideQuestionTests: XCTestCase {
                 + "--session \(f.id), then ask again."
         ))
     }
+
+    // MARK: - A remote client's question
+
+    /// The question as a remote client's request brings it: under the client's own id for it, and the
+    /// conversation of the session as the client showed it.
+    private func remoteAsk(_ f: Fixture, conversation: String = "epoch-1") async -> RemoteSideQuestionResult {
+        let host: any SessionHost = RemoteModelBridge(model: f.model)
+        return await host.askSideQuestion(
+            sessionId: f.id, question: "Are we done?",
+            operation: CLIOperationRequest(operationId: "client-1", conversationEpoch: conversation))
+    }
+
+    func testARemoteClientsQuestionAskedAgainIsPutToCopilotOnceAndGetsTheSameAnswer() async throws {
+        let f = try Fixture()
+        let host: any SessionHost = RemoteModelBridge(model: f.model)
+        XCTAssertTrue(host.supportsSideQuestions)
+        let answered = RemoteSideQuestionResult.answered("Not yet: two tests fail.")
+
+        // The client's request ends before the answer comes, and it asks again while Copilot answers.
+        async let first = remoteAsk(f)
+        let handed = try await f.handedOver()
+        XCTAssertEqual(handed["operationId"] as? String, "client-1")
+        XCTAssertEqual(handed["conversationEpoch"] as? String, "epoch-1")
+        let pending = try Data(contentsOf: f.handoff)
+        async let second = remoteAsk(f)
+        // By now the second has been to the tracker's files: it does not wait before it goes there.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(try Data(contentsOf: f.handoff), pending, "the question was handed over again")
+        try await f.answer(.applied) { ["operationId": $0, "answer": "Not yet: two tests fail."] }
+        let both = await [first, second]
+        XCTAssertEqual(both, [answered, answered])
+
+        // Asked once more when the answer is filed, it is read from the file and nothing is handed over.
+        async let third = remoteAsk(f)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path), "the question was handed over again")
+        let again = await third
+        XCTAssertEqual(again, answered)
+    }
+
+    func testARemoteClientsQuestionAboutAConversationTheSessionHasLeftIsRefusedAndNotHandedOver() async throws {
+        let f = try Fixture()
+        // The client still shows the session as it was before its conversation changed.
+        async let stale = remoteAsk(f, conversation: "epoch-0")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path), "the tracker was asked")
+        let refused = await stale
+        XCTAssertEqual(refused, .refused(
+            code: "conversation-changed",
+            reason: "the session is no longer in the conversation the question names, so nothing was asked"))
+    }
+
+    func testARemoteClientsQuestionNeverBecomesAPrompt() async throws {
+        let f = try Fixture()
+        async let asked = remoteAsk(f)
+        // By now the question has been to the tracker's files: the session is handed no prompt.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: f.file("session-send.json").path),
+            "the question was sent as a prompt")
+        // The tracker is handed it under the host's own kind, as the command's is.
+        let handed = try await f.answer(.applied) { ["operationId": $0, "answer": "Not yet: two tests fail."] }
+        XCTAssertEqual(handed["kind"] as? String, Self.kind)
+        XCTAssertEqual(handed["action"] as? [String: String], ["kind": Self.kind, "prompt": "Are we done?"])
+        let answer = await asked
+        XCTAssertEqual(answer, .answered("Not yet: two tests fail."))
+        // No session action is a side question, so what carries a client's prompt cannot carry one.
+        for name in [Self.kind, RemoteSideQuestionContract.controlType] {
+            XCTAssertNil(RemoteSessionActionKind(rawValue: name), name)
+        }
+    }
 }
 
 /// `/ask` and `/btw` in the transcript composer, with a stand-in for the session's Copilot.

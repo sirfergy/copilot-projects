@@ -431,6 +431,26 @@ public enum RemoteSessionParkResult: Equatable, Sendable {
     case refused(String)
 }
 
+/// A remote side question: a session's Copilot answers it from the conversation and leaves
+/// the conversation as it was. A gateway advertises `capability` only when it routes
+/// `controlType` to a host that implements it.
+public enum RemoteSideQuestionContract {
+    public static let capability = "ask-session-v1"
+    /// `RemoteClientMessage.type` for the control POST. `sessionId`, `data` (the question),
+    /// `requestId` and `conversationEpoch` are read.
+    public static let controlType = "ask-session"
+}
+
+public enum RemoteSideQuestionResult: Equatable, Sendable {
+    /// What Copilot said.
+    case answered(String)
+    /// Copilot was not asked, or did not answer. `code` is the `ask-session` command's, by which
+    /// a client tells one refusal from another, and `conversation-changed` for a session that has
+    /// left the conversation the question names. `reason` is written for someone at the Mac's
+    /// command line, and can name a command a remote client does not have.
+    case refused(code: String, reason: String)
+}
+
 /// The effective model for a session, surfaced so remote clients can display it.
 /// `reasoningEffort` and `contextTier` are optional — omitted when the agent
 /// doesn't report them (non-reasoning models, default context tier).
