@@ -538,9 +538,10 @@ struct TranscriptDrawer: View {
 
     /// Renders one more page of earlier turns. Returns false, and writes nothing, when every turn
     /// is rendered: a write here re-evaluates the whole drawer. Following the bottom, the reader is
-    /// at the bottom, so a page loads only while the bottom is within a viewport of the top. SwiftUI
-    /// sometimes moves the view 543 pt up for one main-queue pass after a page fills in, which
-    /// loaded a page on 3 of about 1,800 opens.
+    /// at the bottom, so a page loads only while the bottom is within a viewport of the top. When a
+    /// display cycle runs inside a main-queue pass, SwiftUI applies a scroll a pass late and moves
+    /// the view 543 pt up after a page fills in, which loaded a page on 3 of about 1,800 opens in
+    /// a test.
     private func loadEarlierPage(bottomIsNearTop: Bool) -> Bool {
         let turns = displayedTurns
         let first = firstRenderedIndex(in: turns)

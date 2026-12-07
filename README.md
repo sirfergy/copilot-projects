@@ -1359,7 +1359,8 @@ theme picker.
 
 ## Build and contribute
 
-Requires Xcode 26 or later and macOS 26 or later.
+Requires Xcode 26 or later and macOS 26 or later. The test suite is run on macOS 27;
+one transcript test is known to fail on macOS 26.
 
 ```bash
 git clone https://github.com/sirfergy/copilot-projects.git
