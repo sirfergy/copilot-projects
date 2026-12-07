@@ -764,6 +764,27 @@ while the app holds no reading it can use, or while the reading's own check of C
 not usable, so it can stand beside no tracker keys, or beside keys that disagree with it,
 until the app takes the session's Copilot as gone.
 
+To find the sessions that hold a pull request, match its name in `pullRequests` as it is
+printed there, `owner/repo#N` with the owner and the repository in lower case (a URL, or
+another case, matches nothing):
+
+```bash
+copilot-projects list-status --json | jq -r --arg pr 'owner/repo#12' '.sessions[] | select(.id != env.COPILOT_PROJECTS_SESSION and (.pullRequests | index($pr))) | .id'
+```
+
+It prints the id of each such session, one to a line, and nothing when there is none. It
+prints nothing too when `list-status` fails, which is not none. Run in a session's
+terminal, it leaves that session out, which can hold the pull request too once its URL was
+in a prompt it was given.
+
+Holding is not owning: a session whose pull requests were not set can hold one only because
+its URL was in a prompt it was given, several sessions can hold the same one, and a session
+shows three at most, so it can work on one that it does not hold. Send a prompt to a
+session found this way only when the line prints exactly one id. One holder is still only a
+holder: read its title in `list-status` before you send, and ask the user when the title
+does not say that the session works on the pull request. When the line prints none or
+several, stop and list them: never pick one.
+
 `pullRequestStates` does not come from the tracker, so a parked session has it like any
 other. The app asks GitHub for the states when it starts and then at most every 15 minutes,
 with the accounts `gh` is signed in to, so a state can be about 15 minutes old. A read that
