@@ -2168,25 +2168,8 @@ test("a side question that Copilot ends or cannot answer is refused with its rea
     runtime.session.sideQuestionHandler = handler;
     return workflowAnswer(runtime, sideQuestion, { prompt: "Are we done?" });
   };
-  // Copilot's own event says that a newer question ended this one, and the newer one's events follow it
-  // before this one's failure arrives. Every failure carries one error code.
-  assert.equal(await answer(async () => {
-    await runtime.session.emit("ui.ephemeral_query", { requestId: "first", phase: "aborted" });
-    await runtime.session.emit("ui.ephemeral_query", { requestId: "newer", phase: "started" });
-    await runtime.session.emit("ui.ephemeral_query", { requestId: "newer", phase: "chunk", chunk: "No" });
-    fail();
-  }), "rejected replaced");
-  // The question before this one was ended, and this one was not.
+  // A question that a newer one replaced fails as any other does: every failure carries one error code.
   assert.equal(await answer(async () => fail()), "rejected no-answer");
-  // This one ended a question that was still being answered, and then ended without an answer itself:
-  // its own ending is the one that counts.
-  for (const phase of ["failed", "completed"]) {
-    assert.equal(await answer(async () => {
-      await runtime.session.emit("ui.ephemeral_query", { requestId: "older", phase: "aborted" });
-      await runtime.session.emit("ui.ephemeral_query", { requestId: "this", phase });
-      return phase === "failed" ? fail() : { answer: "" };
-    }), "rejected no-answer", phase);
-  }
   // An answer with nothing in it is no answer.
   for (const result of [{ answer: "" }, { answer: " \n" }, {}, null]) {
     assert.equal(await answer(async () => result), "rejected no-answer", JSON.stringify(result));

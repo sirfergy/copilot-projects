@@ -1179,16 +1179,16 @@ One question at a time is answered for a session. A second is refused until the 
 been answered or its 120 seconds are over (exit 8). A question asked after that ends a call
 that is still running. Copilot itself keeps one side question going and ends the one before
 it, whichever way each was asked. A `/ask` typed in the session's terminal ends a question
-asked here, which then exits 1. A question asked here ends one that the terminal is still
-answering, and that `/ask` box then says its query failed; a box that already shows its
-answer is left as it is.
+asked here, which then exits 1 and says that Copilot gave no answer or a newer question
+replaced it. A question asked here ends one that the terminal is still answering, and that
+`/ask` box then says its query failed; a box that already shows its answer is left as it is.
 
 The command exits 0 with the answer. Otherwise it says why, and prints nothing on standard
 output:
 
 | Exit | When |
 | --- | --- |
-| 1 | Copilot did not answer: it gave no answer, a newer question replaced this one, no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7) |
+| 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7) |
 | 2 | The question is empty, or longer than 8,192 bytes |
 | 7 | The session runs on another host, or its Copilot started before side questions were available or does not offer them: run `/restart` in it |
 | 8 | Another side question to the session is within its 120 seconds, or its tracker is not ready: try again (a Copilot that takes no requests from the app at all gets this answer every time) |

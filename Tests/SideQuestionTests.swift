@@ -336,8 +336,7 @@ final class SideQuestionTests: XCTestCase {
     func testAQuestionCopilotDoesNotAnswerSaysWhy() async throws {
         let f = try Fixture()
         let outcomes: [(RemoteOperationState, String?, String)] = [
-            (.rejected, "replaced", "A newer question to this session's Copilot replaced this one."),
-            (.rejected, "no-answer", "Copilot gave no answer."),
+            (.rejected, "no-answer", "Copilot gave no answer, or a newer question to this session replaced this one."),
             (.rejected, "unsupported-runtime", "This session's Copilot does not offer side questions."),
             (.rejected, "target-unavailable", "The session's tracker refused the question."),
             (.indeterminate, "receipt-timeout",
@@ -359,7 +358,7 @@ final class SideQuestionTests: XCTestCase {
         _ = try await f.handedOver()
         let response = await asked
         XCTAssertEqual(response.code, "indeterminate")
-        XCTAssertEqual(response.error, outcomes[5].2)
+        XCTAssertEqual(response.error, outcomes[4].2)
         XCTAssertLessThan(began.duration(to: .now), .seconds(5))
     }
 }

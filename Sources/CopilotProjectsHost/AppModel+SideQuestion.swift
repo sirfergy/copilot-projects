@@ -5,8 +5,7 @@ import CopilotProjectsProtocol
 extension AppModel {
     /// What the app says of a side question that Copilot did not answer, by its tracker's error code.
     private static let unansweredSideQuestions = [
-        "replaced": "A newer question to this session's Copilot replaced this one.",
-        "no-answer": "Copilot gave no answer.",
+        "no-answer": "Copilot gave no answer, or a newer question to this session replaced this one.",
         "unsupported-runtime": "This session's Copilot does not offer side questions.",
         "target-unavailable": "The session's tracker refused the question.",
         "receipt-timeout":

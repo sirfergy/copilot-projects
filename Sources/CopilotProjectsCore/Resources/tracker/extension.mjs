@@ -502,8 +502,6 @@ if (validSessionId && socketPath) {
     // Whether the runtime is supported; null until it is known.
     let workflowRuntime = null;
     let restartRequested = false;
-    // How Copilot's last side question ended, by its own event; null since one was last asked.
-    let sideQuestionEnd = null;
     let nativeSendRevision = 0;
     let workflowRefresh = null;
     let workflowRefreshAt = 0;
@@ -2777,7 +2775,6 @@ if (validSessionId && socketPath) {
             const state = workflowHasPendingInput() ? "form"
                 : foregroundTurnActive || scheduledTurnActive ? "turn" : "idle";
             const askedAt = new Date().toISOString();
-            sideQuestionEnd = null;
             let result;
             try {
                 result = await workflowRPC("session.ui.ephemeralQuery", { question: action.prompt }, context);
@@ -2792,7 +2789,7 @@ if (validSessionId && socketPath) {
                     || operationReceipts.get(context.operationId)?.state !== "accepted") return null;
             const answer = typeof result?.answer === "string" ? result.answer : "";
             if (answer.trim().length === 0) {
-                return { state: "rejected", errorCode: sideQuestionEnd === "aborted" ? "replaced" : "no-answer" };
+                return { state: "rejected", errorCode: "no-answer" };
             }
             const temporaryPath = `${sideAnswerPath}.${process.pid}.tmp`;
             // Mode 0600 because the answer is drawn from the conversation.
@@ -6008,10 +6005,6 @@ if (validSessionId && socketPath) {
         currentMode = mode;
         publish();
     }
-    session.on("ui.ephemeral_query", (event) => {
-        // Only an ending counts: a newer question starts before the one it replaces is reported ended.
-        if (["completed", "failed", "aborted"].includes(event.data?.phase)) sideQuestionEnd = event.data.phase;
-    });
     session.on("session.mode_changed", (event) => {
         if (event.agentId) return;
         modeEventMetadataSeq = runtimeMetadataSeq;
