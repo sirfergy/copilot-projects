@@ -494,7 +494,7 @@ public enum CLIMain {
             fail(usage)
             return 2
         }
-        // The app drops a request that is too long without answering it.
+        // A question is as long as a prompt may be.
         guard question.utf8.count <= maximumPromptBytes else {
             fail("question must be UTF-8 and at most \(maximumPromptBytes) bytes")
             return 2

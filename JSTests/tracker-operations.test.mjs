@@ -2124,23 +2124,21 @@ test("a side question is one question to Copilot that leaves the conversation al
   const { askedAt, ...filed } = sideAnswer(runtime);
   assert.deepEqual(filed, {
     operationId: idle.operationId, copilotSessionId: runtime.copilotSessionId,
-    question: "Are we done?", answer: "Answer to: Are we done?", state: "idle",
+    question: "Are we done?", answer: "Answer to: Are we done?",
   });
   assert.ok(Date.parse(askedAt) >= before && Date.parse(askedAt) <= Date.now(), askedAt);
   assert.equal(fs.statSync(sideAnswerFile(runtime)).mode & 0o777, 0o600);
   assert.equal(realExistsSync(idle.path), false);
 
-  // What the session was doing is read before Copilot is asked: a turn, then a form the turn waits on.
-  const stateWhenAsked = async () => {
+  // A question is answered while a turn runs, and while that turn waits on a form.
+  for (const [event, data] of [
+    ["user.message", { content: "Work on it" }], ["elicitation.requested", pendingURLQuestion("open")],
+  ]) {
+    await runtime.session.emit(event, data);
     const request = workflowHandoff(runtime, sideQuestion, { prompt: "What now?" });
     await waitFor(() => receipt(runtime, request.operationId)?.state === "applied", "side question not answered");
     assert.equal(sideAnswer(runtime).operationId, request.operationId);
-    return sideAnswer(runtime).state;
-  };
-  await runtime.session.emit("user.message", { content: "Work on it" });
-  assert.equal(await stateWhenAsked(), "turn");
-  await runtime.session.emit("elicitation.requested", pendingURLQuestion("open"));
-  assert.equal(await stateWhenAsked(), "form");
+  }
 });
 
 test("an empty side question never reaches Copilot", {

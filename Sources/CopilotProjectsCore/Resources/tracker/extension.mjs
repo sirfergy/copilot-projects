@@ -2770,10 +2770,6 @@ if (validSessionId && socketPath) {
                     : { action: "add", additionalAiCredits: action.additionalAiCredits },
             }, context));
         case "session-side-question": {
-            // What the session was doing when it was asked: Copilot answers without a tool call
-            // that is still running. A turn that waits on a form is still a turn, so the form is read first.
-            const state = workflowHasPendingInput() ? "form"
-                : foregroundTurnActive || scheduledTurnActive ? "turn" : "idle";
             const askedAt = new Date().toISOString();
             let result;
             try {
@@ -2795,7 +2791,7 @@ if (validSessionId && socketPath) {
             // Mode 0600 because the answer is drawn from the conversation.
             writeFileSync(temporaryPath, JSON.stringify({
                 operationId: context.operationId, copilotSessionId: context.copilotSessionId,
-                question: action.prompt, answer, askedAt, state,
+                question: action.prompt, answer, askedAt,
             }), { mode: 0o600 });
             renameSync(temporaryPath, sideAnswerPath);
             return { state: "applied" };

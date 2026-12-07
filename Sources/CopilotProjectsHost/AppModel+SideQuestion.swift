@@ -21,7 +21,7 @@ extension AppModel {
     ) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
-        // An empty question costs model calls and gets no answer, and a longer request gets no reply.
+        // An empty question costs model calls and gets no answer, and a question is as long as a prompt may be.
         guard let question = request.prompt,
               !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               question.utf8.count <= CLIMain.maximumPromptBytes else {
@@ -50,7 +50,8 @@ extension AppModel {
         let kind = CLISDKOperationKind.sessionSideQuestion
         guard snapshot.workflow?.capabilities.contains(kind.rawValue) == true else {
             return .failure("Copilot in this session started before side questions were available, or does not "
-                + "offer them. Run /restart in it first.", code: "invalid")
+                + "offer them. Run /restart in it first; a Copilot that still does not offer them after that "
+                + "needs updating.", code: "invalid")
         }
         let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: epoch)
         // One handoff per session: a second question is refused while the first's is there.

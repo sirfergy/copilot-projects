@@ -1190,7 +1190,7 @@ output:
 | --- | --- |
 | 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7) |
 | 2 | The question is empty, or longer than 8,192 bytes |
-| 7 | The session runs on another host, or its Copilot started before side questions were available or does not offer them: run `/restart` in it |
+| 7 | The session runs on another host and cannot be asked; or its Copilot started before side questions were available (run `/restart` in it), or its version does not offer them (update it) |
 | 8 | Another side question to the session is within its 120 seconds, or its tracker is not ready: try again (a Copilot that takes no requests from the app at all gets this answer every time) |
 | 9 | The session is parked. It stays parked: run `unpark-session` first |
 
@@ -1198,13 +1198,11 @@ Exits 3, 4 and 5 are those of `close-session`.
 
 The session's tracker files its last answer in
 `~/.local/state/copilot-projects/sessions/<session>.side-answer.json`: the request's id, the
-conversation it was asked in (`copilotSessionId`), the question, the answer, when it was
-asked, and what the session was doing then: `idle`, `turn`, or `form` when it waited on a
-question, a form, a permission or a budget request. The command prints an answer only when
-the file names its own request. The file is replaced by the session's next answer and
-removed when the session is ended. Nothing else removes it: it is still there after
-`/clear`, `/new` or a restart, so read it as the session's answer only while the
-conversation it names is the one the session is in.
+conversation it was asked in (`copilotSessionId`), the question, the answer, and when it
+was asked. The command prints an answer only when the file names its own request. The file
+is replaced by the session's next answer and removed when the session is ended. Nothing
+else removes it: it is still there after `/clear`, `/new` or a restart, so read it as the
+session's answer only while the conversation it names is the one the session is in.
 
 The request is experimental in Copilot's SDK and was run on Copilot CLI 1.0.121; a Copilot
 without it refuses the first question, and its tracker stops offering it.

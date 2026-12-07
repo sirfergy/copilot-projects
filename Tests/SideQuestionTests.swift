@@ -45,7 +45,7 @@ final class AskSessionCommandLineTests: XCTestCase {
             XCTAssertEqual(CLIMain.run(ask, environment: environment), status, code)
         }
 
-        // The app drops a request that is too long without an answer, so such a question is never sent.
+        // A question is as long as a prompt may be, and one that cannot be asked is never sent.
         let sent = received.count
         let unsendable: [[String]] = [
             ["ask-session", "--question", "Are we done?"],
@@ -227,7 +227,7 @@ final class SideQuestionTests: XCTestCase {
 
         async let asked = f.ask(f.request())
         let handed = try await f.answer(.applied) {
-            ["operationId": $0, "answer": "Not yet: two tests fail.", "state": "turn"]
+            ["operationId": $0, "answer": "Not yet: two tests fail."]
         }
         let response = await asked
         XCTAssertTrue(response.ok)
@@ -267,7 +267,7 @@ final class SideQuestionTests: XCTestCase {
         response = await refusal(f.request(project: "elsewhere"))
         XCTAssertEqual(response.code, "conflict")
 
-        // An empty question costs model calls and gets no answer, and a request that is too long gets no reply.
+        // An empty question costs model calls and gets no answer, and a question is as long as a prompt may be.
         for question in [nil, "", " \n", String(repeating: "a", count: 8_193)] {
             response = await refusal(f.request(question))
             XCTAssertEqual(response.code, "bad-request", question ?? "nil")
@@ -310,7 +310,7 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual(
             response.error,
             "Copilot in this session started before side questions were available, or does not offer them. "
-                + "Run /restart in it first."
+                + "Run /restart in it first; a Copilot that still does not offer them after that needs updating."
         )
         try f.publish { $0.workflow?.capabilities = ["session-send", Self.kind] }
 
