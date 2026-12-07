@@ -294,12 +294,13 @@ answer replaces it. `/ask` on its own reopens the last answer if it was given in
 conversation the session is in now, and otherwise says so. Before you run a question the
 composer says how many tokens the conversation holds, which is about what the question
 reads, when the session's tracker has counted them; it has not before a conversation's
-first turn or just after the tracker restarted. One question at a time: a second is refused
-until the first is answered, and a panel closed before then opens again with the answer. A
-draft with attachments is refused and keeps them, since a side question carries none. A
-session that cannot be asked says why in the words of `ask-session`, and the question
-returns to the field; that command's costs and limits in the README's
-[Command-line access](../README.md#command-line-access) hold here too.
+first turn or just after the tracker restarted. One question at a time: until the first is
+answered a second is refused, and so is `/ask` on its own; a panel closed before then opens
+again with the answer. A draft with attachments, or with one still being attached, is
+refused and keeps them, since a side question carries none. A question that is not
+answered says why in the panel, in the words of `ask-session`, and returns to the field
+when that is empty and no message is on its way; that command's costs and limits in the
+README's [Command-line access](../README.md#command-line-access) hold here too.
 
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the

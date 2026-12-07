@@ -99,7 +99,7 @@ struct TranscriptPromptComposerView: View {
                     .accessibilityLabel(suggestion.command)
                     .accessibilityHint(suggestion.summary)
                 }
-            // One row when the buttons fit, as in a full-width transcript, and two columns when they do not.
+            // One row when the buttons fit, as in a wide transcript, and two columns when they do not.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
                 let columns = Array(repeating: GridItem(spacing: 8, alignment: .leading), count: 2)
@@ -127,11 +127,16 @@ struct TranscriptPromptComposerView: View {
                 .buttonStyle(.borderless)
                 .font(.caption)
                 if case .asking(_, let since) = panel {
-                    (Text("Copilot is answering... ") + Text(since, style: .timer))
+                    Text("Copilot is answering... \(Text(since, style: .timer))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if case .answered(_, let answer) = panel {
                     SideAnswerView(answer: answer)
+                } else if case .failed(_, let reason) = panel {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(8)
@@ -442,14 +447,14 @@ struct SideAnswerView: View {
     }
 
     var body: some View {
-        let text = MarkdownText(text: answer)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        // As tall as the answer up to the limit, and scrolling past it.
-        ViewThatFits(in: .vertical) {
-            text
-            ScrollView(.vertical) { text }
+        // In a scroll view of its own at every height: the text selects among the texts of the scroll view
+        // it is in, and without one it would take the transcript's. As tall as the answer up to the limit.
+        ScrollView(.vertical) {
+            MarkdownText(text: answer)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: Self.maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -319,16 +319,20 @@ final class SideQuestionTests: XCTestCase {
         )
         // While the session works, its tracker may be one from before an update, which reloads when the
         // session is next idle: the caller is told to ask again then, and not to restart a working session.
-        let working: [(inout AgentActivitySnapshot, Bool) -> Void] = [
-            { $0.foregroundTurnActive = $1 },
-            { $0.scheduledTurnActive = $1 },
-            { $0.runtimeActivity?.processing = $1 },
-            { if $1 { $0.runtimeActivity?.processing = nil } },
-            { $0.activeSubagents = $1 ? [TrackedSubagent(id: "sub-1", name: "explore", description: "", model: nil)] : [] },
-            { $0.pendingPermissionRequestIds = $1 ? ["a-request"] : [] },
+        let subagent = TrackedSubagent(id: "sub-1", name: "explore", description: "", model: nil)
+        let working: [(Bool) throws -> Void] = [
+            { on in try f.publish { $0.foregroundTurnActive = on } },
+            { on in try f.publish { $0.scheduledTurnActive = on } },
+            { on in try f.publish { $0.runtimeActivity?.processing = on } },
+            { on in try f.publish { if on { $0.runtimeActivity?.processing = nil } } },
+            { on in try f.publish { $0.activeSubagents = on ? [subagent] : [] } },
+            { on in try f.publish { $0.pendingPermissionRequestIds = on ? ["a-request"] : [] } },
+            // What the app knows of the session counts too: background work is work.
+            { on in f.model.projects[0].sessions[0].status = on ? .running : .idle },
+            { on in f.model.projects[0].sessions[0].backgroundAgentsActive = on },
         ]
         for (index, set) in working.enumerated() {
-            try f.publish { set(&$0, true) }
+            try set(true)
             response = await refusal(f.request())
             XCTAssertEqual([response.code, response.error], [
                 "busy",
@@ -336,7 +340,7 @@ final class SideQuestionTests: XCTestCase {
                     + "update a tracker reloads by itself when its session is next idle: ask again then, and do "
                     + "not restart it.",
             ], "\(index)")
-            try f.publish { set(&$0, false) }
+            try set(false)
         }
         try f.publish { $0.workflow?.capabilities = ["session-send", Self.kind] }
 
@@ -404,8 +408,15 @@ final class SideQuestionTests: XCTestCase {
         // an answer about the conversation the session is in.
         try file(conversation: UUID().uuidString)
         XCTAssertNil(f.model.lastSideAnswer(sessionId: f.id))
-        // A tracker that has stopped publishing does not say which conversation the session is in.
+        // Between two conversations the session is marked with one while its tracker's last reading,
+        // still fresh, names the other.
         try file(conversation: f.conversation)
+        let marker = try Data(contentsOf: f.file("copilot-session"))
+        try Data("another-conversation".utf8).write(to: f.file("copilot-session"))
+        XCTAssertNil(f.model.lastSideAnswer(sessionId: f.id))
+        try marker.write(to: f.file("copilot-session"))
+        XCTAssertNotNil(f.model.lastSideAnswer(sessionId: f.id))
+        // A tracker that has stopped publishing does not say which conversation the session is in.
         try f.publish(at: Date().addingTimeInterval(-60))
         XCTAssertNil(f.model.lastSideAnswer(sessionId: f.id))
     }
@@ -414,11 +425,10 @@ final class SideQuestionTests: XCTestCase {
         let f = try Fixture()
         let composer = f.model.sessionPromptComposer(sessionId: f.id)
         let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
-        let messages = Counter()
         @MainActor func run(_ draft: String) async {
             composer.prompt = draft
             await composer.send(workflow: nil, operation: operation) { _ in
-                messages.count += 1
+                XCTFail("a side question was sent as a message")
                 return RemoteWorkflowActionResult(state: .applied)
             }
         }
@@ -430,7 +440,6 @@ final class SideQuestionTests: XCTestCase {
         await asked
         // The question went to the tracker as the command's does, and nothing went to the session as a message.
         XCTAssertEqual(handed["action"] as? [String: String], ["kind": Self.kind, "prompt": "Are we done?"])
-        XCTAssertEqual(messages.count, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.file("session-send.json").path))
         let answered = DesktopSessionPromptComposer.SidePanel.answered(
             question: "Are we done?", answer: "Not yet: two tests fail.")
@@ -441,22 +450,15 @@ final class SideQuestionTests: XCTestCase {
         await run("/btw")
         XCTAssertEqual(composer.sidePanel, answered)
 
-        // A session that cannot be asked says why in the command's own words.
+        // A session that cannot be asked says why in the panel, in the command's own words.
         f.model.projects[0].sessions[0].parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
         await run("/ask And now?")
-        XCTAssertEqual(
-            composer.statusMessage,
-            "The session is parked, so its Copilot cannot be asked. Run copilot-projects unpark-session "
+        XCTAssertEqual(composer.sidePanel, .failed(
+            question: "And now?",
+            reason: "The session is parked, so its Copilot cannot be asked. Run copilot-projects unpark-session "
                 + "--session \(f.id), then ask again."
-        )
-        XCTAssertEqual(messages.count, 0)
+        ))
     }
-}
-
-/// How many messages a test's composer sent to its session.
-@MainActor
-private final class Counter {
-    var count = 0
 }
 
 /// `/ask` and `/btw` in the transcript composer, with a stand-in for the session's Copilot.
@@ -472,13 +474,14 @@ final class ComposerSideQuestionTests: XCTestCase {
         )
     }
 
-    /// What a composer asked and the messages it sent. A question is answered at once, or with `holds`
-    /// waits for the test's answer, so that a test can look at the composer while Copilot answers.
+    /// What a composer asked. A question is answered at once, or with `holds` waits for the test's
+    /// answer, so that a test can look at the composer while Copilot answers.
     @MainActor
     private final class Copilot {
         var questions: [String] = []
         var waiting: [CheckedContinuation<ControlResponse, Never>] = []
-        let messages = Counter()
+        /// The outcome of a message sent with `message`, which waits for the test too.
+        var outcome: CheckedContinuation<RemoteWorkflowActionResult, Never>?
         private let holds: Bool
 
         init(holds: Bool = false) {
@@ -505,10 +508,23 @@ final class ComposerSideQuestionTests: XCTestCase {
         _ draft: String, in composer: Composer, of copilot: Copilot, workflow: RemoteSessionWorkflow? = nil
     ) async {
         composer.prompt = draft
-        await composer.send(workflow: workflow ?? self.workflow(), operation: operation) { [messages = copilot.messages] _ in
-            messages.count += 1
+        await composer.send(workflow: workflow ?? self.workflow(), operation: operation) { _ in
+            XCTFail("a side question was sent as a message")
             return RemoteWorkflowActionResult(state: .applied)
         }
+    }
+
+    /// Sends "Carry on" as a message, which then waits for the outcome the test gives it.
+    private func message(in composer: Composer, of copilot: Copilot) async -> Task<Void, Never> {
+        composer.prompt = "Carry on"
+        let sent = Task {
+            await composer.send(workflow: workflow(), operation: operation) { _ in
+                await withCheckedContinuation { copilot.outcome = $0 }
+            }
+        }
+        for _ in 0..<10_000 where copilot.outcome == nil { await Task.yield() }
+        XCTAssertNotNil(copilot.outcome, "the message was not sent")
+        return sent
     }
 
     /// The question the panel shows while Copilot answers, counted from when it was asked.
@@ -518,9 +534,9 @@ final class ComposerSideQuestionTests: XCTestCase {
         return question
     }
 
-    private func asked(_ copilot: Copilot, _ count: Int = 1) async {
-        for _ in 0..<10_000 where copilot.waiting.count < count { await Task.yield() }
-        XCTAssertEqual(copilot.waiting.count, count, "the question did not reach Copilot")
+    private func asked(_ copilot: Copilot) async {
+        for _ in 0..<10_000 where copilot.waiting.isEmpty { await Task.yield() }
+        XCTAssertEqual(copilot.waiting.count, 1, "the question did not reach Copilot")
     }
 
     func testAskAndBtwAreCommandsOnTheirOwnOrWithAQuestion() {
@@ -553,12 +569,13 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertNil(composer.statusMessage)
         composer.prompt = "Carry on"
         XCTAssertTrue(composer.canSend(workflow: workflow(), operation: operation))
-        // A second question waits for the first, in the command's words; on its own the command still reopens.
-        composer.prompt = "/btw And now?"
-        XCTAssertEqual(composer.slashCommandBlockedReason, AppModel.anotherSideQuestion)
-        XCTAssertFalse(composer.canSend(workflow: workflow(), operation: operation))
-        composer.prompt = "/ask"
-        XCTAssertNil(composer.slashCommandBlockedReason)
+        // A second question waits for the first, in the command's words, and so does the command on its
+        // own: the panel is the question's until it is answered.
+        for draft in ["/btw And now?", "/ask"] {
+            composer.prompt = draft
+            XCTAssertEqual(composer.slashCommandBlockedReason, AppModel.anotherSideQuestion, draft)
+            XCTAssertFalse(composer.canSend(workflow: workflow(), operation: operation), draft)
+        }
         composer.prompt = "Carry on"
 
         copilot.answer(.success("Not yet: two tests fail."))
@@ -566,7 +583,6 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(composer.sidePanel, .answered(question: "Are we done?", answer: "Not yet: two tests fail."))
         XCTAssertEqual(composer.prompt, "Carry on", "the next message is left as it was typed")
         XCTAssertEqual(copilot.questions, ["Are we done?"])
-        XCTAssertEqual(copilot.messages.count, 0)
 
         // The next answer replaces it, and closing puts it away.
         let second = Task { await run("/btw And now?", in: composer, of: copilot) }
@@ -588,29 +604,69 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(composer.sidePanel, .answered(question: "Sure?", answer: "Sure."))
     }
 
-    func testAQuestionThatIsNotAnsweredSaysWhyInTheCommandsWordsAndReturnsToAnEmptyField() async {
+    private let parked = "The session is parked, so its Copilot cannot be asked."
+    private var notAnswered: Composer.SidePanel { .failed(question: "Are we done?", reason: parked) }
+
+    func testAQuestionThatIsNotAnsweredSaysWhyInThePanelAndReturnsToAnEmptyField() async {
         let copilot = Copilot(holds: true)
         let composer = copilot.composer()
-        let parked = "The session is parked, so its Copilot cannot be asked."
         let refused = Task { await run("/ask Are we done?", in: composer, of: copilot) }
         await asked(copilot)
         copilot.answer(.failure(parked, code: "parked"))
         await refused.value
-        XCTAssertNil(composer.sidePanel)
-        XCTAssertEqual(composer.statusMessage, parked)
+        XCTAssertEqual(composer.sidePanel, notAnswered)
+        XCTAssertEqual(notAnswered.title, "/ask Are we done?")
+        XCTAssertNil(composer.statusMessage, "the status line is a message's")
         XCTAssertEqual(composer.prompt, "/ask Are we done?", "the question can be run again")
         XCTAssertFalse(composer.isAsking)
 
-        // Asked again, the old reason goes, and a message typed meanwhile is not written over.
+        // Asked again, the panel is the new question's, and a message typed meanwhile is not written over.
         let again = Task { await run("/ask Are we done?", in: composer, of: copilot) }
         await asked(copilot)
-        XCTAssertNil(composer.statusMessage)
+        XCTAssertEqual(asking(composer), "Are we done?")
         composer.prompt = "Carry on"
         copilot.answer(.failure(parked, code: "parked"))
         await again.value
         XCTAssertEqual(composer.prompt, "Carry on")
-        XCTAssertEqual(composer.statusMessage, parked)
-        XCTAssertEqual(copilot.messages.count, 0)
+        XCTAssertEqual(composer.sidePanel, notAnswered)
+    }
+
+    func testAQuestionThatFailsLeavesAMessageItsFieldAndItsStatusLine() async {
+        let copilot = Copilot(holds: true)
+        let composer = copilot.composer()
+        // The question fails while a message waits for its outcome: the field and the status line are
+        // the message's, and the panel says why.
+        var question = Task { await run("/ask Are we done?", in: composer, of: copilot) }
+        await asked(copilot)
+        var sent = await message(in: composer, of: copilot)
+        let waiting = composer.statusMessage
+        XCTAssertNotNil(waiting)
+        copilot.answer(.failure(parked, code: "parked"))
+        await question.value
+        XCTAssertEqual(composer.sidePanel, notAnswered)
+        XCTAssertEqual(composer.prompt, "")
+        XCTAssertEqual(composer.statusMessage, waiting)
+        // Refused, the message returns alone: sent again, it cannot carry the question into the conversation.
+        copilot.outcome?.resume(returning: RemoteWorkflowActionResult(state: .rejected))
+        copilot.outcome = nil
+        await sent.value
+        XCTAssertEqual(composer.prompt, "Carry on")
+        XCTAssertEqual(composer.sidePanel, notAnswered)
+
+        // The other order: the message ends unconfirmed first, and the question's failure leaves what
+        // the composer says of it.
+        question = Task { await run("/ask Are we done?", in: composer, of: copilot) }
+        await asked(copilot)
+        sent = await message(in: composer, of: copilot)
+        copilot.outcome?.resume(returning: RemoteWorkflowActionResult(state: .indeterminate, operationId: "a-message"))
+        await sent.value
+        let unconfirmed = composer.statusMessage
+        XCTAssertNotNil(unconfirmed)
+        copilot.answer(.failure(parked, code: "parked"))
+        await question.value
+        XCTAssertEqual(composer.statusMessage, unconfirmed)
+        XCTAssertEqual(composer.prompt, "Carry on")
+        XCTAssertEqual(composer.sidePanel, notAnswered)
     }
 
     func testTheCommandOnItsOwnReopensTheLastAnswerOrSaysWhatToType() async {
@@ -626,7 +682,6 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(composer.sidePanel, .noAnswer)
         XCTAssertEqual(composer.prompt, "")
         XCTAssertTrue(copilot.questions.isEmpty, "reopening asks Copilot nothing")
-        XCTAssertEqual(copilot.messages.count, 0)
     }
 
     func testASideQuestionTakesNoAttachmentsAndTheDraftKeepsItsTextAndAttachments() async throws {
@@ -639,7 +694,13 @@ final class ComposerSideQuestionTests: XCTestCase {
             capabilities: RemoteSessionActionKind.allCases.map(\.rawValue) + [RemoteAttachmentContract.fileCapability])
         let note = root.appendingPathComponent("note.md")
         try Data("# Note\n".utf8).write(to: note)
-        await composer.attachFiles([note], workflow: attaching, operation: operation)
+        // A file still being attached is not on the draft yet, and the question waits for it all the same.
+        composer.prompt = "/ask Are we done?"
+        let attach = Task { await composer.attachFiles([note], workflow: attaching, operation: operation) }
+        for _ in 0..<10_000 where !composer.isAttaching && composer.attachments.isEmpty { await Task.yield() }
+        XCTAssertTrue(composer.isAttaching && composer.attachments.isEmpty)
+        XCTAssertEqual(composer.slashCommandBlockedReason, ComposerSlashCommand.askTakesNoAttachments)
+        await attach.value
         XCTAssertEqual(composer.attachments.count, 1)
 
         for draft in ["/ask Are we done?", "/btw"] {
@@ -653,7 +714,6 @@ final class ComposerSideQuestionTests: XCTestCase {
             XCTAssertNil(composer.sidePanel, draft)
         }
         XCTAssertTrue(copilot.questions.isEmpty)
-        XCTAssertEqual(copilot.messages.count, 0)
     }
 
     func testTheComposerSaysWhatAQuestionReadsOnlyWhenTheTrackerHasCounted() {
@@ -695,7 +755,7 @@ final class ComposerSideQuestionTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
-        let copilot = Copilot()
+        let copilot = Copilot(holds: true)
         let composer = copilot.composer()
         composer.lastSideAnswer = { ("Are we done?", "**Not yet.**") }
         await run("/ask", in: composer, of: copilot)
@@ -718,19 +778,19 @@ final class ComposerSideQuestionTests: XCTestCase {
         func fields(in view: NSView) -> [NSTextField] {
             ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(fields)
         }
-        func scrollViews(in view: NSView) -> Int {
-            (view is NSScrollView ? 1 : 0) + view.subviews.map(scrollViews).reduce(0, +)
-        }
         await pump()
         let field = try XCTUnwrap(fields(in: host).first)
         XCTAssertTrue(window.makeFirstResponder(field))
         await pump()
         // The panel is still there after the view has redrawn, and the composer is taller by it.
         XCTAssertNotNil(composer.sidePanel)
-        // The answer is drawn as Copilot's replies are, in text that can be selected.
-        XCTAssertEqual(MarkdownSelectableTextView.peerSelectableTextViews(in: host).map(\.string), ["Not yet."])
+        // The answer is drawn as Copilot's replies are, in text that can be selected, and in a scroll view
+        // of its own, short as it is, so that selecting in it stays in it.
+        let answers = MarkdownSelectableTextView.peerSelectableTextViews(in: host)
+        XCTAssertEqual(answers.map(\.string), ["Not yet."])
+        let scrollView = try XCTUnwrap(answers.first?.enclosingScrollView)
+        XCTAssertLessThan(scrollView.frame.height, 60, "a short answer's scroll view is as tall as its text")
         let heightWithPanel = host.fittingSize.height
-        let scrolling = scrollViews(in: host)
         window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
@@ -747,11 +807,27 @@ final class ComposerSideQuestionTests: XCTestCase {
         await pump()
         XCTAssertEqual(
             host.fittingSize.height - height, heightWithPanel - height + SideAnswerView.maxHeight, accuracy: 30)
-        XCTAssertEqual(scrollViews(in: host), scrolling + 1)
         composer.closeSidePanel()
         // A question in the field adds the line that says what it reads.
         composer.prompt = "/ask Are we done?"
         await pump()
         XCTAssertGreaterThan(host.fittingSize.height, height)
+        // With no answer to reopen, the panel is one line. While Copilot answers, and when it has not, a
+        // second line says so.
+        composer.lastSideAnswer = { nil }
+        await run("/ask", in: composer, of: copilot)
+        composer.prompt = "Carry on"
+        await pump()
+        let oneLine = host.fittingSize.height
+        let question = Task { await run("/ask Are we done?", in: composer, of: copilot) }
+        await asked(copilot)
+        composer.prompt = "Carry on"
+        await pump()
+        XCTAssertGreaterThan(host.fittingSize.height, oneLine)
+        copilot.answer(.failure(parked, code: "parked"))
+        await question.value
+        await pump()
+        XCTAssertEqual(composer.sidePanel, notAnswered)
+        XCTAssertGreaterThan(host.fittingSize.height, oneLine)
     }
 }

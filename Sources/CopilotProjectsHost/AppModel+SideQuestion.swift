@@ -55,7 +55,9 @@ extension AppModel {
         guard snapshot.workflow?.capabilities.contains(kind.rawValue) == true else {
             // A tracker reloads only when its session is idle, so one from before an update is still there
             // while the session works. That session is told to ask again, and not to restart its work.
-            guard !snapshot.foregroundTurnActive, !snapshot.scheduledTurnActive, snapshot.activeSubagents.isEmpty,
+            let session = projects[location.p].sessions[location.s]
+            guard session.status == .idle, !session.hasBackgroundWork,
+                  !snapshot.foregroundTurnActive, !snapshot.scheduledTurnActive, snapshot.activeSubagents.isEmpty,
                   snapshot.runtimeActivity?.processing == false, !snapshot.hasPendingInput else {
                 return .failure("The session's tracker does not offer side questions yet, and the session is "
                     + "working. After an update a tracker reloads by itself when its session is next idle: ask "
@@ -104,7 +106,7 @@ extension AppModel {
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
         guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
-              let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
+              let snapshot = adapter.loadReceiptBoundSnapshot(sessionId: sessionId, now: { Date() }),
               filed.copilotSessionId == snapshot.copilotSessionId else { return nil }
         return (filed.question, filed.answer)
     }

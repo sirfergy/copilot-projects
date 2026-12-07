@@ -411,7 +411,7 @@ struct ComposerSlashCommand: Identifiable, Equatable {
         argument: "question")
     static let btw = ComposerSlashCommand(command: "/btw", summary: ask.summary, argument: "question")
     static let askTakesNoAttachments =
-        "A side question takes no attachments. Remove them, or send the draft as a message."
+        "A side question takes no attachments. Remove them, or take the command off the draft to send it as a message."
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
@@ -511,12 +511,15 @@ final class DesktopSessionPromptComposer: ObservableObject {
         /// Copilot is answering; `since` is when it was asked, which the panel counts from.
         case asking(question: String, since: Date)
         case answered(question: String, answer: String)
+        /// Copilot did not answer; `reason` is in the words of `ask-session`.
+        case failed(question: String, reason: String)
         /// `/ask` on its own found no answer given in the conversation the session is in.
         case noAnswer
 
         var title: String {
             switch self {
-            case .asking(let question, _), .answered(let question, _): "/ask \(question)"
+            case .asking(let question, _), .answered(let question, _), .failed(let question, _):
+                "/ask \(question)"
             case .noAnswer: "No side answer in this conversation yet. Type /ask and a question."
             }
         }
@@ -539,8 +542,8 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var slashCommandBlockedReason: String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
         if command.asksSideQuestion {
-            if !attachments.isEmpty { return ComposerSlashCommand.askTakesNoAttachments }
-            return isAsking && !argument.isEmpty ? AppModel.anotherSideQuestion : nil
+            if isAttaching || !attachments.isEmpty { return ComposerSlashCommand.askTakesNoAttachments }
+            return isAsking ? AppModel.anotherSideQuestion : nil
         }
         if command == .autopilot { return autopilotBlockedReason() }
         if command == .resume { return nil }
@@ -987,11 +990,10 @@ final class DesktopSessionPromptComposer: ObservableObject {
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
             if command.asksSideQuestion {
-                // Refused, the draft and its attachments stay.
-                if let blocked = slashCommandBlockedReason { return statusMessage = blocked }
+                // Refused, the draft and its attachments stay, and the composer says why.
+                guard slashCommandBlockedReason == nil else { return }
                 let draft = prompt
                 // The field is free at once for the next message.
-                statusMessage = nil
                 prompt = ""
                 guard !argument.isEmpty else {
                     sidePanel = lastSideAnswer().map { .answered(question: $0.question, answer: $0.answer) }
@@ -1005,10 +1007,10 @@ final class DesktopSessionPromptComposer: ObservableObject {
                 if response.ok, let answer = response.text {
                     sidePanel = .answered(question: argument, answer: answer)
                 } else {
-                    // The command's own words. The question returns to an empty field, to be run again.
-                    sidePanel = nil
-                    statusMessage = response.error
-                    if prompt.isEmpty { prompt = draft }
+                    // The command's own words, in the panel: the status line and a field that waits for a
+                    // message's outcome are the message's. Otherwise the question returns, to be run again.
+                    sidePanel = .failed(question: argument, reason: response.error ?? "")
+                    if prompt.isEmpty, !isSending { prompt = draft }
                 }
                 return
             }
