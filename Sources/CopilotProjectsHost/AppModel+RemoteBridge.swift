@@ -3265,13 +3265,12 @@ extension AppModel {
     }
 
     /// The dialog of Send to Several Sessions…, or with `asks` of Ask Several Sessions…, over every session.
-    func severalSessionsEditor(asks: Bool = false, refusal: String? = nil) -> SendToSeveralEditor {
+    func severalSessionsEditor(asks: Bool = false) -> SendToSeveralEditor {
         SendToSeveralEditor(
             projects: projects.map {
                 (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
             },
-            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies,
-            asks: asks, refusal: refusal
+            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies, asks: asks
         )
     }
 

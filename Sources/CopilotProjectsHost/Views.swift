@@ -49,6 +49,10 @@ struct RootView: View {
                     // re-measured every message at the typed text's width.
                     .frame(minWidth: 420, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .inspector(isPresented: $model.showsSeveralAnswers) {
+                    SeveralAnswersView(answers: model.severalAnswers) { model.showsSeveralAnswers = false }
+                        .inspectorColumnWidth(min: 280, ideal: 360, max: 600)
+                }
             }
         }
         .ignoresSafeArea(.container, edges: .top)

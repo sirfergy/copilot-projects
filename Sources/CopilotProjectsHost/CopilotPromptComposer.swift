@@ -1656,10 +1656,9 @@ final class SendToSeveralEditor: NSObject {
     private let asks: Bool
 
     /// `projects` holds each project's name and its sessions as the session list orders them. `asks` makes
-    /// it the dialog of Ask Several Sessions…, and `refusal` is why nothing can be asked now.
+    /// it the dialog of Ask Several Sessions….
     init(
-        projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem],
-        asks: Bool = false, refusal: String? = nil
+        projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem], asks: Bool = false
     ) {
         let (editor, textView) = CopilotPromptComposer.makePromptEditorScrollView(
             initialText: "",
@@ -1670,13 +1669,12 @@ final class SendToSeveralEditor: NSObject {
         super.init()
         textView.setAccessibilityLabel(asks ? "Question" : "Prompt")
         alert.messageText = asks ? "Ask Several Sessions" : "Send to Several Sessions"
-        alert.informativeText = refusal ?? (asks
+        alert.informativeText = asks
             ? "Each session you check answers the question from its conversation, which it reads again and "
                 + "leaves as it was: no turn runs. Return adds a line; Command-Return asks."
             : "Each session you check gets the prompt and runs a turn on it. "
-                + "A busy session queues it. Return adds a line; Command-Return sends.")
+                + "A busy session queues it. Return adds a line; Command-Return sends."
         alert.addButton(withTitle: asks ? "Ask" : "Send")
-        alert.buttons[0].isEnabled = refusal == nil
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].keyEquivalent = "\r"
         alert.buttons[0].keyEquivalentModifierMask = [.command]
@@ -1765,6 +1763,7 @@ final class SendToSeveralEditor: NSObject {
             let checked = boxes.filter { $0.box.state == .on }.map(\.session)
             let problem = checked.isEmpty ? "Check at least one session."
                 : SessionInputValidation.isValidPrompt(textView.string) ? nil
+                : asks ? "Enter a question of at most 8,192 UTF-8 bytes, without terminal control characters."
                 : AppModel.CopilotSessionStartError.invalidPrompt.localizedDescription
             guard let problem else { return (checked, textView.string) }
             alert.informativeText = problem + " Command-Return \(asks ? "asks" : "sends")."

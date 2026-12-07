@@ -56,6 +56,7 @@ final class WorkspaceLayoutTests: XCTestCase {
 
     @MainActor
     private func withWorkspace(
+        alertPresenter: @escaping (NSAlert) -> NSApplication.ModalResponse = { _ in .alertSecondButtonReturn },
         _ body: @MainActor (AppModel, Navigation, WorkspaceWindow) async throws -> Void
     ) async throws {
         _ = NSApplication.shared
@@ -94,7 +95,8 @@ final class WorkspaceLayoutTests: XCTestCase {
             projects: [project, Project(name: "Empty", cwd: root.path)], selectedProjectId: project.id))
         let model = AppModel(
             stateRepository: repository, isAppActive: { true },
-            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")),
+            alertPresenter: alertPresenter)
         defer { model.detachAllClients() }
         _ = try XCTUnwrap(model.controller(for: session.id))
         let navigation = Navigation()
@@ -110,6 +112,64 @@ final class WorkspaceLayoutTests: XCTestCase {
         }
         try await settle(window)
         try await body(model, navigation, window)
+    }
+
+    /// The terminal's width once it has kept it through six rounds of layout: a column slides in and out.
+    @MainActor
+    private func restingWidth(of terminal: NSView, in window: NSWindow) async throws -> CGFloat {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var width = terminal.bounds.width, same = 0
+        while same < 6, ContinuousClock.now < deadline {
+            try await settle(window)
+            same = terminal.bounds.width == width ? same + 1 : 0
+            width = terminal.bounds.width
+        }
+        return width
+    }
+
+    @MainActor
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testAQuestionToSeveralSessionsShowsItsColumnBesideANarrowerTerminalUntilItIsClosed() async throws {
+        // Checks the fixture's session in the dialog and asks. It has no tracker, so its row has a reason.
+        let ask: (NSAlert) -> NSApplication.ModalResponse = { alert in
+            let views = alert.accessoryView?.subviews ?? []
+            let boxes = views.compactMap { ($0 as? NSScrollView)?.documentView }.flatMap(\.subviews)
+            boxes.compactMap { $0 as? NSButton }.first { $0.title == "Layout fixture" }?.state = .on
+            views.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first?.string = "Are we done?"
+            return .alertFirstButtonReturn
+        }
+        try await withWorkspace(alertPresenter: ask) { model, _, window in
+            let root = try XCTUnwrap(window.contentView)
+            let terminal = try XCTUnwrap(model.activeController?.terminalView)
+            let restore = assistiveClient()
+            defer { restore() }
+            let wide = try await restingWidth(of: terminal, in: window)
+            XCTAssertNil(accessibilityElement(under: root, labelled: "Close"))
+
+            // Asked, the main window has the column, and the terminal is narrower by it and still usable.
+            model.askSeveralSessionsInteractive()
+            let narrow = try await restingWidth(of: terminal, in: window)
+            XCTAssertLessThan(narrow, wide - 250)
+            XCTAssertGreaterThanOrEqual(narrow, 420)
+            var texts = accessibilityTexts(under: root)
+            XCTAssertTrue(texts.contains("/ask Are we done?"), "\(texts)")
+            XCTAssertTrue(texts.contains("Layout fixture — Projects"), "\(texts)")
+
+            // Its Close hides it, and the terminal has its width back.
+            let close = try XCTUnwrap(accessibilityElement(under: root, labelled: "Close"))
+            _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+            let restored = try await restingWidth(of: terminal, in: window)
+            XCTAssertEqual(restored, wide, accuracy: 1)
+            XCTAssertFalse(model.showsSeveralAnswers)
+            XCTAssertFalse(accessibilityTexts(under: root).contains("/ask Are we done?"))
+
+            // The next question shows it again.
+            model.askSeveralSessionsInteractive()
+            let again = try await restingWidth(of: terminal, in: window)
+            XCTAssertEqual(again, narrow, accuracy: 1)
+            texts = accessibilityTexts(under: root)
+            XCTAssertTrue(texts.contains("/ask Are we done?"), "\(texts)")
+        }
     }
 
     @MainActor

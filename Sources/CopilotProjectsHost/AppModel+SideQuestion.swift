@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import CopilotProjectsCore
 import CopilotProjectsProtocol
 
@@ -156,22 +156,29 @@ extension AppModel {
     }
 
     /// Session > Ask Several Sessions…: asks each session checked in the dialog the one side question, all
-    /// at once, and lists them in the dialog's order with their answers as they come. While one of them is
-    /// still being answered the dialog only says so. False when nothing was asked.
-    func askSeveralSessionsInteractive() -> Bool {
-        let editor = severalSessionsEditor(
-            asks: true, refusal: severalAnswers.isAsking ? SeveralAnswers.stillAnswering : nil)
-        guard let (sessions, question) = editor.run(present: runAlert) else { return false }
-        severalAnswers.rows = sessions.map {
-            .init(id: $0.id, title: $0.title, panel: .asking(question: question, since: Date()))
+    /// at once, and shows them in the main window's column, in the dialog's order, with their answers as
+    /// they come. While one of them is still being answered it asks nothing, says so, and shows the column.
+    func askSeveralSessionsInteractive() {
+        guard !severalAnswers.isAsking else {
+            showsSeveralAnswers = true
+            return presentAlert(
+                title: "The last question is still being answered",
+                message: "Ask the next when every session in the list has its answer, or the reason it has none.")
         }
+        guard let (sessions, question) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
+        severalAnswers.rows = sessions.map { session in
+            let project = locateIndex(session.id).map { projects[$0.p].name }
+            return .init(
+                id: session.id, title: [session.title, project].compactMap { $0 }.joined(separator: " — "),
+                panel: .asking(question: question, since: Date()))
+        }
+        showsSeveralAnswers = true
         for session in sessions {
             Task {
                 let response = await askSideQuestion(question, sessionId: session.id)
                 severalAnswers.fill(session.id, with: .init(question: question, response: response))
             }
         }
-        return true
     }
 
     /// The session's last side answer, when it was given in the conversation the session is in now.
@@ -187,7 +194,7 @@ extension AppModel {
 }
 
 /// The list of Ask Several Sessions…: a row for each session of the question last asked, in the dialog's
-/// order, with what the composer's panel would show of it.
+/// order, titled with the session and its project, with what the composer's panel would show of it.
 @MainActor
 final class SeveralAnswers: ObservableObject {
     struct Row: Identifiable {
@@ -196,15 +203,15 @@ final class SeveralAnswers: ObservableObject {
         var panel: DesktopSessionPromptComposer.SidePanel
     }
 
-    /// Said by the dialog, whose Ask is off, while a row is still being answered.
-    static let stillAnswering = "The last question is still being answered. Ask the next when every session "
-        + "in the list has its answer, or the reason it has none."
-
     @Published fileprivate(set) var rows: [Row] = []
+    /// Says to VoiceOver that a row has its answer, or why it has none. A test replaces it.
+    var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
 
     var isAsking: Bool { rows.contains { if case .asking = $0.panel { true } else { false } } }
 
     fileprivate func fill(_ sessionId: String, with panel: DesktopSessionPromptComposer.SidePanel) {
-        if let row = rows.firstIndex(where: { $0.id == sessionId }) { rows[row].panel = panel }
+        guard let row = rows.firstIndex(where: { $0.id == sessionId }) else { return }
+        rows[row].panel = panel
+        if let said = panel.announcement { announce("\(rows[row].title): \(said)") }
     }
 }

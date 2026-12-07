@@ -41,9 +41,6 @@ struct CopilotProjectsApp: App {
                               parkIdleSessions: $parkIdleSessions,
                               showsProjects: $showsProjects)
         }
-        Window("Side Answers", id: "side-answers") {
-            SeveralAnswersView(answers: appDelegate.model.severalAnswers)
-        }
         MenuBarExtra("Copilot Projects", systemImage: "terminal", isInserted: $keepRunning) {
             HostStatusMenu(keepRunning: $keepRunning)
         }
@@ -257,9 +254,7 @@ private struct WorkspaceCommands: Commands {
                     }
                 }
                 Button("Send to Several Sessions…") { model.sendToSeveralSessionsInteractive() }
-                Button("Ask Several Sessions…") {
-                    if model.askSeveralSessionsInteractive() { openWindow(id: "side-answers") }
-                }
+                Button("Ask Several Sessions…") { model.askSeveralSessionsInteractive() }
                 Divider()
                 Button("Find Session…") { input.presentSessionFinder() }
                     .keyboardShortcut("k", modifiers: .command)

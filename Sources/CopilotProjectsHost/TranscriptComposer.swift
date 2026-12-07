@@ -481,21 +481,27 @@ struct SidePanelView: View {
     }
 }
 
-/// The window of Ask Several Sessions…: the question, then each session asked with its answer.
+/// The column of Ask Several Sessions… in the main window: the question with Close, then each session
+/// asked with its answer.
 struct SeveralAnswersView: View {
     @ObservedObject var answers: SeveralAnswers
+    let close: () -> Void
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(answers.rows.first?.panel.title ?? "Choose Ask Several Sessions… in the Session menu.")
-                    .font(.headline)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(answers.rows.first?.panel.title ?? "")
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    Button("Close", action: close)
+                        .buttonStyle(.borderless)
+                }
                 ForEach(answers.rows) { SidePanelView(title: $0.title, panel: $0.panel) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
         }
-        .frame(minWidth: 420, minHeight: 240)
     }
 }
 

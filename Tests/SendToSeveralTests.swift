@@ -469,34 +469,40 @@ final class SendToSeveralTests: XCTestCase {
 
     func testEachCheckedSessionIsAskedOnceBesideItsConversationAndItsRowFillsWhenItsAnswerComes() async throws {
         try start(twoProjects, ready: ["review"], answering: ["ship", "fix", "docs"])
+        var said: [String] = []
+        model.severalAnswers.announce = { said.append($0) }
         dialog = [{ [unowned self] alert in
             XCTAssertEqual(alert.messageText, "Ask Several Sessions")
             XCTAssertEqual(alert.informativeText, "Each session you check answers the question from its "
                 + "conversation, which it reads again and leaves as it was: no turn runs. Return adds a line; "
                 + "Command-Return asks.")
             XCTAssertEqual(alert.buttons.map(\.title), ["Ask", "Cancel"])
-            XCTAssertTrue(alert.buttons[0].isEnabled)
             XCTAssertEqual(textView(alert).accessibilityLabel(), "Question")
-            // Checked against the list's order, which the rows keep.
             tick("Docs", "Ship it", in: alert)
             textView(alert).string = "Are we done?"
             return .alertFirstButtonReturn
         }]
-        XCTAssertTrue(model.askSeveralSessionsInteractive())
-        // A row for each checked session at once, in the dialog's order, each counting.
-        await waitForList(["Ship it: /ask Are we done? is asked", "Docs: /ask Are we done? is asked"])
+        XCTAssertFalse(model.showsSeveralAnswers)
+        model.askSeveralSessionsInteractive()
+        // The main window shows the column, with a row for each checked session at once, in the dialog's
+        // order and named with its project, each counting.
+        XCTAssertTrue(model.showsSeveralAnswers)
+        let asking = "/ask Are we done? is asked"
+        await waitForList(["Ship it — Features: \(asking)", "Docs — Website: \(asking)"])
         try await waitUntilAsked("ship", "docs")
         // Each was handed the question as `ask-session` hands it, and no prompt; the others nothing.
         XCTAssertEqual([try asked("ship"), try asked("docs")], ["Are we done?", "Are we done?"])
         XCTAssertEqual([try asked("fix"), try asked("review")], [nil, nil])
         for sessionId in ["ship", "review", "fix", "docs"] { XCTAssertNil(try handed(sessionId), sessionId) }
-        // One answers while the other is still asked.
+        // One answers while the other is still asked, and VoiceOver is told which.
         try answer("docs", "Yes.")
-        await waitForList(["Ship it: /ask Are we done? is asked", "Docs: Yes."])
+        await waitForList(["Ship it — Features: \(asking)", "Docs — Website: Yes."])
         XCTAssertTrue(model.severalAnswers.isAsking)
+        XCTAssertEqual(said, ["Docs — Website: Copilot answered the side question"])
         try answer("ship", "Not yet: two tests fail.")
-        await waitForList(["Ship it: Not yet: two tests fail.", "Docs: Yes."])
+        await waitForList(["Ship it — Features: Not yet: two tests fail.", "Docs — Website: Yes."])
         XCTAssertFalse(model.severalAnswers.isAsking)
+        XCTAssertEqual(said.last, "Ship it — Features: Copilot answered the side question")
         // Asked once each: nothing is handed over again, and nothing was shown but the dialog.
         XCTAssertEqual([try asked("ship"), try asked("docs")], [nil, nil])
         XCTAssertEqual([shown, alerts.count], [1, 0])
@@ -505,6 +511,8 @@ final class SendToSeveralTests: XCTestCase {
     func testASessionThatCannotBeAskedHasTheCommandsReasonInItsRowAndTheOthersAreStillAsked() async throws {
         // Docs has no tracker at all.
         try start(twoProjects, ready: [], answering: ["ship", "review"])
+        var said: [String] = []
+        model.severalAnswers.announce = { said.append($0) }
         dialog = [{ [unowned self] alert in
             tick("Ship it", "Review", "Docs", in: alert)
             textView(alert).string = "Are we done?"
@@ -512,14 +520,18 @@ final class SendToSeveralTests: XCTestCase {
             park("review", .parked)
             return .alertFirstButtonReturn
         }]
-        XCTAssertTrue(model.askSeveralSessionsInteractive())
-        let parked = "Review: no answer: The session is parked, so its Copilot cannot be asked. Run "
-            + "copilot-projects unpark-session --session review, then ask again."
-        let noTracker = "Docs: no answer: the session's tracker is not ready; try again"
-        await waitForList(["Ship it: /ask Are we done? is asked", parked, noTracker])
+        model.askSeveralSessionsInteractive()
+        let parked = "The session is parked, so its Copilot cannot be asked. Run copilot-projects "
+            + "unpark-session --session review, then ask again."
+        let noTracker = "the session's tracker is not ready; try again"
+        let refused = ["Review — Features: no answer: \(parked)", "Docs — Website: no answer: \(noTracker)"]
+        await waitForList(["Ship it — Features: /ask Are we done? is asked"] + refused)
         XCTAssertEqual([try asked("review"), try asked("docs")], [nil, nil])
+        // VoiceOver is told why each has no answer.
+        XCTAssertEqual(said, ["Review — Features: \(parked)", "Docs — Website: \(noTracker)"])
+        try await waitUntilAsked("ship")
         try answer("ship", "Done.")
-        await waitForList(["Ship it: Done.", parked, noTracker])
+        await waitForList(["Ship it — Features: Done."] + refused)
         XCTAssertEqual(started, [])
     }
 
@@ -533,6 +545,12 @@ final class SendToSeveralTests: XCTestCase {
             { [unowned self] alert in
                 XCTAssertEqual(alert.informativeText, "Check at least one session. Command-Return asks.")
                 tick("Ship it", in: alert)
+                textView(alert).string = ""
+                return .alertFirstButtonReturn
+            },
+            { alert in
+                XCTAssertEqual(alert.informativeText, "Enter a question of at most 8,192 UTF-8 bytes, without "
+                    + "terminal control characters. Command-Return asks.")
                 return .alertSecondButtonReturn
             },
             { [unowned self] alert in
@@ -541,48 +559,65 @@ final class SendToSeveralTests: XCTestCase {
                 return .alertFirstButtonReturn
             },
             { [unowned self] alert in
-                // While the first is being answered the dialog says so, and its Ask is off.
-                XCTAssertEqual(alert.informativeText, "The last question is still being answered. Ask the next "
-                    + "when every session in the list has its answer, or the reason it has none.")
-                XCTAssertEqual(alert.buttons.map(\.isEnabled), [false, true])
-                tick("Docs", in: alert)
-                textView(alert).string = "And now?"
-                return .alertSecondButtonReturn
-            },
-            { [unowned self] alert in
-                XCTAssertTrue(alert.buttons[0].isEnabled)
                 tick("Docs", in: alert)
                 textView(alert).string = "And now?"
                 return .alertFirstButtonReturn
             },
         ]
-        // Asked with nothing checked, the dialog stays; cancelled, nothing is asked and there is no list.
-        XCTAssertFalse(model.askSeveralSessionsInteractive())
-        XCTAssertEqual(list, [])
+        // Asked with nothing checked, or with no question, the dialog stays; cancelled, nothing is asked
+        // and no column is shown.
+        model.askSeveralSessionsInteractive()
+        XCTAssertEqual([shown, list.count], [3, 0])
+        XCTAssertFalse(model.showsSeveralAnswers)
         XCTAssertNil(try asked("ship"))
 
-        XCTAssertTrue(model.askSeveralSessionsInteractive())
-        await waitForList(["Ship it: /ask Are we done? is asked"])
-        XCTAssertFalse(model.askSeveralSessionsInteractive())
-        XCTAssertEqual(list, ["Ship it: /ask Are we done? is asked"])
-        XCTAssertNil(try asked("docs"))
+        model.askSeveralSessionsInteractive()
+        await waitForList(["Ship it — Features: /ask Are we done? is asked"])
+        // While that one is being answered the command asks nothing: it says so without the dialog, and
+        // shows the column again when it had been closed.
+        model.showsSeveralAnswers = false
+        model.askSeveralSessionsInteractive()
+        XCTAssertEqual(shown, 4)
+        XCTAssertEqual(alerts, [[
+            "The last question is still being answered",
+            "Ask the next when every session in the list has its answer, or the reason it has none.",
+        ]])
+        XCTAssertTrue(model.showsSeveralAnswers)
+        XCTAssertEqual(list, ["Ship it — Features: /ask Are we done? is asked"])
         try await waitUntilAsked("ship")
         try answer("ship", "Yes.")
-        await waitForList(["Ship it: Yes."])
+        await waitForList(["Ship it — Features: Yes."])
 
-        // Every row is done, so the next question is asked and its list replaces the first.
-        XCTAssertTrue(model.askSeveralSessionsInteractive())
-        await waitForList(["Docs: /ask And now? is asked"])
+        // Every row is done, so the next question is asked: its list replaces the first, and the column
+        // that was closed is shown again.
+        model.showsSeveralAnswers = false
+        model.askSeveralSessionsInteractive()
+        XCTAssertTrue(model.showsSeveralAnswers)
+        await waitForList(["Docs — Website: /ask And now? is asked"])
         try await waitUntilAsked("docs")
         try answer("docs", "Still yes.")
-        await waitForList(["Docs: Still yes."])
-        XCTAssertEqual(shown, 5)
+        await waitForList(["Docs — Website: Still yes."])
+        XCTAssertEqual([shown, alerts.count], [5, 1])
     }
 
     @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
-    func testTheListsWindowShowsTheQuestionOnceAndEachSessionWithItsAnswerOrWhyItHasNone() async throws {
+    func testTheColumnShowsTheQuestionOnceWithCloseAndEachSessionWithItsAnswerOrWhyItHasNone() async throws {
         // Docs has no tracker at all.
         try start(twoProjects, ready: [], answering: ["ship", "review"])
+        dialog = [{ [unowned self] alert in
+            tick("Ship it", "Review", "Docs", in: alert)
+            textView(alert).string = "Are we done?"
+            return .alertFirstButtonReturn
+        }]
+        model.askSeveralSessionsInteractive()
+        try await waitUntilAsked("ship", "review")
+        try answer("ship", "**Not yet.** Two tests fail.")
+        let noTracker = "the session's tracker is not ready; try again"
+        await waitForList([
+            "Ship it — Features: **Not yet.** Two tests fail.", "Review — Features: /ask Are we done? is asked",
+            "Docs — Website: no answer: \(noTracker)",
+        ])
+
         let window = NSWindow(
             contentRect: NSRect(x: -16_000, y: -16_000, width: 480, height: 400),
             styleMask: [.titled], backing: .buffered, defer: false)
@@ -592,12 +627,13 @@ final class SendToSeveralTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
-        let host = NSHostingView(rootView: SeveralAnswersView(answers: model.severalAnswers))
+        var closed = 0
+        let host = NSHostingView(rootView: SeveralAnswersView(answers: model.severalAnswers) { closed += 1 })
         window.contentView = host
         window.orderBack(nil)
         let restore = assistiveClient()
         defer { restore() }
-        /// What the window gives an assistive client, top to bottom, without the seconds a row counts.
+        /// What the column gives an assistive client, top to bottom, without the seconds a row counts.
         func drawn() async -> [String] {
             for _ in 0..<8 {
                 CFRunLoopRunInMode(.defaultMode, 0, false)
@@ -608,40 +644,27 @@ final class SendToSeveralTests: XCTestCase {
                 $0.hasPrefix("Copilot is answering...") ? "Copilot is answering..." : $0
             }
         }
-        // Before any question the window says where to ask one.
+        // The question once with the column's Close, then each session's title over its answer, drawn as
+        // Copilot's replies are, over the seconds it has been asked for, or over the command's reason. Copy
+        // where there is something to take, and no Close in a row.
         var texts = await drawn()
-        XCTAssertEqual(texts, ["Choose Ask Several Sessions… in the Session menu."])
-
-        dialog = [{ [unowned self] alert in
-            tick("Ship it", "Review", "Docs", in: alert)
-            textView(alert).string = "Are we done?"
-            return .alertFirstButtonReturn
-        }]
-        XCTAssertTrue(model.askSeveralSessionsInteractive())
-        try await waitUntilAsked("ship", "review")
-        try answer("ship", "**Not yet.** Two tests fail.")
-        let noTracker = "the session's tracker is not ready; try again"
-        await waitForList([
-            "Ship it: **Not yet.** Two tests fail.", "Review: /ask Are we done? is asked",
-            "Docs: no answer: \(noTracker)",
-        ])
-        // The question once, then each session's title over its answer, drawn as Copilot's replies are, over
-        // the seconds it has been asked for, or over the command's reason. Copy where there is something to
-        // take, and no Close.
-        texts = await drawn()
         XCTAssertEqual(texts, [
-            "/ask Are we done?", "Ship it", "Copy", "Not yet. Two tests fail.", "Review", "Copilot is answering...",
-            "Docs", "Copy", noTracker,
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy", "Not yet. Two tests fail.",
+            "Review — Features", "Copilot is answering...", "Docs — Website", "Copy", noTracker,
         ])
-        // A row answered while the window is open changes in it.
+        // A row answered while the column is shown changes in it.
         try answer("review", "Yes.")
         await waitForList([
-            "Ship it: **Not yet.** Two tests fail.", "Review: Yes.", "Docs: no answer: \(noTracker)",
+            "Ship it — Features: **Not yet.** Two tests fail.", "Review — Features: Yes.",
+            "Docs — Website: no answer: \(noTracker)",
         ])
         texts = await drawn()
         XCTAssertEqual(texts, [
-            "/ask Are we done?", "Ship it", "Copy", "Not yet. Two tests fail.", "Review", "Copy", "Yes.",
-            "Docs", "Copy", noTracker,
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy", "Not yet. Two tests fail.",
+            "Review — Features", "Copy", "Yes.", "Docs — Website", "Copy", noTracker,
         ])
+        let close = try XCTUnwrap(accessibilityElement(under: host, labelled: "Close"))
+        _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+        XCTAssertEqual(closed, 1)
     }
 }
