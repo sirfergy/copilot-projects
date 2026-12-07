@@ -29,8 +29,6 @@ struct TranscriptPromptComposerView: View {
     let operationProvider: (() -> AgentOperationProjection)?
     let onAction: @MainActor (RemoteSessionAction) async -> RemoteWorkflowActionResult
     let onPreview: (TranscriptImagePreviewItem) -> Void
-    /// The modifier keys held down, read when a chip is clicked.
-    var modifierFlags: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
     @AppStorage(Self.showQuickReplyChipsKey) private var showQuickReplyChips = true
     @AppStorage(QuickReplyConfiguration.storageKey) private var quickReplyListJSON: String?
     @FocusState private var promptFocused: Bool
@@ -163,13 +161,13 @@ struct TranscriptPromptComposerView: View {
     private func quickReplyStrip(replies: [QuickReplyItem]) -> some View {
         QuickReplyFlowLayout {
             ForEach(replies) { item in
-                Button(item.label) {
-                    // Option without Control: VoiceOver's keys are Control and Option, and its press sends.
-                    chooseQuickReply(item, editing: modifierFlags().intersection([.option, .control]) == .option)
-                }
+                Button(item.label) { chooseQuickReply(item, editing: false) }
                 .lineLimit(1)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                // The click itself says whether Option was down. A press that is no click, as VoiceOver
+                // makes it, sends.
+                .highPriorityGesture(TapGesture().modifiers(.option).onEnded { chooseQuickReply(item, editing: true) })
                 .help("Option-click to edit before sending")
                 .accessibilityHint("Sends this reply. To edit it first, use the Edit Before Sending action.")
                 .accessibilityAction(named: "Edit Before Sending") { chooseQuickReply(item, editing: true) }

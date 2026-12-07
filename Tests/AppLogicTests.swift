@@ -16447,7 +16447,7 @@ final class AppLogicTests: XCTestCase {
 
     @MainActor
     @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
-    func testAChipEditsWithOptionOrByItsActionAndSendsOtherwiseAndDoesNeitherOverADraft() async throws {
+    func testAChipEditsAtAnOptionClickOrByItsActionAndSendsOtherwiseAndDoesNeitherOverADraft() async throws {
         _ = NSApplication.shared
         let chipsKey = TranscriptPromptComposerView.showQuickReplyChipsKey
         let listKey = QuickReplyConfiguration.storageKey
@@ -16467,7 +16467,6 @@ final class AppLogicTests: XCTestCase {
         let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
         let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
         var sent: [RemoteSessionAction] = []
-        var held: NSEvent.ModifierFlags = [.option]
         let view = TranscriptPromptComposerView(
             composer: composer, workflow: workflow, operation: operation,
             workflowProvider: { workflow }, operationProvider: { operation },
@@ -16475,8 +16474,7 @@ final class AppLogicTests: XCTestCase {
                 sent.append(action)
                 return RemoteWorkflowActionResult(state: .applied)
             },
-            onPreview: { _ in },
-            modifierFlags: { held }
+            onPreview: { _ in }
         )
 
         // Over a draft a chip does nothing, editing or not. The chips are hidden then, so no click reaches
@@ -16507,33 +16505,48 @@ final class AppLogicTests: XCTestCase {
         await pump(host)
         let firstChip = NSPoint(x: 40, y: host.bounds.maxY - 24)
 
-        // Option held at the click: the chip's prompt, not its label, is in the field, which has the focus,
-        // and nothing is sent.
-        try sendClick(in: window, point: firstChip)
+        // A click whose own event carries Option: the chip's prompt, not its label, is in the field, which
+        // has the focus, and nothing is sent. No key is held here, so it is the click that decides.
+        try sendClick(in: window, point: firstChip, modifierFlags: .option)
         await pump(host)
         XCTAssertEqual(composer.prompt, reply.prompt)
         XCTAssertTrue(sent.isEmpty)
         XCTAssertTrue(composer.isPromptFieldFocused)
 
-        // Control with Option, which are VoiceOver's keys, or no key: the click sends.
-        for keys: NSEvent.ModifierFlags in [[.option, .control], []] {
-            composer.prompt = ""
-            held = keys
-            await pump(host)
-            try sendClick(in: window, point: firstChip)
-            await pump(host)
-        }
-        XCTAssertEqual(
-            sent, Array(repeating: RemoteSessionAction(kind: .send, prompt: reply.prompt, mode: .immediate), count: 2))
+        // The same when the app takes the click from its own queue, as it takes a person's.
+        composer.prompt = ""
+        await pump(host)
+        try sendClick(in: window, point: firstChip, modifierFlags: .option, throughTheAppsQueue: true)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, reply.prompt)
+        XCTAssertTrue(sent.isEmpty)
 
-        // The chip's own action, as VoiceOver offers it, edits. A hosted view has accessibility elements
-        // only once the app is told that an assistive client is there.
+        // A hosted view has accessibility elements only once the app is told that an assistive client is
+        // there.
         let assistiveClient = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
         let hadAssistiveClient = NSApp.accessibilityAttributeValue(assistiveClient)
         NSApp.accessibilitySetValue(true, forAttribute: assistiveClient)
         defer { NSApp.accessibilitySetValue(hadAssistiveClient, forAttribute: assistiveClient) }
+        composer.prompt = ""
         await pump(host)
-        let chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
+
+        // A press, as VoiceOver makes it, is no click and sends. It sends right after an Option-click too,
+        // while that click's mouse-up is still the last event the app took.
+        XCTAssertEqual(NSApp.currentEvent?.type, .leftMouseUp)
+        XCTAssertEqual(NSApp.currentEvent?.modifierFlags.contains(.option), true)
+        let send = RemoteSessionAction(kind: .send, prompt: reply.prompt, mode: .immediate)
+        var chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
+        _ = chip.perform(NSSelectorFromString("accessibilityPerformPress"))
+        await pump(host)
+        XCTAssertEqual(sent, [send])
+
+        // A plain click sends.
+        try sendClick(in: window, point: firstChip)
+        await pump(host)
+        XCTAssertEqual(sent, [send, send])
+
+        // The chip's own action, as VoiceOver offers it, edits.
+        chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
         XCTAssertEqual(
             accessibilityAnswer(chip, "accessibilityHelp") as? String,
             "Sends this reply. To edit it first, use the Edit Before Sending action.")
@@ -16542,7 +16555,7 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(edit.handler?(), true)
         await pump(host)
         XCTAssertEqual(composer.prompt, reply.prompt)
-        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent, [send, send])
     }
 
     @MainActor
@@ -16588,8 +16601,7 @@ final class AppLogicTests: XCTestCase {
                     dispatched.append(action)
                     return RemoteWorkflowActionResult(state: .applied)
                 },
-                onPreview: { _ in },
-                modifierFlags: { [] }
+                onPreview: { _ in }
             )
         }
 
@@ -17068,13 +17080,18 @@ final class AppLogicTests: XCTestCase {
     }
 
     @MainActor
-    private func sendClick(in window: NSWindow, point: NSPoint) throws {
+    /// Clicks at `point`. With `throughTheAppsQueue` the app takes the click from its own queue, as it
+    /// takes a person's, so the click's mouse-up is then the last event the app took.
+    private func sendClick(
+        in window: NSWindow, point: NSPoint, modifierFlags: NSEvent.ModifierFlags = [],
+        throughTheAppsQueue: Bool = false
+    ) throws {
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (type, delta): (NSEvent.EventType, TimeInterval) in [(.leftMouseDown, 0), (.leftMouseUp, 0.01)] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type,
                 location: point,
-                modifierFlags: [],
+                modifierFlags: modifierFlags,
                 timestamp: timestamp + delta,
                 windowNumber: window.windowNumber,
                 context: nil,
@@ -17082,7 +17099,14 @@ final class AppLogicTests: XCTestCase {
                 clickCount: 1,
                 pressure: type == .leftMouseDown ? 1 : 0
             ))
-            window.sendEvent(event)
+            if throughTheAppsQueue { NSApp.postEvent(event, atStart: false) } else { window.sendEvent(event) }
+        }
+        // Only the click is taken: whatever else waits in the queue stays there, as in every other test.
+        while throughTheAppsQueue, let event = NSApp.nextEvent(
+            matching: [.leftMouseDown, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.05), inMode: .default,
+            dequeue: true
+        ) {
+            NSApp.sendEvent(event)
         }
     }
 
