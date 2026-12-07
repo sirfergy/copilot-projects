@@ -364,6 +364,9 @@ struct TranscriptPromptComposerView: View {
         .onDisappear {
             composer.isPromptFieldFocused = false
         }
+        .onChange(of: composer.sidePanel) { _, panel in
+            if let said = panel?.announcement { AccessibilityNotification.Announcement(said).post() }
+        }
         .onChange(of: composer.shouldFocusOnAppear) { _, _ in
             focusPromptIfNeeded()
         }

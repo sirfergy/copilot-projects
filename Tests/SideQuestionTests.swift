@@ -355,9 +355,9 @@ final class SideQuestionTests: XCTestCase {
             response = await refusal(f.request())
             XCTAssertEqual([response.code, response.error], [
                 "busy",
-                "The session's tracker does not offer side questions yet, and the session is working. After an "
-                    + "update a tracker reloads by itself when its session is next idle: ask again then, and do "
-                    + "not restart it.",
+                "The session's tracker does not offer side questions yet, and the app does not find the session "
+                    + "idle. After an update a tracker reloads by itself when its session is next idle: ask again "
+                    + "then, and do not restart it.",
             ], "\(index)")
             try set(false)
         }
@@ -509,7 +509,7 @@ final class ComposerSideQuestionTests: XCTestCase {
 
         func composer(attachmentStore: RemoteAttachmentStore = RemoteAttachmentStore()) -> Composer {
             let composer = Composer(sessionId: UUID().uuidString, attachmentStore: attachmentStore)
-            composer.ask = { [unowned self] question in
+            composer.ask = { [self] question in
                 questions.append(question)
                 guard holds else { return .success("Not expected.") }
                 return await withCheckedContinuation { self.waiting.append($0) }
@@ -634,6 +634,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(composer.sidePanel, notAnswered)
         XCTAssertEqual(notAnswered.title, "/ask Are we done?")
         XCTAssertEqual(notAnswered.copied, "/ask Are we done?", "Copy takes it, to be pasted and asked again")
+        XCTAssertEqual(notAnswered.announcement, parked, "VoiceOver is told why")
         XCTAssertNil(composer.statusMessage, "the status line is a message's")
         XCTAssertEqual(composer.prompt, "", "a question writes the field once, when it empties it")
         XCTAssertFalse(composer.isAsking)
@@ -706,23 +707,25 @@ final class ComposerSideQuestionTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        // The store waits for the test's look, so the file is still being attached when the test looks.
+        let storing = expectation(description: "the file is being stored")
+        let looked = DispatchSemaphore(value: 0)
         let copilot = Copilot()
-        let composer = copilot.composer(attachmentStore: RemoteAttachmentStore(sessionsDirectory: root))
+        let composer = copilot.composer(attachmentStore: RemoteAttachmentStore(sessionsDirectory: root) { _ in
+            storing.fulfill()
+            _ = looked.wait(timeout: .now() + 3)
+        })
         let attaching = workflow(
             capabilities: RemoteSessionActionKind.allCases.map(\.rawValue) + [RemoteAttachmentContract.fileCapability])
         let note = root.appendingPathComponent("note.md")
         try Data("# Note\n".utf8).write(to: note)
         // A file still being attached is not on the draft yet, and the question waits for it all the same.
-        // Tasks of the main actor run in the order they were made: the second looks after the first has
-        // begun to attach and before its end can be queued.
         composer.prompt = "/ask Are we done?"
         let attach = Task { await composer.attachFiles([note], workflow: attaching, operation: operation) }
-        let whileAttaching = Task {
-            (composer.isAttaching && composer.attachments.isEmpty, composer.slashCommandBlockedReason)
-        }
-        let (stillAttaching, refusal) = await whileAttaching.value
-        XCTAssertTrue(stillAttaching)
-        XCTAssertEqual(refusal, ComposerSlashCommand.askTakesNoAttachments)
+        await fulfillment(of: [storing], timeout: 3)
+        XCTAssertTrue(composer.isAttaching && composer.attachments.isEmpty)
+        XCTAssertEqual(composer.slashCommandBlockedReason, ComposerSlashCommand.askTakesNoAttachments)
+        looked.signal()
         await attach.value
         XCTAssertEqual(composer.attachments.count, 1)
 
@@ -760,7 +763,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         composer.prompt = "/ask Are we done?"
         XCTAssertEqual(
             composer.sideQuestionCost(workflow: workflow(tokens: 30_574)),
-            "Copilot reads the conversation again to answer: about \(30_574.formatted()) tokens."
+            "Copilot reads the session's context again to answer: about \(30_574.formatted()) tokens."
         )
         // No count, no line: before a conversation's first turn and after a tracker restart there is none.
         XCTAssertNil(composer.sideQuestionCost(workflow: workflow()))
@@ -780,6 +783,12 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(Composer.SidePanel.answered(question: "Are we done?", answer: "Not yet.").copied, "Not yet.")
         XCTAssertNil(Composer.SidePanel.asking(question: "Are we done?", since: Date()).copied)
         XCTAssertNil(Composer.SidePanel.noAnswer.copied)
+        // VoiceOver is told that there is an answer, not the answer, and nothing for the other two.
+        XCTAssertEqual(
+            Composer.SidePanel.answered(question: "Are we done?", answer: "Not yet.").announcement,
+            "Copilot answered the side question")
+        XCTAssertNil(Composer.SidePanel.asking(question: "Are we done?", since: Date()).announcement)
+        XCTAssertNil(Composer.SidePanel.noAnswer.announcement)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
         SideAnswerView.copy("Not yet.", to: pasteboard)

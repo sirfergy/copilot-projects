@@ -1195,10 +1195,10 @@ output:
 
 | Exit | When |
 | --- | --- |
-| 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7, or 8 while the session is working) |
+| 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7, or 8 while the app does not find the session idle) |
 | 2 | The question is empty, or longer than 8,192 bytes |
 | 7 | The session runs on another host and cannot be asked; or its Copilot started before side questions were available (run `/restart` in it), or its version does not offer them (update it) |
-| 8 | Another side question to the session is within its 120 seconds, or its tracker is not ready: try again (a Copilot that takes no requests from the app at all gets this answer every time). Or the session is working and its tracker does not offer side questions, as after an update until the session is next idle, when its tracker reloads by itself: ask again then, and do not restart it |
+| 8 | Another side question to the session is within its 120 seconds, or its tracker is not ready: try again (a Copilot that takes no requests from the app at all gets this answer every time). Or the app does not find the session idle and its tracker does not offer side questions, as after an update until the session is next idle, when its tracker reloads by itself: ask again then, and do not restart it |
 | 9 | The session is parked. It stays parked: run `unpark-session` first |
 
 Exits 3, 4 and 5 are those of `close-session`.

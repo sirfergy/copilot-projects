@@ -292,7 +292,7 @@ the transcript updates, scrolls when it is long, and its text can be selected. *
 copies the answer, and **Close** or Escape in the composer closes the panel; the next
 answer replaces it. `/ask` on its own reopens the last answer if it was given in the
 conversation the session is in now, and otherwise says so. Before you run a question the
-composer says how many tokens the conversation holds, which is about what the question
+composer says how many tokens Copilot's context holds, which is about what the question
 reads, when the session's tracker has counted them; it has not before a conversation's
 first turn or just after the tracker restarted. One question at a time: until the first is
 answered a second is refused, and so is `/ask` on its own; a panel closed before then opens

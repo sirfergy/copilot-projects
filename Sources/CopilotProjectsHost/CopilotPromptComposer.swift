@@ -522,6 +522,13 @@ final class DesktopSessionPromptComposer: ObservableObject {
             if case .answered(_, let answer) = self { answer } else if case .failed = self { title } else { nil }
         }
 
+        /// Said to VoiceOver when the panel changes, long after Run: that there is an answer, or why there is none.
+        var announcement: String? {
+            if case .answered = self { return "Copilot answered the side question" }
+            if case .failed(_, let reason) = self { return reason }
+            return nil
+        }
+
         var title: String {
             switch self {
             case .asking(let question, _), .answered(let question, _), .failed(let question, _):
@@ -961,11 +968,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
         sidePanel == nil ? nil : { [weak self] in self?.closeSidePanel() }
     }
 
-    /// What the draft's side question will read, when the tracker has counted the conversation.
+    /// What the draft's side question will read, when the tracker has counted Copilot's context.
     func sideQuestionCost(workflow: RemoteSessionWorkflow?) -> String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt), command.asksSideQuestion,
               !argument.isEmpty, let tokens = workflow?.contextTokens else { return nil }
-        return "Copilot reads the conversation again to answer: about \(tokens.formatted()) tokens."
+        return "Copilot reads the session's context again to answer: about \(tokens.formatted()) tokens."
     }
 
     /// Shows a queue action waiting (`nil`) and then its outcome. A taken-back prompt
