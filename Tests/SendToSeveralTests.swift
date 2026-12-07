@@ -51,21 +51,21 @@ final class SendToSeveralTests: XCTestCase {
 
     private static let sideQuestion = CLISDKOperationKind.sessionSideQuestion.rawValue
 
-    /// What a session's tracker publishes: it takes a prompt now, and with `answering` a side question.
-    private func tracker(answering: Bool) -> AgentActivitySnapshot {
+    /// What a session's tracker publishes: it takes a prompt now, and a side question.
+    private var tracker: AgentActivitySnapshot {
         var snapshot = AgentActivitySnapshot.tracker(processing: false)
         snapshot.operationReceiptVersion = 1
         snapshot.workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
-            capabilities: [RemoteSessionActionKind.send.rawValue] + (answering ? [Self.sideQuestion] : []),
+            capabilities: [RemoteSessionActionKind.send.rawValue, Self.sideQuestion],
             sendReady: true
         )
         return snapshot
     }
 
-    /// Starts the model over `projects`. Each session in `ready` has a tracker that takes a prompt now,
-    /// and each in `answering` one that also takes a side question.
-    private func start(_ projects: [Project], ready: [String], answering: [String] = []) throws {
+    /// Starts the model over `projects`. Each session in `ready` has a tracker that takes a prompt now, and
+    /// a side question.
+    private func start(_ projects: [Project], ready: [String]) throws {
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         try repository.save(PersistedState(projects: projects, selectedProjectId: projects[0].id))
         model = AppModel(
@@ -85,8 +85,7 @@ final class SendToSeveralTests: XCTestCase {
         model.parkingRuntime = ParkingRuntime(
             hasMaster: { _ in false }, startTerminal: { [unowned self] _, sessionId in started.append(sessionId) }
         )
-        for sessionId in ready { try model.publishTracker(tracker(answering: false), sessionId: sessionId) }
-        for sessionId in answering { try model.publishTracker(tracker(answering: true), sessionId: sessionId) }
+        for sessionId in ready { try model.publishTracker(tracker, sessionId: sessionId) }
     }
 
     /// Where a question hands the session's tracker its request.
@@ -109,7 +108,7 @@ final class SendToSeveralTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["operationId": operationId, "answer": answer])
             .write(to: root.appendingPathComponent("\(sessionId).side-answer.json"))
         try FileManager.default.removeItem(at: questionSlot(sessionId))
-        var snapshot = tracker(answering: true)
+        var snapshot = tracker
         snapshot.operationReceipts = [TrackedOperationReceipt(
             operationId: operationId, conversationEpoch: snapshot.conversationEpoch, kind: Self.sideQuestion,
             state: .applied, updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
@@ -468,7 +467,7 @@ final class SendToSeveralTests: XCTestCase {
     }
 
     func testEachCheckedSessionIsAskedOnceBesideItsConversationAndItsRowFillsWhenItsAnswerComes() async throws {
-        try start(twoProjects, ready: ["review"], answering: ["ship", "fix", "docs"])
+        try start(twoProjects, ready: ["ship", "review", "fix", "docs"])
         var said: [String] = []
         model.severalAnswers.announce = { said.append($0) }
         dialog = [{ [unowned self] alert in
@@ -510,7 +509,7 @@ final class SendToSeveralTests: XCTestCase {
 
     func testASessionThatCannotBeAskedHasTheCommandsReasonInItsRowAndTheOthersAreStillAsked() async throws {
         // Docs has no tracker at all.
-        try start(twoProjects, ready: [], answering: ["ship", "review"])
+        try start(twoProjects, ready: ["ship", "review"])
         var said: [String] = []
         model.severalAnswers.announce = { said.append($0) }
         dialog = [{ [unowned self] alert in
@@ -536,7 +535,7 @@ final class SendToSeveralTests: XCTestCase {
     }
 
     func testCancelAsksNothingAndASecondQuestionWaitsUntilEveryRowOfTheFirstIsDone() async throws {
-        try start(twoProjects, ready: [], answering: ["ship", "docs"])
+        try start(twoProjects, ready: ["ship", "docs"])
         dialog = [
             { [unowned self] alert in
                 textView(alert).string = "Are we done?"
@@ -611,7 +610,7 @@ final class SendToSeveralTests: XCTestCase {
     @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
     func testTheColumnShowsTheQuestionOnceWithCloseAndEachSessionWithItsAnswerOrWhyItHasNone() async throws {
         // Docs has no tracker at all.
-        try start(twoProjects, ready: [], answering: ["ship", "review"])
+        try start(twoProjects, ready: ["ship", "review"])
         dialog = [{ [unowned self] alert in
             tick("Ship it", "Review", "Docs", in: alert)
             textView(alert).string = "Are we done?"

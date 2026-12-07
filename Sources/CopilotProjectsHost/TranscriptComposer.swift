@@ -440,9 +440,9 @@ struct SideAnswerView: View {
     }
 }
 
-/// What is shown of a side question under `title`: Copy, and the answer, the seconds until it comes, or
-/// why there is none. The composer's panel has the question as its title and Close; a row of Ask Several
-/// Sessions… has its session's title.
+/// What is shown of a side question under `title`: Copy, and the answer, the seconds it has been asked
+/// for, or why there is none. The composer's panel has the question as its title and Close; a row of Ask
+/// Several Sessions… has its session's title.
 struct SidePanelView: View {
     let title: String
     let panel: DesktopSessionPromptComposer.SidePanel
@@ -488,20 +488,23 @@ struct SeveralAnswersView: View {
     let close: () -> Void
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(answers.rows.first?.panel.title ?? "")
-                        .font(.headline)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                    Button("Close", action: close)
-                        .buttonStyle(.borderless)
-                }
-                ForEach(answers.rows) { SidePanelView(title: $0.title, panel: $0.panel) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(answers.rows.first?.panel.title ?? "")
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button("Close", action: close)
+                    .buttonStyle(.borderless)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding([.horizontal, .top], 12)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(answers.rows) { SidePanelView(title: $0.title, panel: $0.panel) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .bottom], 12)
+            }
         }
     }
 }
