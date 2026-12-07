@@ -26,9 +26,9 @@ public struct ControlClient: Sendable {
     /// How long `close-session` waits: the app asks the session's Copilot whether it
     /// is idle before it ends the session, and ends nothing once this has passed.
     public static let closeSessionTimeout: TimeInterval = 30
-    /// How long `ask-session` waits: longer than the app can take to answer. The app gives a session's
-    /// tracker 15 seconds to take a side question up and 125 more for its last word, then looks for up to
-    /// 2.5 for an answer from another host; the rest is room for its sleeps, which run long.
+    /// How long `ask-session` waits: longer than the app's wait for a session's tracker to take a side
+    /// question up, its wait for the tracker's last word and its looks for an answer from another host,
+    /// one after another, with room for its sleeps, which run long.
     public static let askSessionTimeout: TimeInterval = 160
 
     public init(socketPath: String = Paths.socketPath, timeout: TimeInterval = 3) {
