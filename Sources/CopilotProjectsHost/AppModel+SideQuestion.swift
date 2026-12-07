@@ -1,0 +1,84 @@
+import Foundation
+import CopilotProjectsCore
+import CopilotProjectsProtocol
+
+extension AppModel {
+    /// What the app says of a side question that Copilot did not answer, by its tracker's error code.
+    private static let unansweredSideQuestions = [
+        "replaced": "A newer question to this session's Copilot replaced this one.",
+        "no-answer": "Copilot gave no answer.",
+        "unsupported-runtime": "This session's Copilot does not offer side questions.",
+        "target-unavailable": "The session's tracker refused the question.",
+        "receipt-timeout":
+            "No answer in 120 seconds. A long session answers slowly, and a question that times out still costs.",
+    ]
+
+    /// `ask-session`: has a session's Copilot answer a side question, which reads the conversation and
+    /// leaves it as it was, and answers with what Copilot said. `wait` is how long the tracker's receipt
+    /// is waited for: 5 seconds less than the command's client waits, and 5 more than the tracker gives Copilot.
+    func askSessionCommand(
+        _ request: ControlRequest, pollInterval: Duration = .milliseconds(500),
+        wait: Duration = .seconds(ControlClient.askSessionTimeout - 5)
+    ) async -> ControlResponse {
+        let sessionId = request.sessionId ?? ""
+        if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
+        // Copilot asks its model four times over an empty question, and a longer request gets no reply.
+        guard let question = request.prompt,
+              !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              question.utf8.count <= CLIMain.maximumPromptBytes else {
+            return .failure(
+                "ask-session takes a question of at most \(CLIMain.maximumPromptBytes) bytes", code: "bad-request")
+        }
+        // A parked session is refused here: handing its tracker a request resumes it.
+        guard parkedState(sessionId) == nil else {
+            return .failure("The session is parked, so its Copilot cannot be asked. Run copilot-projects "
+                + "unpark-session --session \(sessionId), then ask again.", code: "parked")
+        }
+        // A question is handed over on this Mac, where the tracker of a session on another host does not look.
+        guard let location = locateIndex(sessionId),
+              resolvedRemoteHost(for: projects[location.p].sessions[location.s]) == nil else {
+            return .failure("Only a Copilot session on this Mac can be asked a side question.", code: "invalid")
+        }
+        let adapter = CLIOperationAdapter(
+            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
+        guard let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
+              let epoch = snapshot.remoteOperationProjection().conversationEpoch else {
+            return .failure("the session's tracker is not ready; try again", code: "busy")
+        }
+        let kind = CLISDKOperationKind.sessionSideQuestion
+        guard snapshot.workflow?.capabilities.contains(kind.rawValue) == true else {
+            return .failure("Copilot in this session started before side questions were available, or does not "
+                + "offer them. Run /restart in it first.", code: "invalid")
+        }
+        let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: epoch)
+        // The tracker holds one question at a time, so a second waits for the first to be answered.
+        let handed = adapter.submitHostRequest(
+            sessionId: sessionId, kind: kind, operation: operation, prompt: question)
+        guard handed == .accepted else {
+            return .failure(
+                handed == .conflict
+                    ? "Another side question to this session is being answered. Try again when it has been."
+                    : "the session's tracker is not ready; try again", code: "busy")
+        }
+        let receipt = await terminalReceipt(
+            sessionId: sessionId, operation: operation, kind: kind.rawValue,
+            pollInterval: pollInterval, adapter: adapter, wait: wait
+        )
+        guard receipt?.state == .applied else {
+            return .failure(
+                Self.unansweredSideQuestions[receipt?.errorCode ?? ""]
+                    ?? "Couldn't confirm an answer: the session's tracker stopped answering, or its conversation changed.",
+                code: (receipt?.state ?? .indeterminate).rawValue
+            )
+        }
+        // The file holds the session's last answer, which is this request's only when it names it.
+        struct Filed: Decodable { let operationId, answer: String }
+        let file = agentActivityDirectory.appendingPathComponent("\(sessionId).side-answer.json")
+        guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
+              filed.operationId == operation.operationId else {
+            return .failure(
+                "A newer side question's answer replaced this one before it was read. Ask again.", code: "rejected")
+        }
+        return .success(filed.answer)
+    }
+}

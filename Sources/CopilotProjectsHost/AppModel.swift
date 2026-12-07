@@ -790,6 +790,9 @@ final class AppModel: ObservableObject {
             if req.command == "queued-prompts" {
                 return { [weak self] in await self?.queuedPromptsCommand(req) ?? .failure("app shutting down") }
             }
+            if req.command == "ask-session" {
+                return { [weak self] in await self?.askSessionCommand(req) ?? .failure("app shutting down") }
+            }
             if ["questions", "answer-question", "answer-child-questions"].contains(req.command) {
                 return { [weak self] in await self?.questionCommand(req) ?? .failure("app shutting down") }
             }

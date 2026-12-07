@@ -1152,6 +1152,61 @@ the action is refused. Both requests are experimental in
 Copilot's SDK and were run on Copilot CLI 1.0.113; a Copilot without them refuses the
 first attempt, and its tracker stops offering that action.
 
+To ask a session's Copilot a question without giving it a prompt, use `ask-session`:
+
+```bash
+copilot-projects ask-session --session <id> --question "What do you need from me?"
+```
+
+Copilot answers from the session's conversation, and the conversation stays as it was: the
+question and the answer are not added to it, no turn is started and nothing is queued. The
+answer is printed on standard output, and nothing else is. Copilot answers while the session
+is idle, while a turn is running and while it waits on a question or a form. It answers
+without tools, from what the conversation holds: a tool call that is still running is left
+out, so in the middle of a turn it may not know what that turn is doing.
+
+**What a question costs.** Each one has Copilot read the session's whole conversation again,
+uncached, on the session's model, and the session's own usage count does not show it. The
+longer the conversation, the more a question costs and the longer it takes.
+
+The command waits for the answer. Copilot is given 120 seconds: a long session answers
+slowly, and a question that times out still costs. For as long as a question is being
+answered, that session's Copilot is not restarted or parked, its MCP servers are not
+reloaded, and its tracker does not reload.
+
+One question at a time is answered for a session. A second is refused until the first has
+been answered (exit 8), so nothing is read twice. Copilot itself keeps one side question
+going and ends the one before it, whichever way each was asked. A `/ask` typed in the
+session's terminal ends a question asked here, which then exits 1. A question asked here
+ends one that the terminal is still answering, and that `/ask` box then says its query
+failed; a box that already shows its answer is left as it is.
+
+The command exits 0 with the answer. Otherwise it says why, and prints nothing on standard
+output:
+
+| Exit | When |
+| --- | --- |
+| 1 | Copilot did not answer: it gave no answer, a newer question replaced this one, no answer came in 120 seconds, or the answer could not be confirmed |
+| 2 | The question is empty, or longer than 8,192 bytes |
+| 7 | The session runs on another host, or its Copilot started before side questions were available or does not offer them: run `/restart` in it |
+| 8 | Another side question to the session is being answered, or its tracker is not ready: try again |
+| 9 | The session is parked. It stays parked: run `unpark-session` first |
+
+Exits 3, 4 and 5 are those of `close-session`.
+
+The session's tracker files its last answer in
+`~/.local/state/copilot-projects/sessions/<session>.side-answer.json`: the request's id, the
+conversation it was asked in (`copilotSessionId`), the question, the answer, when it was
+asked, and what the session was doing then: `idle`, `turn`, or `form` when it waited on a
+question, a form, a permission or a budget request. The command prints an answer only when
+the file names its own request. The file is replaced by the session's next answer and
+removed when the session is ended. Nothing else removes it: it is still there after
+`/clear`, `/new` or a restart, so read it as the session's answer only while the
+conversation it names is the one the session is in.
+
+The request is experimental in Copilot's SDK and was run on Copilot CLI 1.0.121; a Copilot
+without it refuses the first question, and its tracker stops offering it.
+
 To see the questions a session's Copilot waits on, and to answer a form among them, use
 `questions` and `answer-question`:
 

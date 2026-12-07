@@ -1918,15 +1918,17 @@ extension AppModel {
     }
 
     /// The tracker's final receipt for one submitted operation, or nil when
-    /// none arrives in 20 s or the conversation changes first.
+    /// none arrives in `wait`, 20 s unless the caller says, or the conversation
+    /// changes first.
     func terminalReceipt(
         sessionId: String,
         operation: CLIOperationRequest,
         kind: String,
         pollInterval: Duration,
-        adapter: CLIOperationAdapter
+        adapter: CLIOperationAdapter,
+        wait: Duration = .seconds(20)
     ) async -> RemoteOperationReceipt? {
-        for _ in 0..<Int(Duration.seconds(20) / pollInterval) {
+        for _ in 0..<Int(wait / pollInterval) {
             do { try await ContinuousClock().sleep(until: .now.advanced(by: pollInterval)) }
             catch { break }
             guard let fresh = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),

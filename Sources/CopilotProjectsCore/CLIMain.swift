@@ -24,6 +24,7 @@ public enum CLIMain {
         "resume-copilot-session",
         "send-session-prompt",
         "queued-prompts",
+        "ask-session",
         "questions", "answer-question", "answer-child-questions",
         "set-parent-session",
         "close-session",
@@ -136,6 +137,8 @@ public enum CLIMain {
             return sendSessionPrompt(rest, environment: environment)
         case "queued-prompts":
             return queuedPrompts(rest, environment: environment)
+        case "ask-session":
+            return askSession(rest, environment: environment)
         case "questions", "answer-question", "answer-child-questions":
             return questionCommand(command, rest, environment: environment)
         case "watch-pull-requests":
@@ -471,6 +474,37 @@ public enum CLIMain {
         // An action answers once the tracker's receipt is known, as a park does, so its client waits longer.
         return sendAutomationRequest(
             req, environment: environment, timeout: req.action == nil ? ControlClient().timeout : 30)
+    }
+
+    // MARK: - ask-session (automation)
+
+    private static func askSession(_ args: [String], environment: [String: String]) -> Int32 {
+        let usage = "usage: copilot-projects ask-session --session ID [--project ID] --question TEXT"
+        let parsed = parseFlags(args)
+        let unknown = parsed.flags.keys.filter { !["session", "project", "question"].contains($0) }.sorted()
+        guard unknown.isEmpty, parsed.positionals.isEmpty else {
+            let extras = unknown.map { "--\($0)" } + parsed.positionals
+            fail("ask-session: unexpected \(extras.joined(separator: " "))\n\(usage)")
+            return 2
+        }
+        guard let sessionId = parsed.flags["session"], !sessionId.isEmpty,
+              parsed.flags["project"].map({ !$0.isEmpty }) ?? true,
+              let question = parsed.flags["question"],
+              !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            fail(usage)
+            return 2
+        }
+        // The app drops a request that is too long without answering it.
+        guard question.utf8.count <= maximumPromptBytes else {
+            fail("question must be UTF-8 and at most \(maximumPromptBytes) bytes")
+            return 2
+        }
+        var req = ControlRequest(command: "ask-session")
+        req.sessionId = sessionId
+        req.projectId = parsed.flags["project"]
+        req.prompt = question
+        // The app answers once Copilot has, so the client waits longer than Copilot is given.
+        return sendAutomationRequest(req, environment: environment, timeout: ControlClient.askSessionTimeout)
     }
 
     // MARK: - questions (automation)
@@ -936,6 +970,8 @@ public enum CLIMain {
               --session ID [--project ID] [--request-id UUID] [--steer] (--prompt TEXT | --prompt-file PATH)
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back
               --session ID [--project ID] [--send-now MESSAGE_ID | --remove MESSAGE_ID]
+          copilot-projects ask-session             Ask a session's Copilot a side question and print its answer
+              --session ID [--project ID] --question TEXT
           copilot-projects questions               List the questions a session's Copilot waits on, as JSON
               --session ID [--project ID] [--request-id ID]
           copilot-projects answer-question         Answer a form among them, and wait for the result
