@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsUI
 
 extension RemotePromptMode {
     var sendButtonTitle: String {
@@ -125,13 +126,12 @@ struct TranscriptPromptComposerView: View {
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
-                if case .asking = panel {
-                    Text("Copilot is answering...")
+                if case .asking(_, let since) = panel {
+                    (Text("Copilot is answering... ") + Text(since, style: .timer))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if case .answered(_, let answer) = panel {
                     SideAnswerView(answer: answer)
-                        .equatable()
                 }
             }
             .padding(8)
@@ -431,9 +431,8 @@ struct TranscriptPromptComposerView: View {
     }
 }
 
-/// A side question's answer. It is its own view, equal by its text, so the composer's redraw with
-/// every snapshot leaves where it is scrolled to and what is selected in it.
-struct SideAnswerView: View, Equatable {
+/// A side question's answer, drawn as Copilot's replies are.
+struct SideAnswerView: View {
     static let maxHeight: CGFloat = 220
     let answer: String
 
@@ -443,9 +442,7 @@ struct SideAnswerView: View, Equatable {
     }
 
     var body: some View {
-        let text = Text(answer)
-            .font(.callout)
-            .textSelection(.enabled)
+        let text = MarkdownText(text: answer)
             .frame(maxWidth: .infinity, alignment: .leading)
         // As tall as the answer up to the limit, and scrolling past it.
         ViewThatFits(in: .vertical) {

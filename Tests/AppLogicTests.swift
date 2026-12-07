@@ -16601,12 +16601,12 @@ final class AppLogicTests: XCTestCase {
             return composer.prompt
         }
 
-        // At the drawer's width the six suggestions take two columns, so the row above the
+        // At the drawer's width the five suggestions take two columns, so the row above the
         // field starts with the fifth of them.
         let inTheDrawer = try await completion(atWidth: 420)
         XCTAssertEqual(inTheDrawer, "/ask ")
         // Where one row fits, as in a wide transcript, it starts with the first.
-        let atFullWidth = try await completion(atWidth: 1_600)
+        let atFullWidth = try await completion(atWidth: 1_400)
         XCTAssertEqual(atFullWidth, "/restart")
     }
 

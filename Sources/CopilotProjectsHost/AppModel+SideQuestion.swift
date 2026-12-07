@@ -53,6 +53,14 @@ extension AppModel {
         }
         let kind = CLISDKOperationKind.sessionSideQuestion
         guard snapshot.workflow?.capabilities.contains(kind.rawValue) == true else {
+            // A tracker reloads only when its session is idle, so one from before an update is still there
+            // while the session works. That session is told to ask again, and not to restart its work.
+            guard !snapshot.foregroundTurnActive, !snapshot.scheduledTurnActive, snapshot.activeSubagents.isEmpty,
+                  snapshot.runtimeActivity?.processing == false, !snapshot.hasPendingInput else {
+                return .failure("The session's tracker does not offer side questions yet, and the session is "
+                    + "working. After an update a tracker reloads by itself when its session is next idle: ask "
+                    + "again then, and do not restart it.", code: "busy")
+            }
             return .failure("Copilot in this session started before side questions were available, or does not "
                 + "offer them. Run /restart in it first; a Copilot that still does not offer them after that "
                 + "needs updating.", code: "invalid")

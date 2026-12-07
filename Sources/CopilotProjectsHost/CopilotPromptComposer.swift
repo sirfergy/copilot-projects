@@ -407,7 +407,8 @@ struct ComposerSlashCommand: Identifiable, Equatable {
     static let resume = ComposerSlashCommand(
         command: "/resume", summary: "Open an ended Copilot session in a new tab", argument: "session id")
     static let ask = ComposerSlashCommand(
-        command: "/ask", summary: "Ask a side question without adding to history", argument: "question")
+        command: "/ask", summary: "Ask a side question without adding to history (also /btw)",
+        argument: "question")
     static let btw = ComposerSlashCommand(command: "/btw", summary: ask.summary, argument: "question")
     static let askTakesNoAttachments =
         "A side question takes no attachments. Remove them, or send the draft as a message."
@@ -440,11 +441,12 @@ struct ComposerSlashCommand: Identifiable, Equatable {
         return command.argument == nil && !argument.isEmpty ? nil : (command, argument)
     }
 
-    /// The known commands a draft that starts with `/` could still become.
+    /// The known commands a draft that starts with `/` could still become. `/btw` runs and is
+    /// not offered: it is another name for `/ask`.
     static func suggestions(for draft: String) -> [ComposerSlashCommand] {
         let candidate = draft.drop(while: \.isWhitespace).lowercased()
         guard candidate.hasPrefix("/"), !candidate.contains(where: \.isWhitespace) else { return [] }
-        return known.filter { $0.command.hasPrefix(candidate) }
+        return known.filter { $0 != btw && $0.command.hasPrefix(candidate) }
     }
 }
 
@@ -506,14 +508,15 @@ final class DesktopSessionPromptComposer: ObservableObject {
 
     /// What the panel by the composer shows of a side question.
     enum SidePanel: Equatable {
-        case asking(question: String)
+        /// Copilot is answering; `since` is when it was asked, which the panel counts from.
+        case asking(question: String, since: Date)
         case answered(question: String, answer: String)
         /// `/ask` on its own found no answer given in the conversation the session is in.
         case noAnswer
 
         var title: String {
             switch self {
-            case .asking(let question), .answered(let question, _): "/ask \(question)"
+            case .asking(let question, _), .answered(let question, _): "/ask \(question)"
             case .noAnswer: "No side answer in this conversation yet. Type /ask and a question."
             }
         }
@@ -996,7 +999,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
                     return
                 }
                 isAsking = true
-                sidePanel = .asking(question: argument)
+                sidePanel = .asking(question: argument, since: Date())
                 let response = await ask(argument)
                 isAsking = false
                 if response.ok, let answer = response.text {

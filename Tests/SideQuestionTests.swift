@@ -3,6 +3,7 @@ import SwiftUI
 import XCTest
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsUI
 @testable import CopilotProjectsHost
 
 /// `ask-session` as the command line sends it.
@@ -316,6 +317,27 @@ final class SideQuestionTests: XCTestCase {
             "Copilot in this session started before side questions were available, or does not offer them. "
                 + "Run /restart in it first; a Copilot that still does not offer them after that needs updating."
         )
+        // While the session works, its tracker may be one from before an update, which reloads when the
+        // session is next idle: the caller is told to ask again then, and not to restart a working session.
+        let working: [(inout AgentActivitySnapshot, Bool) -> Void] = [
+            { $0.foregroundTurnActive = $1 },
+            { $0.scheduledTurnActive = $1 },
+            { $0.runtimeActivity?.processing = $1 },
+            { if $1 { $0.runtimeActivity?.processing = nil } },
+            { $0.activeSubagents = $1 ? [TrackedSubagent(id: "sub-1", name: "explore", description: "", model: nil)] : [] },
+            { $0.pendingPermissionRequestIds = $1 ? ["a-request"] : [] },
+        ]
+        for (index, set) in working.enumerated() {
+            try f.publish { set(&$0, true) }
+            response = await refusal(f.request())
+            XCTAssertEqual([response.code, response.error], [
+                "busy",
+                "The session's tracker does not offer side questions yet, and the session is working. After an "
+                    + "update a tracker reloads by itself when its session is next idle: ask again then, and do "
+                    + "not restart it.",
+            ], "\(index)")
+            try f.publish { set(&$0, false) }
+        }
         try f.publish { $0.workflow?.capabilities = ["session-send", Self.kind] }
 
         // A tracker in another conversation than the one the session is marked with is between two.
@@ -489,6 +511,13 @@ final class ComposerSideQuestionTests: XCTestCase {
         }
     }
 
+    /// The question the panel shows while Copilot answers, counted from when it was asked.
+    private func asking(_ composer: Composer) -> String? {
+        guard case .asking(let question, let since) = composer.sidePanel else { return nil }
+        XCTAssertLessThan(abs(since.timeIntervalSinceNow), 5)
+        return question
+    }
+
     private func asked(_ copilot: Copilot, _ count: Int = 1) async {
         for _ in 0..<10_000 where copilot.waiting.count < count { await Task.yield() }
         XCTAssertEqual(copilot.waiting.count, count, "the question did not reach Copilot")
@@ -509,7 +538,8 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertNil(ComposerSlashCommand.parse("/asking for a friend"))
         XCTAssertEqual(ComposerSlashCommand.parse("/restart")?.command.asksSideQuestion, false)
         XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/a").map(\.title), ["/autopilot", "/ask <question>"])
-        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/b").map(\.title), ["/btw <question>"])
+        // /btw runs and is not offered: it is another name for /ask.
+        XCTAssertEqual(ComposerSlashCommand.suggestions(for: "/b"), [])
     }
 
     func testAQuestionIsAskedWithoutAMessageAndItsAnswerStaysByTheComposerUntilItIsClosed() async {
@@ -518,7 +548,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         let first = Task { await run(" /ask  Are we done? ", in: composer, of: copilot) }
         await asked(copilot)
         // While Copilot answers, the question shows and the field is free for the next message.
-        XCTAssertEqual(composer.sidePanel, .asking(question: "Are we done?"))
+        XCTAssertEqual(asking(composer), "Are we done?")
         XCTAssertEqual(composer.prompt, "")
         XCTAssertNil(composer.statusMessage)
         composer.prompt = "Carry on"
@@ -541,7 +571,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         // The next answer replaces it, and closing puts it away.
         let second = Task { await run("/btw And now?", in: composer, of: copilot) }
         await asked(copilot)
-        XCTAssertEqual(composer.sidePanel, .asking(question: "And now?"))
+        XCTAssertEqual(asking(composer), "And now?")
         copilot.answer(.success("Done."))
         await second.value
         XCTAssertEqual(composer.sidePanel, .answered(question: "And now?", answer: "Done."))
@@ -644,7 +674,7 @@ final class ComposerSideQuestionTests: XCTestCase {
     }
 
     func testThePanelSaysWhatToTypeWhenThereIsNoAnswerAndCopiesAnAnswer() {
-        XCTAssertEqual(Composer.SidePanel.asking(question: "Are we done?").title, "/ask Are we done?")
+        XCTAssertEqual(Composer.SidePanel.asking(question: "Are we done?", since: Date()).title, "/ask Are we done?")
         XCTAssertEqual(
             Composer.SidePanel.noAnswer.title, "No side answer in this conversation yet. Type /ask and a question.")
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
@@ -667,7 +697,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         }
         let copilot = Copilot()
         let composer = copilot.composer()
-        composer.lastSideAnswer = { ("Are we done?", "Not yet.") }
+        composer.lastSideAnswer = { ("Are we done?", "**Not yet.**") }
         await run("/ask", in: composer, of: copilot)
         composer.prompt = "Carry on"
         let host = NSHostingView(rootView: TranscriptPromptComposerView(
@@ -697,6 +727,8 @@ final class ComposerSideQuestionTests: XCTestCase {
         await pump()
         // The panel is still there after the view has redrawn, and the composer is taller by it.
         XCTAssertNotNil(composer.sidePanel)
+        // The answer is drawn as Copilot's replies are, in text that can be selected.
+        XCTAssertEqual(MarkdownSelectableTextView.peerSelectableTextViews(in: host).map(\.string), ["Not yet."])
         let heightWithPanel = host.fittingSize.height
         let scrolling = scrollViews(in: host)
         window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
