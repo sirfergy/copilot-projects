@@ -16430,7 +16430,7 @@ final class AppLogicTests: XCTestCase {
     }
 
     @MainActor
-    func testChoosingAQuickReplySendsItOrWhenEditingPutsItInTheFieldAndDoesNeitherOverADraft() async {
+    func testAQuickReplyChosenOverADraftLeavesTheDraftAndSendsNothing() async {
         let key = TranscriptPromptComposerView.showQuickReplyChipsKey
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
@@ -16443,40 +16443,24 @@ final class AppLogicTests: XCTestCase {
         let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
         let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
         var sent: [RemoteSessionAction] = []
-        let taken = expectation(description: "the session takes the reply")
-        taken.assertForOverFulfill = false
         let view = TranscriptPromptComposerView(
             composer: composer, workflow: workflow, operation: operation,
             workflowProvider: nil, operationProvider: nil,
             onAction: { action in
                 sent.append(action)
-                taken.fulfill()
                 return RemoteWorkflowActionResult(state: .applied)
             },
             onPreview: { _ in }
         )
+        // The chips are hidden over a draft, so no click reaches one: the check is called as the chip calls it.
+        composer.prompt = "Typed so far"
         let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
-
-        // Editing: the prompt is in the field to be changed, and nothing is sent.
         view.chooseQuickReply(reply, editing: true)
-        XCTAssertEqual(composer.prompt, "Please continue.")
+        view.chooseQuickReply(reply, editing: false)
         // A send is a task of the main actor started before this one, so it would have run by now.
         await Task { @MainActor in }.value
+        XCTAssertEqual(composer.prompt, "Typed so far")
         XCTAssertTrue(sent.isEmpty)
-
-        // Over that draft a chip does nothing, editing or not, so no text is replaced.
-        let other = QuickReplyItem(label: "Stop", prompt: "Stop here.")
-        view.chooseQuickReply(other, editing: true)
-        view.chooseQuickReply(other, editing: false)
-        await Task { @MainActor in }.value
-        XCTAssertEqual(composer.prompt, "Please continue.")
-        XCTAssertTrue(sent.isEmpty)
-
-        // Not editing, over an empty field: it is sent.
-        composer.prompt = ""
-        view.chooseQuickReply(reply, editing: false)
-        await fulfillment(of: [taken], timeout: 5)
-        XCTAssertEqual(sent, [RemoteSessionAction(kind: .send, prompt: "Please continue.", mode: .immediate)])
     }
 
     @MainActor
@@ -16490,7 +16474,8 @@ final class AppLogicTests: XCTestCase {
             UserDefaults.standard.set(saved.1, forKey: listKey)
         }
         UserDefaults.standard.set(true, forKey: chipsKey)
-        UserDefaults.standard.removeObject(forKey: listKey)
+        let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
+        XCTAssertEqual(QuickReplyConfiguration.save([reply], to: .standard), .success([reply]))
         let workflow = RemoteSessionWorkflow(
             observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
             capabilities: ["session-send"],
@@ -16526,10 +16511,11 @@ final class AppLogicTests: XCTestCase {
         await pump(host)
         let firstChip = NSPoint(x: 40, y: host.bounds.maxY - 24)
 
-        // Option held at the click: the chip's prompt is in the field, which has the focus, and nothing is sent.
+        // Option held at the click: the chip's prompt, not its label, is in the field, which has the focus,
+        // and nothing is sent.
         try sendClick(in: window, point: firstChip)
         await pump(host)
-        XCTAssertEqual(composer.prompt, "Approve")
+        XCTAssertEqual(composer.prompt, reply.prompt)
         XCTAssertTrue(sent.isEmpty)
         XCTAssertTrue(composer.isPromptFieldFocused)
 
@@ -16542,7 +16528,7 @@ final class AppLogicTests: XCTestCase {
             await pump(host)
         }
         XCTAssertEqual(
-            sent, Array(repeating: RemoteSessionAction(kind: .send, prompt: "Approve", mode: .immediate), count: 2))
+            sent, Array(repeating: RemoteSessionAction(kind: .send, prompt: reply.prompt, mode: .immediate), count: 2))
     }
 
     @MainActor
@@ -16588,7 +16574,8 @@ final class AppLogicTests: XCTestCase {
                     dispatched.append(action)
                     return RemoteWorkflowActionResult(state: .applied)
                 },
-                onPreview: { _ in }
+                onPreview: { _ in },
+                modifierFlags: { [] }
             )
         }
 

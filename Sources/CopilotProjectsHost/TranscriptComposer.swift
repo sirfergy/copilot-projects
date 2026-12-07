@@ -171,6 +171,7 @@ struct TranscriptPromptComposerView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help("Option-click to edit before sending")
+                .accessibilityHint("Sends this reply. To edit it first, use the Edit Before Sending action.")
                 .accessibilityAction(named: "Edit Before Sending") { chooseQuickReply(item, editing: true) }
             }
         }
