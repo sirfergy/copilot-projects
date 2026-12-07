@@ -3895,6 +3895,7 @@ final class AppLogicTests: XCTestCase {
             "status-record.json.4242", "copilot-session.17.tmp", "agent-activity.json.17.tmp",
             "transcript.json.17.tmp", "transcript-live.json.17.tmp",
             "transcript-owner.json.17.tmp",
+            "session-side-question.json", "side-answer.json", "side-answer.json.17.tmp",
         ].map { "\(sessionId).\($0)" }
         let kept = [
             "\(sessionId).status-record.json.old", "\(sessionId).transcript.json.tmp",

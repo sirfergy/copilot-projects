@@ -291,6 +291,10 @@ if (validSessionId && socketPath) {
     const transcriptOwnerPath = join(sessionsDir, `${appSessionId}.transcript-owner.json`);
     const transcriptOwnerLockPath = `${transcriptOwnerPath}.flock`;
     const copilotSessionPath = join(sessionsDir, `${appSessionId}.copilot-session`);
+    // The answer to the session's last side question. It names its conversation, and the tracker
+    // never removes it: after a restart Copilot starts a tracker in a new conversation before it
+    // resumes the old, so a tracker cannot tell that the answer's conversation was left.
+    const sideAnswerPath = join(sessionsDir, `${appSessionId}.side-answer.json`);
     const userInputResponsePath = join(
         sessionsDir, `${appSessionId}.user-input-response.json`
     );
@@ -309,11 +313,13 @@ if (validSessionId && socketPath) {
     const setModelRequestName = `${appSessionId}.set-model-request.json`;
     // "session-park-check" is a question, not an action: it answers whether the
     // session is idle right now and never aborts, queues or changes anything.
-    // The host asks it and "session-reload-mcp" itself and offers neither to clients.
+    // "session-side-question" has Copilot answer a question about the conversation
+    // without a turn, and leaves the conversation as it was. The host asks both and
+    // "session-reload-mcp" itself and offers none of them to clients.
     const workflowKinds = [
         "session-send", "session-abort", "session-restart", "set-session-budget", "answer-session-budget",
         "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
-        "session-park-check", "session-reload-mcp",
+        "session-park-check", "session-reload-mcp", "session-side-question",
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
     const queuedCommands = new Map([["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]);
@@ -2418,7 +2424,7 @@ if (validSessionId && socketPath) {
                     "session-send", "session-abort", "answer-session-budget",
                     "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
                     "image-attachments-v1", "file-attachments-v1", "pending-messages-v1",
-                    "session-park-check", "session-restart", "session-reload-mcp",
+                    "session-park-check", "session-restart", "session-reload-mcp", "session-side-question",
                     ...(effectiveLimitsKnown ? ["set-session-budget"] : []),
                 ],
                 totalAiCredits,
@@ -2514,6 +2520,9 @@ if (validSessionId && socketPath) {
                 && Buffer.byteLength(action.requestId) <= 200
                 && (action.additionalAiCredits == null
                     || (finiteNonnegative(action.additionalAiCredits) && action.additionalAiCredits > 0));
+        case "session-side-question":
+            // An empty question costs model calls and gets no answer.
+            return typeof action.prompt === "string" && action.prompt.trim().length > 0;
         default:
             return false;
         }
@@ -2760,6 +2769,33 @@ if (validSessionId && socketPath) {
                     ? { action: "cancel" }
                     : { action: "add", additionalAiCredits: action.additionalAiCredits },
             }, context));
+        case "session-side-question": {
+            const askedAt = new Date().toISOString();
+            let result;
+            try {
+                result = await workflowRPC("session.ui.ephemeralQuery", { question: action.prompt }, context);
+            } catch (error) {
+                // A Copilot without the question is answered by the caller, which stops offering it.
+                if (error?.code === -32601) throw error;
+                console.error("[copilot-projects] side question failed:", error);
+            }
+            // An answer is not filed after the question's limit, after the conversation changed, or by a
+            // tracker that another has displaced from the session's files.
+            if (!operationAuthorityCurrent(context)
+                    || operationReceipts.get(context.operationId)?.state !== "accepted") return null;
+            const answer = typeof result?.answer === "string" ? result.answer : "";
+            if (answer.trim().length === 0) {
+                return { state: "rejected", errorCode: "no-answer" };
+            }
+            const temporaryPath = `${sideAnswerPath}.${process.pid}.tmp`;
+            // Mode 0600 because the answer is drawn from the conversation.
+            writeFileSync(temporaryPath, JSON.stringify({
+                operationId: context.operationId, copilotSessionId: context.copilotSessionId,
+                question: action.prompt, answer, askedAt,
+            }), { mode: 0o600 });
+            renameSync(temporaryPath, sideAnswerPath);
+            return { state: "applied" };
+        }
         }
     }
 
@@ -2896,14 +2932,15 @@ if (validSessionId && socketPath) {
         }
         const key = operationExecutionKey(context.conversationEpoch, context.operationId);
         activeOperationKeys.add(key);
+        // Copilot answers a side question from the whole conversation, which takes a long session longer.
         const timeout = setTimeout(() => {
             if (publishTerminalReceipt(context, "indeterminate", "receipt-timeout")) {
                 removeCapturedHandoff(path, encoded, context);
             }
-        }, 10_000);
+        }, kind === "session-side-question" ? 120_000 : 10_000);
         try {
             const outcome = await invokeWorkflowAction(action, context, attachments);
-            if (!operationAuthorityCurrent(context)) return;
+            if (!outcome || !operationAuthorityCurrent(context)) return;
             if (kind === "session-send" && outcome.state === "applied") {
                 refreshPendingMessages();
             }

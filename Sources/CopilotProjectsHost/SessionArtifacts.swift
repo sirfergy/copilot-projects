@@ -208,7 +208,7 @@ enum SessionArtifacts {
     private static let hookTemporaryFileBases = ["status-record.json"]
     private static let trackerTemporaryFileBases = [
         "copilot-session", "agent-activity.json", "transcript.json",
-        "transcript-live.json", "transcript-owner.json",
+        "transcript-live.json", "transcript-owner.json", "side-answer.json",
     ]
 
     /// `name` is a session file name without its `<sessionId>.` prefix.
@@ -253,6 +253,8 @@ enum SessionArtifacts {
             Paths.closeSessionRequestPath(sessionId: sessionId),
             Paths.sessionsDir.appendingPathComponent("\(sessionId).session-park-check.json").path,
             Paths.sessionsDir.appendingPathComponent("\(sessionId).session-reload-mcp.json").path,
+            Paths.sessionsDir.appendingPathComponent("\(sessionId).session-side-question.json").path,
+            Paths.sessionsDir.appendingPathComponent("\(sessionId).side-answer.json").path,
             Paths.transcriptSnapshotPath(sessionId: sessionId),
             Paths.transcriptLivePath(sessionId: sessionId),
             Paths.transcriptOwnerPath(sessionId: sessionId),

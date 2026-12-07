@@ -168,6 +168,7 @@ class FakeSession {
     this.enqueueHandler = async () => ({ queued: true });
     this.queueActionHandler = async () => ({ steered: true, removed: true });
     this.nameSetHandler = async () => null;
+    this.sideQuestionHandler = async ({ question }) => ({ answer: `Answer to: ${question}` });
     this.queueProcessCalls = [];
     this.queueProcessHandler = async () => null;
     this.extensionsReloadHandler = async () => null;
@@ -265,6 +266,7 @@ class FakeSession {
           return this.queueActionHandler(params);
         }
         if (method === "session.name.set") return this.nameSetHandler(params);
+        if (method === "session.ui.ephemeralQuery") return this.sideQuestionHandler(params);
         if (method === "session.abort") {
           await this.abortHandler();
           return { success: true };
@@ -2100,6 +2102,124 @@ test("an autopilot switch queues Copilot's /autopilot while Copilot works, with 
   // Copilot queues no commands for a session that is not local.
   runtime.session.enqueueHandler = async () => ({ queued: false });
   assert.equal(await answer({}), "rejected");
+});
+
+const sideQuestion = "session-side-question";
+const sideAnswerFile = (runtime) => join(runtime.sessions, `${runtime.appSessionId}.side-answer.json`);
+const sideAnswer = (runtime) => JSON.parse(realReadFileSync(sideAnswerFile(runtime), "utf8"));
+
+test("a side question is one question to Copilot that leaves the conversation alone, and its answer is filed with the request", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  assert.ok((await workflowReady(runtime)).capabilities.includes(sideQuestion));
+  const before = Date.now();
+  const idle = workflowHandoff(runtime, sideQuestion, { prompt: "Are we done?" });
+  await waitFor(() => receipt(runtime, idle.operationId)?.state === "applied", "side question not answered");
+  // Copilot is asked once, and nothing is sent to the conversation or queued for it.
+  assert.deepEqual(runtime.session.workflowCalls, [{
+    method: "session.ui.ephemeralQuery", sessionId: runtime.copilotSessionId, question: "Are we done?",
+  }]);
+  assert.deepEqual(runtime.session.closeCalls, []);
+  const { askedAt, ...filed } = sideAnswer(runtime);
+  assert.deepEqual(filed, {
+    operationId: idle.operationId, copilotSessionId: runtime.copilotSessionId,
+    question: "Are we done?", answer: "Answer to: Are we done?",
+  });
+  assert.ok(Date.parse(askedAt) >= before && Date.parse(askedAt) <= Date.now(), askedAt);
+  assert.equal(fs.statSync(sideAnswerFile(runtime)).mode & 0o777, 0o600);
+  assert.equal(realExistsSync(idle.path), false);
+
+  // A question is answered while a turn runs, and while that turn waits on a form.
+  for (const [event, data] of [
+    ["user.message", { content: "Work on it" }], ["elicitation.requested", pendingURLQuestion("open")],
+  ]) {
+    await runtime.session.emit(event, data);
+    const request = workflowHandoff(runtime, sideQuestion, { prompt: "What now?" });
+    await waitFor(() => receipt(runtime, request.operationId)?.state === "applied", "side question not answered");
+    assert.equal(sideAnswer(runtime).operationId, request.operationId);
+  }
+});
+
+test("an empty side question never reaches Copilot", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  await workflowReady(runtime);
+  // An empty question costs model calls and gets no answer.
+  for (const prompt of ["", " \n\t", undefined, 42]) {
+    assert.equal(
+      await workflowAnswer(runtime, sideQuestion, { prompt }), "rejected target-unavailable", JSON.stringify(prompt)
+    );
+  }
+  assert.deepEqual(runtime.session.workflowCalls, []);
+  assert.equal(realExistsSync(sideAnswerFile(runtime)), false);
+});
+
+test("a side question that Copilot ends or cannot answer is refused with its reason and files no answer", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  await workflowReady(runtime);
+  const fail = (code = -32603) => { throw Object.assign(new Error("the request failed"), { code }); };
+  const answer = (handler) => {
+    runtime.session.sideQuestionHandler = handler;
+    return workflowAnswer(runtime, sideQuestion, { prompt: "Are we done?" });
+  };
+  // A question that a newer one replaced fails as any other does: every failure carries one error code.
+  assert.equal(await answer(async () => fail()), "rejected no-answer");
+  // An answer with nothing in it is no answer.
+  for (const result of [{ answer: "" }, { answer: " \n" }, {}, null]) {
+    assert.equal(await answer(async () => result), "rejected no-answer", JSON.stringify(result));
+  }
+  assert.equal(realExistsSync(sideAnswerFile(runtime)), false);
+  // A Copilot without the question stops offering it.
+  assert.equal(await answer(async () => fail(-32601)), "rejected unsupported-runtime");
+  const { capabilities } = await workflowReady(runtime);
+  assert.equal(capabilities.includes(sideQuestion), false);
+  assert.ok(capabilities.includes("session-abort"));
+});
+
+test("a side question has 120 seconds, and an answer that comes after them is not filed", {
+  concurrency: false,
+}, async (t) => {
+  let finish;
+  const runtime = await createRuntime(t, (session) => {
+    session.sideQuestionHandler = () => new Promise((resolve) => { finish = resolve; });
+  });
+  await workflowReady(runtime);
+  const setTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...args) =>
+    setTimeout(callback, delay === 120_000 ? 5 : delay, ...args);
+  t.after(() => { globalThis.setTimeout = setTimeout; });
+  const request = workflowHandoff(runtime, sideQuestion, { prompt: "Are we done?" });
+  await waitFor(() => receipt(runtime, request.operationId)?.state === "indeterminate", "the limit was not reported");
+  assert.equal(receipt(runtime, request.operationId).errorCode, "receipt-timeout");
+  finish({ answer: "Late" });
+  await settled();
+  await settled();
+  // The receipt is the one the limit left.
+  const { state, errorCode } = receipt(runtime, request.operationId);
+  assert.deepEqual([state, errorCode], ["indeterminate", "receipt-timeout"]);
+  assert.equal(realExistsSync(sideAnswerFile(runtime)), false);
+});
+
+test("a side question's answer is not filed by a tracker that another has displaced from the session's files", {
+  concurrency: false,
+}, async (t) => {
+  let finish;
+  const runtime = await createRuntime(t, (session) => {
+    session.sideQuestionHandler = () => new Promise((resolve) => { finish = resolve; });
+  });
+  await workflowReady(runtime);
+  const request = workflowHandoff(runtime, sideQuestion, { prompt: "Are we done?" });
+  await waitFor(() => receipt(runtime, request.operationId)?.state === "accepted", "the question was not taken");
+  // Another process takes the session's files while Copilot answers.
+  realWriteFileSync(runtime.ownerPath, JSON.stringify({ copilotSessionId: runtime.copilotSessionId, pid: 1 }));
+  finish({ answer: "Late" });
+  await settled();
+  await settled();
+  assert.equal(realExistsSync(sideAnswerFile(runtime)), false);
 });
 
 test("the snapshot carries Copilot's mode from its metadata and its change event, while the tracker can see Copilot", {

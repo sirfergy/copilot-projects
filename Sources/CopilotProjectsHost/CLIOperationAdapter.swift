@@ -20,9 +20,13 @@ enum CLISDKOperationKind: String, Codable {
     case sessionParkCheck = "session-park-check"
     /// Asked by `reload-session-mcp`; never offered to remote clients.
     case sessionReloadMCP = "session-reload-mcp"
+    /// Asked by `ask-session`; never offered to remote clients.
+    case sessionSideQuestion = "session-side-question"
 
     /// The kinds only the host asks for, left out of what clients are shown.
-    static let hostOnly: Set<String> = [sessionParkCheck.rawValue, sessionReloadMCP.rawValue]
+    static let hostOnly: Set<String> = [
+        sessionParkCheck.rawValue, sessionReloadMCP.rawValue, sessionSideQuestion.rawValue,
+    ]
 }
 
 public struct CLIOperationRequest: Equatable, Sendable {
@@ -99,6 +103,7 @@ struct CLIOperationAdapter {
         "session-autopilot.json",
         "session-park-check.json",
         "session-reload-mcp.json",
+        "session-side-question.json",
     ]
 
     /// Whether a host request is still waiting for the tracker to take it.
@@ -263,12 +268,14 @@ struct CLIOperationAdapter {
         }
     }
 
-    /// Hands the tracker a request with no payload that only the host makes: the
-    /// park check or the MCP reload. The tracker must offer `kind`.
+    /// Hands the tracker a request that only the host makes: the park check or the
+    /// MCP reload, which carry nothing, or a side question, which carries its
+    /// `prompt`. The tracker must offer `kind`.
     func submitHostRequest(
         sessionId: String,
         kind: CLISDKOperationKind,
         operation: CLIOperationRequest,
+        prompt: String? = nil,
         validate: (AgentActivitySnapshot) -> Bool = { _ in true }
     ) -> RemoteUserInputResult {
         struct Handoff: Encodable {
@@ -276,6 +283,8 @@ struct CLIOperationAdapter {
             let copilotSessionId, operationId, conversationEpoch, kind, payloadFingerprint: String
             let action: [String: String]
         }
+        var action = ["kind": kind.rawValue]
+        action["prompt"] = prompt
         return submit(
             sessionId: sessionId, kind: kind, operation: operation,
             fingerprintPayload: [kind.rawValue], handoffSuffix: "\(kind.rawValue).json",
@@ -285,7 +294,7 @@ struct CLIOperationAdapter {
                 Handoff(
                     copilotSessionId: $0.copilotSessionId, operationId: $0.operationId,
                     conversationEpoch: $0.conversationEpoch, kind: $0.kind,
-                    payloadFingerprint: $0.payloadFingerprint, action: ["kind": $0.kind]
+                    payloadFingerprint: $0.payloadFingerprint, action: action
                 )
             }
         )

@@ -490,6 +490,7 @@ copilot-projects resume-copilot-session --project <id> --request-id <uuid> --cop
 copilot-projects focus --session <id>             # bring app forward + select
 copilot-projects send-session-prompt --session <id> --prompt "…"   # queue; add --steer to reach a running task
 copilot-projects queued-prompts --session <id>    # pending prompts as JSON; --send-now or --remove <messageId>
+copilot-projects ask-session --session <id> --question "…"   # Copilot answers; nothing is added to the conversation
 copilot-projects doctor                           # diagnose state/session/runtime health
 copilot-projects version                          # print installed version
 copilot-projects install-hooks                    # install the Copilot CLI hook and the tracker
