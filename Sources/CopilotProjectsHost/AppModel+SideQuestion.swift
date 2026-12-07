@@ -16,12 +16,17 @@ extension AppModel {
             "No answer in 120 seconds. A long session answers slowly, and a question that times out still costs.",
     ]
 
+    /// How a failure ends for a session on another host, whose answer may still arrive.
+    private static let lookInAnswerFile = " Look in the session's answer file, which /ask on its own in the "
+        + "composer shows, before asking again."
+
     /// `ask-session`: has a session's Copilot answer a side question, which reads the conversation and
-    /// leaves it as it was, and answers with what Copilot said. `wait` is how long the tracker's receipt
-    /// is waited for: 5 seconds less than the command's client waits, and 5 more than the tracker gives Copilot.
+    /// leaves it as it was, and answers with what Copilot said. `takeUp` is how long the tracker has to say
+    /// that it took the question up, and `wait` how long it then has for its last word: 5 seconds more than
+    /// it gives Copilot. `ControlClient.askSessionTimeout` covers both.
     func askSessionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500),
-        wait: Duration = .seconds(ControlClient.askSessionTimeout - 5)
+        wait: Duration = .seconds(125), takeUp: Duration = .seconds(15)
     ) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
@@ -37,11 +42,10 @@ extension AppModel {
             return .failure("The session is parked, so its Copilot cannot be asked. Run copilot-projects "
                 + "unpark-session --session \(sessionId), then ask again.", code: "parked")
         }
-        // A question is handed over on this Mac, where the tracker of a session on another host does not look.
-        guard let location = locateIndex(sessionId),
-              resolvedRemoteHost(for: projects[location.p].sessions[location.s]) == nil else {
-            return .failure("Only a Copilot session on this Mac can be asked a side question.", code: "invalid")
-        }
+        // The files of a session on another host are mirrored: its tracker reads and writes them there.
+        let elsewhere = locateIndex(sessionId).map {
+            resolvedRemoteHost(for: projects[$0.p].sessions[$0.s]) != nil
+        } ?? false
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
         // The tracker says what it offers. It offers nothing while it has not read Copilot yet, is about
@@ -63,6 +67,12 @@ extension AppModel {
                     + "find the session idle. After an update a tracker reloads by itself when its session is "
                     + "next idle: ask again then, and do not restart it.", code: "busy")
             }
+            // On another host a restart loads the tracker that host holds, which may be an older one.
+            guard !elsewhere else {
+                return .failure("This session runs on another host, and its tracker there does not offer side "
+                    + "questions. Update the tracker on that host, then run /restart in the session; a Copilot that "
+                    + "still does not offer them after that needs updating.", code: "invalid")
+            }
             return .failure("Copilot in this session started before side questions were available, or does not "
                 + "offer them. Run /restart in it first; a Copilot that still does not offer them after that "
                 + "needs updating.", code: "invalid")
@@ -76,26 +86,64 @@ extension AppModel {
                 handed == .conflict ? Self.anotherSideQuestion : "the session's tracker is not ready; try again",
                 code: "busy")
         }
-        let receipt = await terminalReceipt(
+        // The tracker says that it has taken a question up before it asks Copilot. One that it has not taken
+        // up in `takeUp` is taken back: left there it would be asked whenever a tracker found it, with nobody
+        // waiting for the answer, and until then the next question would be refused.
+        var receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: kind.rawValue,
-            pollInterval: pollInterval, adapter: adapter, wait: wait
+            pollInterval: pollInterval, adapter: adapter, wait: takeUp, orTakenUp: true
         )
+        guard receipt != nil else {
+            adapter.takeBack(sessionId: sessionId, kind: kind, operation: operation)
+            // Only this Mac's copy is taken back: one already carried to another host may be answered there.
+            return .failure(
+                elsewhere
+                    ? "The session's tracker did not take the question in time, so it was taken back on this Mac. "
+                        + "What mirrors the session's files may not carry side questions yet. If it had carried "
+                        + "this one, the session's host may still answer it." + Self.lookInAnswerFile
+                    : "The session's tracker did not take the question, so it was taken back. Ask again.",
+                code: "rejected")
+        }
+        if receipt?.state.isTerminal != true {
+            // The tracker counts Copilot's time from when it took the question up, and so is this wait.
+            receipt = await terminalReceipt(
+                sessionId: sessionId, operation: operation, kind: kind.rawValue, pollInterval: pollInterval,
+                adapter: adapter, wait: wait
+            )
+        }
         guard receipt?.state == .applied else {
+            // Without the tracker's last word its handoff may still be there.
+            if receipt == nil { adapter.takeBack(sessionId: sessionId, kind: kind, operation: operation) }
+            // The last word of a session on another host may only be late, and its host may still answer.
+            if receipt == nil, elsewhere {
+                return .failure("Couldn't confirm an answer: the session's tracker took the question, and then its "
+                    + "word stopped reaching this Mac from the session's host, or its conversation changed. Copilot "
+                    + "may still answer there." + Self.lookInAnswerFile, code: "indeterminate")
+            }
             return .failure(
                 Self.unansweredSideQuestions[receipt?.errorCode ?? ""]
                     ?? "Couldn't confirm an answer: the session's tracker stopped answering, or its conversation changed.",
                 code: (receipt?.state ?? .indeterminate).rawValue
             )
         }
-        // The file holds the session's last answer, which is this request's only when it names it.
+        // The file holds the session's last answer, which is this request's only when it names it. On this
+        // Mac the tracker files the answer before the receipt, so a file that does not name the request was
+        // replaced. The files of a session on another host come one after another, and the answer can come
+        // after the receipt that speaks of it: it is looked for again.
         struct Filed: Decodable { let operationId, answer: String }
         let file = agentActivityDirectory.appendingPathComponent("\(sessionId).side-answer.json")
-        guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
-              filed.operationId == operation.operationId else {
-            return .failure(
-                "A newer side question's answer replaced this one before it was read. Ask again.", code: "rejected")
+        for look in 0...(elsewhere ? 5 : 0) {
+            if look > 0 { try? await ContinuousClock().sleep(until: .now.advanced(by: pollInterval)) }
+            if let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
+               filed.operationId == operation.operationId { return .success(filed.answer) }
         }
-        return .success(filed.answer)
+        return .failure(
+            elsewhere
+                ? "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from "
+                    + "the session's host, or a newer side question's answer replaced it. It may still arrive."
+                    + Self.lookInAnswerFile
+                : "A newer side question's answer replaced this one before it was read. Ask again.",
+            code: "rejected")
     }
 
     /// The session's last side answer, when it was given in the conversation the session is in now.

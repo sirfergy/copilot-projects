@@ -1926,23 +1926,32 @@ extension AppModel {
 
     /// The tracker's final receipt for one submitted operation, or nil when
     /// none arrives in `wait`, 20 s unless the caller says, or the conversation
-    /// changes first.
+    /// changes first. With `orTakenUp`, the receipt that says the tracker has
+    /// taken the operation up, which it publishes before it carries it out, ends the wait too.
     func terminalReceipt(
         sessionId: String,
         operation: CLIOperationRequest,
         kind: String,
         pollInterval: Duration,
         adapter: CLIOperationAdapter,
-        wait: Duration = .seconds(20)
+        wait: Duration = .seconds(20),
+        orTakenUp: Bool = false
     ) async -> RemoteOperationReceipt? {
         for _ in 0..<Int(wait / pollInterval) {
             do { try await ContinuousClock().sleep(until: .now.advanced(by: pollInterval)) }
             catch { break }
             guard let fresh = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
                   fresh.conversationEpoch == operation.conversationEpoch else { break }
-            if let receipt = fresh.remoteOperationProjection().receipts?.first(where: {
+            // The projection is capped and lists final receipts first, so the word that an operation was
+            // taken up can be cut from it: it is read from the tracker's own list.
+            let receipts = orTakenUp
+                ? (fresh.operationReceipts ?? []).compactMap {
+                    $0.remoteReceipt(expectedEpoch: operation.conversationEpoch)
+                }
+                : fresh.remoteOperationProjection().receipts ?? []
+            if let receipt = receipts.first(where: {
                 $0.operationId == operation.operationId && $0.kind == kind
-            }), receipt.state.isTerminal {
+            }), orTakenUp || receipt.state.isTerminal {
                 return receipt
             }
         }
