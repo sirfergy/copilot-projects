@@ -15,6 +15,7 @@ enum CLISDKOperationKind: String, Codable {
     case sessionQueueSendNow = "session-queue-send-now"
     case sessionQueueRemove = "session-queue-remove"
     case sessionRename = "session-rename"
+    case sessionAutopilot = "session-autopilot"
     /// Asked by the host before parking; never offered to remote clients.
     case sessionParkCheck = "session-park-check"
     /// Asked by `reload-session-mcp`; never offered to remote clients.
@@ -95,6 +96,7 @@ struct CLIOperationAdapter {
         "session-queue-send-now.json",
         "session-queue-remove.json",
         "session-rename.json",
+        "session-autopilot.json",
         "session-park-check.json",
         "session-reload-mcp.json",
     ]
@@ -315,7 +317,8 @@ struct CLIOperationAdapter {
         operation: CLIOperationRequest,
         payloadFingerprint: String,
         handoffSuffix: String,
-        now: () -> Date
+        now: () -> Date,
+        isSecondLook: Bool = false
     ) -> CLISubmittedOperationOutcome {
         let loaded = loadFresh(sessionId: sessionId, now: now)
         let currentEpochBound: Bool
@@ -407,7 +410,16 @@ struct CLIOperationAdapter {
             }
             return .indeterminate
         }
-        return .notFound
+        // The tracker publishes its receipt before it removes the handoff, and this look reads the snapshot
+        // before it looks for the handoff. A tracker that did both in between left it neither, and a prompt
+        // that had arrived was answered as unconfirmed. So the look runs once more: it then reads the
+        // snapshot after the handoff was seen gone. A handoff can also go with no receipt, so a second
+        // miss stays unknown.
+        guard !isSecondLook else { return .notFound }
+        return submittedOperationOutcome(
+            sessionId: sessionId, kind: kind, operation: operation, payloadFingerprint: payloadFingerprint,
+            handoffSuffix: handoffSuffix, now: now, isSecondLook: true
+        )
     }
 
     private func bind(

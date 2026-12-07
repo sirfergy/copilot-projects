@@ -35,8 +35,23 @@ struct ControlCommandRouter {
             .failure("reload-session-mcp is not configured", code: "unavailable")
         }
         var listHosts: () -> String = { "" }
+        var listHostsJSON: () -> ControlResponse = {
+            .failure("list-hosts --json is not configured", code: "unavailable")
+        }
+        var listStatusJSON: () -> ControlResponse = {
+            .failure("list-status --json is not configured", code: "unavailable")
+        }
         var setDefaultHost: (ControlRequest) -> ControlResponse = { _ in
             .failure("set-default-host is not configured", code: "unavailable")
+        }
+        var sessionHost: (ControlRequest) -> ControlResponse = { _ in
+            .failure("session-host is not configured", code: "unavailable")
+        }
+        var setPullRequests: (ControlRequest) -> ControlResponse = { _ in
+            .failure("set-pull-requests is not configured", code: "unavailable")
+        }
+        var askUser: (ControlRequest) -> ControlResponse = { _ in
+            .failure("ask-user is not configured", code: "unavailable")
         }
         let screenshot: (String?) -> ControlResponse
         let diagnostics: () -> String
@@ -52,11 +67,17 @@ struct ControlCommandRouter {
         case "list-projects":
             return .success(actions.listProjects())
         case "list-hosts":
-            return .success(actions.listHosts())
+            return request.action == "json" ? actions.listHostsJSON() : .success(actions.listHosts())
         case "set-default-host":
             return actions.setDefaultHost(request)
+        case "session-host":
+            return actions.sessionHost(request)
+        case "set-pull-requests":
+            return actions.setPullRequests(request)
+        case "ask-user":
+            return actions.askUser(request)
         case "list-status":
-            return .success(actions.listStatus())
+            return request.action == "json" ? actions.listStatusJSON() : .success(actions.listStatus())
         case "session-ended":
             return actions.sessionEnded(request)
         case "notify":

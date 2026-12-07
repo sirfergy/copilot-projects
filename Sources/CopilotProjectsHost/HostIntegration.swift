@@ -42,6 +42,14 @@ public protocol HostIntegration: AnyObject {
     func shutdownAndWait() async
 }
 
+/// What a host has for the image a client asks for by id and content version.
+public enum TerminalImageData: Equatable, Sendable {
+    case found(Data)
+    /// Not known yet: the image may be there, so this is not `absent`.
+    case notYet
+    case absent
+}
+
 /// Snapshot and mutation boundary; implementations retain ownership of live
 /// terminals, session identity, and replay-safe operation acceptance.
 @MainActor
@@ -61,8 +69,7 @@ public protocol SessionHost: AnyObject, Sendable {
     func transcript(sessionId: String, limit: Int?) async -> Data?
     /// The transcript response for a client that sent a `TranscriptCursor`.
     func transcript(sessionId: String, limit: Int?, after cursor: TranscriptCursor?) async -> Data?
-    func terminalImageData(sessionId: String, imageId: UInt32, version: UInt64) -> Data?
-    func isRestoringImages(sessionId: String) -> Bool
+    func terminalImageData(sessionId: String, imageId: UInt32, version: UInt64) async -> TerminalImageData
     func performControl(_ message: RemoteClientMessage, perform: () -> RemoteControlResult) -> RemoteControlResult
     func sendInput(sessionId: String, value: String) -> RemoteTerminalInputResult
     func sendKey(sessionId: String, key: String) -> RemoteTerminalInputResult

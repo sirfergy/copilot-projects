@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 import CopilotProjectsCore
 import CopilotProjectsProtocol
-import CopilotProjectsUI
+@testable import CopilotProjectsUI
 @testable import CopilotProjectsHost
 
 final class TranscriptReloadTests: XCTestCase {
@@ -773,9 +773,8 @@ final class TranscriptReloadTests: XCTestCase {
         }
     }
 
-    /// AppKit measures text through intrinsicContentSize at the last width SwiftUI proposed, which
-    /// needn't be the width it placed the text at. Afterwards the text has to be laid out at its
-    /// frame's width again, or it wraps narrower or wider than its frame.
+    /// SwiftUI measures text at widths it needn't place the text at. Afterwards the text has to be
+    /// laid out at its frame's width again, or it wraps narrower or wider than its frame.
     @MainActor
     func testMeasuringMarkdownTextAtAnotherWidthLeavesItLaidOutAtItsFrame() throws {
         let textView = MarkdownSelectableTextView(frame: .zero)
@@ -788,13 +787,31 @@ final class TranscriptReloadTests: XCTestCase {
         let container = try XCTUnwrap(textView.textContainer)
         let layoutManager = try XCTUnwrap(textView.layoutManager)
         for width: CGFloat in [450, 900] {
-            textView.preferredMaxLayoutWidth = width
-            XCTAssertNotEqual(textView.intrinsicContentSize.height, placed.height)
+            XCTAssertNotEqual(textView.measuredSize(forWidth: width).height, placed.height)
             XCTAssertEqual(textView.frame.size, placed, "Measuring at \(width) pt should leave the frame as it was placed")
             layoutManager.ensureLayout(for: container)
             XCTAssertEqual(container.size.width, placed.width, "Measuring at \(width) pt should leave the text laid out at its frame's width")
             XCTAssertEqual(layoutManager.usedRect(for: container).height, placed.height, accuracy: 0.5)
         }
+    }
+
+    /// AppKit sizes the text from its intrinsic size whenever it lays the text out itself, as it does
+    /// to build the text's context menu. That size has to be for the width the text is placed at:
+    /// SwiftUI's last measurement of the full-width transcript is at the transcript's minimum width.
+    @MainActor
+    func testIntrinsicSizeIsForTheWidthTheTextIsPlacedAt() {
+        let textView = MarkdownSelectableTextView(frame: .zero)
+        textView.attributedText = NSAttributedString(
+            string: String(repeating: "A sentence that wraps over several lines at each of these widths. ", count: 30)
+        )
+        textView.preferredMaxLayoutWidth = 850
+        textView.setFrameSize(textView.intrinsicContentSize)
+        let placed = textView.frame.size
+        textView.preferredMaxLayoutWidth = 370
+        XCTAssertEqual(
+            textView.intrinsicContentSize.height, placed.height,
+            "Measured at 370 pt after being placed at 850 pt"
+        )
     }
 
     /// A long question in the full-width transcript was cut off part-way through. Its text was

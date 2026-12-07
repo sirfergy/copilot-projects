@@ -18,6 +18,8 @@ struct RecentlyClosedSession: Equatable, Sendable {
     var cwd: String
     var hostId: String?
     var pullRequestKeys: [String]?
+    var pullRequestsAreSet = false
+    var answersChildQuestions: Bool
     var parentSessionId: String?
     var copilotSessionId: String?
     var startingPrompt: String? = nil
@@ -81,14 +83,41 @@ final class AppModel: ObservableObject {
     private var defaultViewAppliedSessions: Set<String> = []
     @Published private(set) var recentlyClosedSessions: [RecentlyClosedSession] = [] { didSet { syncMenuState() } }
     @Published private(set) var hostHealth: [RemoteHostHealth] = []
+    /// When the pass that measured `hostHealth` began: the model's creation until one has. `hostHealth` is assigned
+    /// only when it changes, so this is the only record of how old a measurement is, which `list-hosts --json` prints.
+    private(set) var hostHealthMeasuredAt = Date()
     let menuState = WorkspaceMenuState()
     var requestMainWindow: (() -> Void)?
 
     var controllers: [String: TerminalController] = [:]
     var parkingRuntime = ParkingRuntime()
+    /// Sessions a scripted close is asking whether their Copilot is idle. Input sent
+    /// to them through the app is refused meanwhile, as it is during a park.
+    var sessionsAskedBeforeClose: Set<String> = []
     /// When the gateway last asked about each session a remote client has open.
     var remoteOpenSessions: [String: (first: Date, last: Date)] = [:]
+    /// No round of timed parking starts before this. It is far in the future while one runs.
+    var nextTimedParkRound = Date().addingTimeInterval(SessionParking.timedRoundInterval)
+    /// What GitHub last said of the sessions' pull requests, by the key as a session holds it. One it has not
+    /// answered for is absent. Not saved: all are absent until the first read after a launch.
+    @Published var pullRequestStates: [String: LinkedPullRequestState] = [:]
+    /// Reads them. Nil until tracking starts, so a model that scans only when a test tells it to asks GitHub
+    /// nothing.
+    var pullRequestStateReader: LinkedPullRequestStates?
+    /// The app does not look for pull requests to ask GitHub about before this. It is far in the future while
+    /// a read runs.
+    var nextPullRequestStateRead = Date.distantPast
+    /// When the last read of them began that left none unreached. Nil before the first. Not saved.
+    var pullRequestStatesReadAt: Date?
+    /// The pull requests a session began to watch since the read that runs began. That read does not store
+    /// its answer for them: it can be older than what the session was told.
+    var pullRequestKeysWatchedSinceRead: Set<String> = []
+    /// How many times each session ended its watch with `--off`. A `watch-pull-requests` that asked GitHub
+    /// meanwhile stores nothing: it would bring back what the session ended. Not saved.
+    var pullRequestWatchesEnded: [String: Int] = [:]
     var sessionPromptComposers: [String: DesktopSessionPromptComposer] = [:]
+    /// Opens Find Session. Set by the workspace's input controller, which presents it.
+    var presentSessionFinder: @MainActor () -> Void = {}
     var sessionWorkingModels: [String: TranscriptWorkingModel] = [:]
     var localQuestionOperations: [String: (operation: CLIOperationRequest, fingerprint: String?)] = [:]
     private var selectedTranscriptController: TranscriptController? {
@@ -181,14 +210,28 @@ final class AppModel: ObservableObject {
                 return .failure("new-copilot-session requires a project, request id, and prompt",
                                 code: "bad-request")
             }
-            return Self.controlResponse(for: self.createLocalCopilotSession(
+            let outcome = self.createLocalCopilotSession(
                 requestId: requestId,
                 projectId: projectId,
                 title: request.title ?? "Copilot",
                 prompt: prompt,
                 hostId: request.hostId,
-                parentSessionId: request.parentSessionId
-            ))
+                parentSessionId: request.parentSessionId,
+                model: request.model.map {
+                    RemoteModelSelection(
+                        modelId: $0, reasoningEffort: request.reasoningEffort, contextTier: request.contextTier)
+                },
+                promptTemplate: request.promptTemplate,
+                autopilot: request.autopilot == true,
+                workingDirectory: request.cwd
+            )
+            // A template that cannot be used is refused as any bad request is; the store says why.
+            if outcome == .badRequest, SessionInputValidation.isValidPrompt(prompt), let name = request.promptTemplate,
+               case .failure(let refusal) = PromptTemplates.prompt(
+                   named: name, goal: prompt, in: PromptTemplates.load(from: self.defaults)) {
+                return .failure(refusal.message, code: "bad-request")
+            }
+            return Self.controlResponse(for: outcome)
         },
         closeSession: { [unowned self] request in
             Self.controlResponse(for: self.closeAutomationSession(
@@ -231,7 +274,9 @@ final class AppModel: ObservableObject {
                                 code: "bad-request")
             }
             return self.resumePullRequestsSession(
-                requestId: requestId, projectId: projectId, copilotSessionId: copilotSessionId
+                requestId: requestId, projectId: projectId, copilotSessionId: copilotSessionId,
+                selectOnMac: request.keepSelection != true
+                    || self.project(projectId)?.sessions.isEmpty != false
             )
         },
         reviewPullRequest: { [unowned self] request in
@@ -265,7 +310,8 @@ final class AppModel: ObservableObject {
                 projectId: request.projectId,
                 sessionId: sessionId,
                 prompt: prompt,
-                mode: request.promptMode ?? .enqueue
+                mode: request.promptMode ?? .enqueue,
+                senderSessionId: request.senderSessionId
             )
         },
         setParentSession: { [unowned self] request in
@@ -286,6 +332,8 @@ final class AppModel: ObservableObject {
             )
         },
         listHosts: { [unowned self] in self.renderHosts() },
+        listHostsJSON: { [unowned self] in self.listHostsJSON() },
+        listStatusJSON: { [unowned self] in self.listStatusJSON() },
         setDefaultHost: { [unowned self] request in
             guard let pid = self.resolveProject(request) else { return .failure("no project") }
             guard self.projectIndex(pid) != nil else {
@@ -298,6 +346,45 @@ final class AppModel: ObservableObject {
             let resolved = rawHost.flatMap { self.resolvedRemoteHost(hostId: $0) }
             self.setProjectDefaultHost(pid, hostId: resolved?.id)
             return .success(resolved?.id ?? RemoteHostInfo.localId)
+        },
+        sessionHost: { [unowned self] request in
+            guard let sid = request.sessionId, let loc = self.locateIndex(sid) else {
+                return .failure("no target session")
+            }
+            let project = self.projects[loc.p]
+            // The host its terminal is launched on: a session keeps it when its project's default changes.
+            let host = self.placement(of: project.sessions[loc.s], in: self.availableHosts).host
+            let saved = self.effectiveHostId(forProjectId: project.id)
+            return .success("host: \(host)\nproject-default-host: \(self.resolvedRemoteHost(hostId: saved)?.id ?? saved)")
+        },
+        setPullRequests: { [unowned self] request in
+            guard let loc = request.sessionId.flatMap(self.locateIndex) else { return .failure("no target session") }
+            guard let named = Self.pullRequestKeys(named: request.text) else {
+                return .failure("set-pull-requests takes pull request URLs or owner/repo#N", code: "bad-request")
+            }
+            // `--add` keeps what the session shows now, whether it was set or collected.
+            let held = request.action == "add" ? self.projects[loc.p].sessions[loc.s].effectivePullRequestKeys : []
+            let keys = Session.canonicalPullRequestKeys(held + named) ?? []
+            guard keys.count <= Session.pullRequestLimit else {
+                return .failure("a session has at most \(Session.pullRequestLimit) pull requests", code: "bad-request")
+            }
+            self.projects[loc.p].sessions[loc.s].pullRequestKeys = keys.isEmpty ? nil : keys
+            // Keys an earlier launch hid would come back at a later one.
+            self.projects[loc.p].sessions[loc.s].pendingLedgerPullRequestKeys = nil
+            self.projects[loc.p].sessions[loc.s].pullRequestsAreSet = true
+            self.save()
+            return .success(keys.joined(separator: "\n"))
+        },
+        askUser: { [unowned self] request in
+            guard let sessionId = request.sessionId, self.locateIndex(sessionId) != nil else { return .failure("no target session") }
+            // One line of at most 200 characters, whatever was sent: a control character is a blank too.
+            let line = request.action == "clear" ? nil : String((request.text ?? "")
+                .split { $0.isWhitespace || $0.unicodeScalars.contains { $0.properties.generalCategory == .control } }
+                .joined(separator: " ").prefix(200))
+                .trimmingCharacters(in: .whitespaces)
+            guard line?.isEmpty != true else { return .failure("ask-user takes one line, or --clear", code: "bad-request") }
+            self.setAsk(line, sessionId: sessionId)
+            return .success(line)
         },
         screenshot: { _ in
             .failure("screenshot must be handled by the control server")
@@ -321,9 +408,15 @@ final class AppModel: ObservableObject {
         let createdAt: Date
     }
     var sentPullRequestsPrompts: [UUID: SentPullRequestsPrompt] = [:]
-    /// The Copilot session each captured launch resumes, by tab. Launches are
-    /// captured only when `remoteSessionLauncher` is set, in tests.
+    /// The prompts for a child's question, by request id, whose parent a status pass has seen in a foreground
+    /// turn with the prompt applied. Not saved.
+    var questionsSeenInTurn: Set<UUID> = []
+    /// The Copilot session each captured launch resumes, the model each starts
+    /// with, and the tabs started in autopilot. Launches are captured only when
+    /// `remoteSessionLauncher` is set, in tests.
     private(set) var capturedResumeLaunches: [String: String] = [:]
+    private(set) var capturedLaunchModels: [String: RemoteModelSelection] = [:]
+    private(set) var capturedAutopilotLaunches: Set<String> = []
     var stateLoadFailure: String?
     var didFailToLoadWorkspaceState = false
     /// Only a cleanly loaded state file lists every tab that may still own files;
@@ -427,7 +520,9 @@ final class AppModel: ObservableObject {
     var backgroundAgentsSuppressed: Set<String> = []
     /// True from launch until the first snapshot scan is applied. A prompt already
     /// pending then counts as alerted: the app is relaunched at every install, and
-    /// at the Nov 12 14:55 PT install five sessions were waiting on a question.
+    /// at the Nov 12 14:55 PT install five sessions were waiting on a question. A
+    /// question that scan leaves with the session's parent is the exception: it
+    /// alerts at a later scan, once the parent no longer has it.
     var launchScanPending = false
     var completionPending: Set<String> = []
     var completionSummaryContexts: [String: CompletionSummaryContext] = [:]
@@ -453,7 +548,7 @@ final class AppModel: ObservableObject {
     var elicitationNotificationTokens: [String: UUID] = [:]
     /// Question alerts that may still be showing, per session, so they can be
     /// withdrawn once their question is answered anywhere.
-    private var questionNotifications: [String: [PostedQuestionNotification]] = [:]
+    private(set) var questionNotifications: [String: [PostedQuestionNotification]] = [:]
     var budgetNotificationKeys: [String: String] = [:]
     private let isAppActive: @MainActor () -> Bool
     let agentActivityDirectory: URL
@@ -486,6 +581,9 @@ final class AppModel: ObservableObject {
     /// unavailable/invalid outcomes without touching the real filesystem.
     let remoteCopilotExecutable: () -> String?
     let remoteWrapperExecutable: () -> String?
+    /// The model a new Copilot session starts on when its launch names none; see
+    /// `CopilotSessionStore.savedModel(environment:)`.
+    let savedCopilotModel: () -> RemoteModelSelection?
     let remoteReposDirectory: () -> String?
     let remoteSessionBackendAvailable: () -> Bool
     let availableHostsProvider: () -> [RemoteHostInfo]
@@ -550,6 +648,7 @@ final class AppModel: ObservableObject {
             ((String) -> RemoteElicitationTerminalTarget?)? = nil,
         remoteCopilotExecutable: @escaping () -> String? = { Paths.copilotExecutable },
         remoteWrapperExecutable: @escaping () -> String? = { Paths.remoteCopilotWrapperExecutable },
+        savedCopilotModel: @escaping () -> RemoteModelSelection? = { CopilotSessionStore().savedModel() },
         remoteReposDirectory: @escaping () -> String? = { Paths.reposDirectory },
         remoteSessionBackendAvailable: @escaping () -> Bool = {
             Paths.dtachExecutable != nil
@@ -611,6 +710,7 @@ final class AppModel: ObservableObject {
         self.remoteElicitationTarget = remoteElicitationTarget
         self.remoteCopilotExecutable = remoteCopilotExecutable
         self.remoteWrapperExecutable = remoteWrapperExecutable
+        self.savedCopilotModel = savedCopilotModel
         self.remoteReposDirectory = remoteReposDirectory
         self.remoteSessionBackendAvailable = remoteSessionBackendAvailable
         self.availableHostsProvider = availableHostsProvider ?? {
@@ -689,6 +789,22 @@ final class AppModel: ObservableObject {
         let server = ControlServer(socketPath: socketPath, waiting: { [weak self] req in
             if req.command == "queued-prompts" {
                 return { [weak self] in await self?.queuedPromptsCommand(req) ?? .failure("app shutting down") }
+            }
+            if ["questions", "answer-question", "answer-child-questions"].contains(req.command) {
+                return { [weak self] in await self?.questionCommand(req) ?? .failure("app shutting down") }
+            }
+            if req.command == "close-session" {
+                // Taken here, so a wait for the main actor counts against it too.
+                let deadline = Date().addingTimeInterval(ControlClient.closeSessionTimeout - 5)
+                return { [weak self] in
+                    await self?.closeSessionCommand(req, before: deadline) ?? .failure("app shutting down")
+                }
+            }
+            if req.command == "watch-pull-requests" {
+                return { [weak self] in await self?.watchPullRequestsCommand(req) ?? .failure("app shutting down") }
+            }
+            if req.command == "list-session-models" || req.command == "set-session-model" {
+                return { [weak self] in await self?.sessionModelCommand(req) ?? .failure("app shutting down") }
             }
             guard req.command == "park-session" || req.command == "unpark-session" else { return nil }
             return { [weak self] in await self?.parkingCommand(req) ?? .failure("app shutting down") }
@@ -987,6 +1103,8 @@ final class AppModel: ObservableObject {
         resumeRecordedSession: Bool = true,
         copilotExecutable: String? = nil,
         launchCopilotInitialPrompt: String? = nil,
+        launchCopilotModel: RemoteModelSelection? = nil,
+        launchCopilotAutopilot: Bool = false,
         resumeCopilotSessionId: String? = nil
     ) -> TerminalController? {
         if let c = controllers[sessionId] { return c }
@@ -1015,6 +1133,8 @@ final class AppModel: ObservableObject {
                 ?? ((recordedCopilot?.isEmpty == false) ? recordedCopilot : nil),
             launchCopilotExecutable: copilotExecutable,
             launchCopilotInitialPrompt: launchCopilotInitialPrompt,
+            launchCopilotModel: launchCopilotModel ?? (copilotExecutable == nil ? nil : savedCopilotModel()),
+            launchCopilotAutopilot: launchCopilotAutopilot,
             remoteHost: resolvedRemoteHost(for: session),
             remoteWrapperExecutable: remoteWrapperExecutable(),
             kittyImageDiskStore: kittyImageDiskStore
@@ -1120,11 +1240,23 @@ final class AppModel: ObservableObject {
         syncMenuState(includeRuntimeAttention: true)
     }
 
+    /// True while the menu bar is open. A publish then rebuilds every menu and closes
+    /// the open submenu, so what was judged as it opened stands until it closes.
+    private var mainMenuIsOpen = false
+
+    /// The menu bar opened or closed. Either way its values are judged now.
+    func mainMenuTracking(_ tracking: Bool) {
+        mainMenuIsOpen = false
+        syncMenuState(reloadSSHHosts: true, includeRuntimeAttention: true)
+        mainMenuIsOpen = tracking
+    }
+
     func syncMenuState(reloadSSHHosts: Bool = false, includeRuntimeAttention: Bool = false) {
         guard projectPublicationBatchDepth == 0 else {
             workingModelsSyncNeeded = true
             return
         }
+        guard !mainMenuIsOpen else { return }
         var next = menuState.snapshot
         if reloadSSHHosts {
             let config = SSHHostCatalog.loadConfiguration(statePath: stateRepository.path)
@@ -1460,13 +1592,16 @@ final class AppModel: ObservableObject {
                 }
                 let composer = CopilotPromptComposer(
                     availableHosts: hosts,
-                    selectedHostId: initialHostId
+                    selectedHostId: initialHostId,
+                    promptTemplates: PromptTemplates.load(from: defaults)
                 )
                 let outcome = composer.run { prompt in
                     try self.addCopilotSession(
                         toProjectId: pid,
                         initialPrompt: prompt,
-                        hostId: composer.selectedHostId
+                        hostId: composer.selectedHostId,
+                        promptTemplate: composer.selectedPromptTemplate?.name,
+                        autopilot: composer.startsInAutopilot
                     )
                 }
                 if outcome == .newTerminal, !isTerminating {
@@ -1498,7 +1633,9 @@ final class AppModel: ObservableObject {
     func addCopilotSession(
         toProjectId pid: String,
         initialPrompt: String? = nil,
-        hostId: String? = nil
+        hostId: String? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false
     ) throws -> String {
         // Revalidate after the composer: its modal run loop permits project changes.
         let executable = try copilotSessionExecutable(toProjectId: pid, hostId: hostId)
@@ -1522,6 +1659,13 @@ final class AppModel: ObservableObject {
         let prompt = initialPrompt?
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+        // The session shows the prompt it was given; its template goes to Copilot with it.
+        var launchPrompt = prompt
+        if let promptTemplate, let prompt {
+            launchPrompt = try PromptTemplates.prompt(
+                named: promptTemplate, goal: prompt, in: PromptTemplates.load(from: defaults)
+            ).get()
+        }
         let sessionHostId = resolvedHost.isLocal ? nil : resolvedHost.id
         let session = Session(
             title: "Copilot",
@@ -1534,7 +1678,7 @@ final class AppModel: ObservableObject {
         projects[pi].selectedSessionId = session.id
         // No modal or suspension between appending and creating the launch controller:
         // a view update must not lazily create a plain shell for this tab.
-        launchSession(session.id, executable: executable, initialPrompt: prompt)
+        launchSession(session.id, executable: executable, initialPrompt: launchPrompt, autopilot: autopilot)
         if remoteSessionLauncher == nil, controllers[session.id]?.terminalView.process?.running != true {
             controllers[session.id] = nil
             projects[pi].sessions.removeAll { $0.id == session.id }
@@ -1837,17 +1981,23 @@ final class AppModel: ObservableObject {
         executable: String?,
         initialPrompt: String?,
         resumeRecordedSession: Bool = true,
-        resumeCopilotSessionId: String? = nil
+        resumeCopilotSessionId: String? = nil,
+        model: RemoteModelSelection? = nil,
+        autopilot: Bool = false
     ) {
         if let remoteSessionLauncher {
             remoteSessionLauncher(sessionId, executable, initialPrompt)
             if let resumeCopilotSessionId { capturedResumeLaunches[sessionId] = resumeCopilotSessionId }
+            if let model { capturedLaunchModels[sessionId] = model }
+            if autopilot { capturedAutopilotLaunches.insert(sessionId) }
         } else {
             controller(
                 for: sessionId,
                 resumeRecordedSession: resumeRecordedSession,
                 copilotExecutable: executable,
                 launchCopilotInitialPrompt: initialPrompt,
+                launchCopilotModel: model,
+                launchCopilotAutopilot: autopilot,
                 resumeCopilotSessionId: resumeCopilotSessionId
             )
         }
@@ -1871,6 +2021,28 @@ final class AppModel: ObservableObject {
             return
         }
         updated.save(to: defaults)
+    }
+
+    /// Edits the prompt template named `name`, or adds one when it is nil.
+    func editPromptTemplateInteractive(
+        named name: String?,
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    ) {
+        var templates = PromptTemplates.load(from: defaults)
+        let index = templates.firstIndex { $0.name == name }
+        guard name == nil || index != nil else { return }
+        let outcome = PromptTemplateEditor.runModal(
+            editing: index.map { templates[$0] },
+            problem: { PromptTemplates.problem(saving: $0, replacing: name, in: templates) },
+            present: present
+        )
+        switch (outcome, index) {
+        case (.saved(let template), let index?): templates[index] = template
+        case (.saved(let template), nil): templates.append(template)
+        case (.deleted, let index?): templates.remove(at: index)
+        default: return
+        }
+        PromptTemplates.save(templates, to: defaults)
     }
 
     func presentAlert(title: String, message: String) {
@@ -2091,6 +2263,8 @@ final class AppModel: ObservableObject {
             cwd: session.cwd,
             hostId: session.hostId,
             pullRequestKeys: session.pullRequestKeys,
+            pullRequestsAreSet: session.pullRequestsAreSet,
+            answersChildQuestions: session.answersChildQuestions,
             parentSessionId: session.parentSessionId,
             copilotSessionId: resolvedCopilotSessionId(for: session),
             startingPrompt: resolvedStartingPrompt
@@ -2179,7 +2353,7 @@ final class AppModel: ObservableObject {
         let validParentId = entry.parentSessionId.flatMap { parentId in
             projects[pi].sessions.contains(where: { $0.id == parentId && $0.parentSessionId == nil }) ? parentId : nil
         }
-        let session = Session(
+        var session = Session(
             id: UUID().uuidString,
             title: entry.title,
             cwd: entry.cwd,
@@ -2195,6 +2369,8 @@ final class AppModel: ObservableObject {
             parentSessionId: validParentId,
             startingPrompt: entry.startingPrompt
         )
+        session.pullRequestsAreSet = entry.pullRequestsAreSet
+        session.answersChildQuestions = entry.answersChildQuestions
         let previousSessionId = globalSelectedSessionId
         let insertIndex = min(max(0, entry.sessionIndex), projects[pi].sessions.count)
         projects[pi].sessions.insert(session, at: insertIndex)
@@ -2464,7 +2640,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealth() {
+    func refreshHostHealth(now: Date = Date()) {
         guard !isTerminating else { return }
         if let sessionMemoryProvider {
             applySessionMemoryUsage(sessionMemoryProvider())
@@ -2474,10 +2650,7 @@ final class AppModel: ObservableObject {
             hostHealthRefreshQueued = false
             hostHealthRefreshTask?.cancel()
             hostHealthRefreshTask = nil
-            let next = hostHealthProvider()
-            if hostHealth != next {
-                hostHealth = next
-            }
+            takeHostHealth(hostHealthProvider(), measuredAt: now)
             return
         }
         guard hostHealthRefreshTask == nil else {
@@ -2515,9 +2688,7 @@ final class AppModel: ObservableObject {
                   self.hostHealthGeneration == generation else {
                 return
             }
-            if self.hostHealth != sampled {
-                self.hostHealth = sampled
-            }
+            self.takeHostHealth(sampled, measuredAt: now)
             if let sampledMemory, self.sessionMemoryProvider == nil {
                 let localSessionIds = Set(self.projects.flatMap(\.sessions)
                     .filter { self.resolvedRemoteHost(for: $0) == nil }
@@ -2533,9 +2704,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHostHealthNow() async {
+    /// Takes what the pass that began at `measuredAt` measured: the time moves when the measurement is the same.
+    private func takeHostHealth(_ measured: [RemoteHostHealth], measuredAt: Date) {
+        if hostHealth != measured { hostHealth = measured }
+        hostHealthMeasuredAt = measuredAt
+    }
+
+    func refreshHostHealthNow(now: Date = Date()) async {
         guard !isTerminating else { return }
-        refreshHostHealth()
+        refreshHostHealth(now: now)
         while let task = hostHealthRefreshTask {
             await task.value
         }
@@ -2554,6 +2731,8 @@ final class AppModel: ObservableObject {
     var totalReady: Int {
         projects.reduce(0) { $0 + $1.sessions.filter { $0.finishedUnseen }.count }
     }
+
+    var totalAsks: Int { projects.reduce(0) { $0 + $1.askingCount } }
 
     var hasAttentionSessions: Bool {
         projects.contains { $0.sessions.contains { $0.attention != nil } }
@@ -3012,6 +3191,15 @@ final class AppModel: ObservableObject {
         )
     }
 
+    /// Sets, replaces or clears the line a session asks the user with `ask-user`. A line that
+    /// was not standing alerts as `notify` does; the same line again, or a clear, posts nothing.
+    func setAsk(_ line: String?, sessionId: String) {
+        guard let loc = locateIndex(sessionId), projects[loc.p].sessions[loc.s].ask != line else { return }
+        projects[loc.p].sessions[loc.s].ask = line
+        save()
+        if let line { postNotification(projectId: projects[loc.p].id, sessionId: sessionId, title: "Asks you", body: line) }
+    }
+
     /// Posts a permission alert once the prompt has stayed up for the delay: one
     /// that is approved automatically comes and goes within it.
     func schedulePermissionNotification(sessionId: String) {
@@ -3025,8 +3213,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The session stopped waiting, so neither a permission nor a question
-    /// alert scheduled for that wait may still post.
+    /// The session no longer asks the user, because it stopped waiting or its parent
+    /// has all it waits on, so neither a permission nor a question alert scheduled
+    /// for that ask may still post.
     func cancelWaitingNotifications(sessionId: String) {
         permissionNotificationTokens[sessionId] = nil
         elicitationNotificationTokens[sessionId] = nil
@@ -3046,9 +3235,9 @@ final class AppModel: ObservableObject {
         guard session.status == .waiting, let snapshot = ownedActivity(session) else { return }
         guard snapshot.pendingPermissionRequestIds?.isEmpty == false else {
             // The wait goes on with a question that no scan saw it start with, so
-            // this is the question's alert.
-            if snapshot.trackedUserInputs?.isEmpty == false
-                || snapshot.trackedElicitations?.isEmpty == false {
+            // this is the question's alert: unless the session's parent has every
+            // question it lists.
+            if !snapshot.asksOnly(session.parentHeldForms) {
                 scheduleElicitationNotification(sessionId: sessionId)
             }
             return
@@ -3273,13 +3462,13 @@ final class AppModel: ObservableObject {
         focusSelectedSession(replacing: previousSessionId)
     }
 
-    /// Mark a session read on behalf of a remote client that is now viewing it (iOS
-    /// session screen on-screen), or from the Mac's "Mark as Read". Clears the same
+    /// Mark a session read on behalf of a remote client that is now viewing it (its
+    /// session screen is on-screen), or from the Mac's "Mark as Read". Clears the same
     /// flags local focus does — `hasUnread` and a manual `markedUnread` (mirrored to
-    /// remotes as `unread`) and the Mac-local `finishedUnseen` dot — so a read on the
-    /// phone clears the indicator everywhere via the workspace-snapshot diff.
+    /// remotes as `unread`) and the Mac-local `finishedUnseen` dot — so a read on a
+    /// remote client clears the indicator everywhere via the workspace-snapshot diff.
     /// Unlike `focus`, it does NOT change the Mac's selection or activate the app: a
-    /// phone read must not yank the desktop UI. Only `markedUnread` is persisted, so
+    /// remote read must not yank the desktop UI. Only `markedUnread` is persisted, so
     /// that's the only change that needs a `save()`.
     /// A remote client passes the `unreadMarker` of the snapshot it was showing. If
     /// something has made the session unread since, the read is for an earlier
@@ -3540,7 +3729,8 @@ final class AppModel: ObservableObject {
         var lines: [String] = []
         for p in projects {
             for s in p.sessions {
-                let extra = s.parked.map { " — \($0.label)" } ?? ""
+                let asks = s.ask.map { "\(s.parked == nil ? "Asks" : "; asks") you: \($0)" } ?? ""
+                let extra = s.parked == nil && s.ask == nil ? "" : " — \(s.parked?.label ?? "")\(asks)"
                 let unread = s.isUnread ? " [unread]" : ""
                 lines.append("\(p.name)/\(s.title)  \(s.status.rawValue)\(unread)\(extra)  \(s.id)")
             }

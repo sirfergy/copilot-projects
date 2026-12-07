@@ -55,6 +55,8 @@ struct AgentActivitySnapshot: Codable, Equatable {
     /// default) so older heartbeats without it still decode and so a session that
     /// hasn't reported its catalog yet simply exposes no picker.
     var availableModels: [TrackedAvailableModel]? = nil
+    /// Copilot's agent mode, in its own word: `interactive`, `plan` or `autopilot`.
+    var mode: String? = nil
     /// The SDK session currently attached to this tab. Receipt-capable trackers
     /// publish this with `conversationEpoch` so host handoffs can bind to both.
     var copilotSessionId: String? = nil
@@ -126,6 +128,12 @@ struct AgentActivitySnapshot: Codable, Equatable {
             return .unknown
         }
         return processing ? .working : .idle
+    }
+
+    /// When the earliest question or form the snapshot lists was asked, by the time Copilot's event carries.
+    var oldestQuestionAskedAt: Date? {
+        ((trackedUserInputs ?? []).map(\.requestedAt) + (trackedElicitations ?? []).map(\.requestedAt))
+            .compactMap(AgentTimestamp.parse).min()
     }
 
     var hasPendingInput: Bool {
@@ -312,6 +320,8 @@ struct TrackedElicitation: Codable, Equatable, Identifiable {
     var elicitationSource: String?
     var requestedAt: String
     var agentId: String?
+    /// The tool call the request names, as a question Copilot asks with its question tool does.
+    var toolCallId: String?
 
     var id: String { requestId }
 

@@ -96,6 +96,18 @@ private struct SetModelRequestFile: Codable {
     let contextTier: String?
 }
 
+private extension AgentActivitySnapshot {
+    /// Whether the session's own catalog lets `selection` be switched to: a model it
+    /// lists and has not disabled, with an effort and a context size that model offers.
+    func offers(_ selection: RemoteModelSelection) -> Bool {
+        guard let target = availableModels?.first(where: { $0.id == selection.modelId }),
+              target.disabled != true,
+              selection.reasoningEffort.map({ target.supportedReasoningEfforts?.contains($0) == true }) ?? true
+        else { return false }
+        return selection.contextTier != "long_context" || target.longContextAvailable != false
+    }
+}
+
 struct RemoteElicitationTerminalTarget {
     let isAtLiveBottom: Bool
     let screen: RemoteTerminalScreen?
@@ -153,7 +165,7 @@ public enum RemoteSessionCloseResult: Equatable, Sendable {
 
 /// Outcome of `close-session`, mapped onto the CLI's stable response codes.
 public enum AutomationSessionCloseResult: Equatable, Sendable {
-    case closed, gone, conflict, busy, unavailable
+    case closed, gone, conflict, busy, asks, unavailable
 }
 
 extension AppModel {
@@ -248,14 +260,17 @@ extension AppModel {
             kind: kind,
             title: kind == .terminal ? "shell" : "Copilot",
             initialPrompt: prompt,
+            promptTemplate: request.promptTemplate,
+            autopilot: request.autopilot == true,
             now: now
         )
     }
 
     /// Local automation (control socket): a Copilot session with a starting prompt
-    /// and caller-chosen title. Shares the remote creation ledger, so a retried
-    /// request id returns `.existing`, `.conflict`, or `.gone` instead of launching
-    /// a second session.
+    /// and caller-chosen title, started with `model` when one is named, after the
+    /// prompt template `promptTemplate` when one is named, and in autopilot when
+    /// asked. Shares the remote creation ledger, so a retried request id returns
+    /// `.existing`, `.conflict`, or `.gone` instead of launching a second session.
     func createLocalCopilotSession(
         requestId: UUID,
         projectId: String,
@@ -263,6 +278,10 @@ extension AppModel {
         prompt: String,
         hostId: String? = nil,
         parentSessionId: String? = nil,
+        model: RemoteModelSelection? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false,
+        workingDirectory: String? = nil,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,6 +305,10 @@ extension AppModel {
             title: title,
             initialPrompt: prompt,
             parentSessionId: parentSessionId,
+            model: model,
+            promptTemplate: promptTemplate,
+            autopilot: autopilot,
+            workingDirectory: workingDirectory,
             now: now
         )
     }
@@ -369,6 +392,10 @@ extension AppModel {
         fingerprintOverride: String? = nil,
         pullRequestKeys: [String]? = nil,
         parentSessionId: String? = nil,
+        model: RemoteModelSelection? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool = false,
+        workingDirectory: String? = nil,
         now: Date
     ) -> RemoteSessionCreationOutcome {
         // A failed startup load leaves the in-memory workspace empty, so neither
@@ -388,7 +415,11 @@ extension AppModel {
             // is a user setting and can change between a client's retries.
             initialPrompt: request.pullRequestURL == nil ? initialPrompt : nil,
             pullRequestURL: request.pullRequestURL,
-            hostId: normalizedRequestedHostId
+            hostId: normalizedRequestedHostId,
+            model: model,
+            promptTemplate: promptTemplate,
+            autopilot: autopilot,
+            workingDirectory: workingDirectory
         )
         let creationRecord: SessionCreationRecord?
         do {
@@ -470,6 +501,15 @@ extension AppModel {
         ) else {
             return .unavailable
         }
+        // Looked up here, as the host is: a request that already made its session
+        // is answered above, whatever has become of its template since.
+        var launchPrompt = initialPrompt
+        if let promptTemplate {
+            guard let initialPrompt, case .success(let prompt) = PromptTemplates.prompt(
+                named: promptTemplate, goal: initialPrompt, in: PromptTemplates.load(from: defaults)
+            ) else { return .badRequest }
+            launchPrompt = prompt
+        }
         if isPlainCreate,
            FileManager.default.fileExists(atPath: Paths.dtachSocketPath(sessionId: sessionId))
                || resumeMarkerValue(sessionId: sessionId, suffix: "copilot-session") != nil
@@ -501,7 +541,17 @@ extension AppModel {
         let cwd: String
         switch placement {
         case .remote:
-            if resolvedHost.isLocal {
+            if let workingDirectory {
+                // A named directory is used on the session's host, or the request fails.
+                var isDirectory: ObjCBool = false
+                guard workingDirectory.hasPrefix("/"),
+                      !resolvedHost.isLocal
+                        || (FileManager.default.fileExists(atPath: workingDirectory, isDirectory: &isDirectory)
+                            && isDirectory.boolValue && access(workingDirectory, X_OK) == 0) else {
+                    return .invalid
+                }
+                cwd = workingDirectory
+            } else if resolvedHost.isLocal {
                 guard let repos = remoteReposDirectory() else { return .invalid }
                 cwd = repos
             } else if let folder = resolvedHost.defaultCwd {
@@ -559,11 +609,14 @@ extension AppModel {
             projects[pi].selectedSessionId = sessionId
         }
 
+        // The session shows the prompt it was given; its template goes to Copilot with it.
         launchSession(
             sessionId,
             executable: copilotExecutable,
-            initialPrompt: initialPrompt,
-            resumeRecordedSession: isPlainCreate
+            initialPrompt: launchPrompt,
+            resumeRecordedSession: isPlainCreate,
+            model: model,
+            autopilot: autopilot
         )
         // Like Start Session in the app, never keep a tab whose terminal didn't
         // start; nothing is recorded, so nothing was created.
@@ -657,14 +710,14 @@ extension AppModel {
         return .reopened(projectId: projects[loc.p].id, sessionId: reopenedSessionId)
     }
 
-    /// Scripted ending (`close-session`). Unlike the remote path, no person confirmed
-    /// the close, so it refuses a session that has reported work or is the selected
-    /// tab of the selected project (what the window shows, even while another app is
-    /// in front). `projectId` refuses a session the user has since moved elsewhere.
-    func closeAutomationSession(
-        sessionId: String,
-        projectId: String?
-    ) -> AutomationSessionCloseResult {
+    /// Why a scripted ending (`close-session`) leaves a session alone, or nil for one
+    /// it may end. Unlike the remote path, no person confirmed the close, so it refuses
+    /// a session that has reported work, one a park is still asking Copilot about (a
+    /// parking record with no process yet), or the selected tab of the selected project
+    /// (what the window shows, even while another app is in front). `projectId` refuses
+    /// a session the user has since moved elsewhere. A session whose line to the user
+    /// (`ask-user`) stands is left alone too: ending it would drop the line.
+    func automationCloseRefusal(sessionId: String, projectId: String?) -> AutomationSessionCloseResult? {
         // A failed startup load leaves the in-memory workspace empty, so an absent
         // session is not evidence that it ended.
         guard !isTerminating, !didFailToLoadWorkspaceState, stateLoadFailure == nil else {
@@ -674,10 +727,49 @@ extension AppModel {
         let project = projects[location.p]
         if let projectId, project.id != projectId { return .conflict }
         if project.sessions[location.s].requiresEndConfirmation
+            || project.sessions[location.s].parked.map({ $0.state == .parking && $0.processes.isEmpty }) == true
             || (selectedProjectId == project.id && project.selectedSessionId == sessionId) {
             return .busy
         }
-        return destroySession(projectId: project.id, sessionId: sessionId) ? .closed : .unavailable
+        return project.sessions[location.s].ask == nil ? nil : .asks
+    }
+
+    func closeAutomationSession(
+        sessionId: String,
+        projectId: String?
+    ) -> AutomationSessionCloseResult {
+        if let refusal = automationCloseRefusal(sessionId: sessionId, projectId: projectId) { return refusal }
+        return closeRemoteSession(sessionId: sessionId) == .closed ? .closed : .unavailable
+    }
+
+    /// The scripted `close-session`. A shell Copilot started and is still waiting on
+    /// shows in no snapshot, so a session those rules would end is first asked what a
+    /// park asks, and no answer counts as busy. A Copilot is asked only when the
+    /// liveness pass has seen it running on this Mac and its tracker takes the
+    /// question. Any other session is judged by the rules alone. Nothing ends after
+    /// `deadline`, when the command's client has stopped waiting and would not hear
+    /// of it.
+    func closeSessionCommand(_ request: ControlRequest, before deadline: Date) async -> ControlResponse {
+        let sessionId = request.sessionId ?? ""
+        let adapter = CLIOperationAdapter(
+            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory
+        )
+        let busy = Self.controlResponse(for: AutomationSessionCloseResult.busy)
+        if automationCloseRefusal(sessionId: sessionId, projectId: request.projectId) == nil,
+           parkedState(sessionId) == nil, liveCopilotSessions.contains(sessionId),
+           adapter.loadReceiptBoundSnapshot(sessionId: sessionId, now: { Date() })?
+               .workflow?.capabilities.contains(SessionParking.checkKind) == true {
+            // Refuse input sent through the app while Copilot is asked, as a park does:
+            // a prompt taken meanwhile would end with the session.
+            guard sessionsAskedBeforeClose.insert(sessionId).inserted else { return busy }
+            defer { sessionsAskedBeforeClose.remove(sessionId) }
+            // Copilot can still have started a turn of its own since it answered.
+            guard await trackerConfirmsIdle(sessionId),
+                  idleSnapshot(sessionId, clock: { Date() }) != nil else { return busy }
+        }
+        guard Date() < deadline else { return busy }
+        // The session may have changed while Copilot was being asked.
+        return handle(request)
     }
 
     /// Scripted restart (`restart-session`): hands the session's tracker a request to
@@ -752,8 +844,12 @@ extension AppModel {
         case .conflict:
             return .failure("the session belongs to a different project", code: "conflict")
         case .busy:
-            return .failure("the session is the selected tab or has active or pending work; "
+            return .failure("the session is the selected tab, has active or pending work, or is being parked; "
                 + "retry later", code: "busy")
+        case .asks:
+            return .failure("the session asks the user, and closing it would drop the line; when the line is "
+                + "answered or no longer needed, take it back with copilot-projects ask-user --clear --session <id>, "
+                + "or end the session in the app", code: "busy")
         case .unavailable:
             return .failure("the workspace state is unavailable; retry later", code: "unavailable")
         }
@@ -767,6 +863,9 @@ extension AppModel {
         let closedItems = recentlyClosedSessionItems
         let providedSessionMemory = sessionMemoryProvider?()
         let parkingEnabled = self.parkingEnabled
+        let promptTemplates = PromptTemplates.load(from: defaults).map {
+            RemotePromptTemplate(name: $0.name, goalBytes: PromptTemplates.goalBytes(with: $0))
+        }
         return RemoteWorkspaceSnapshot(
             projects: projects.map { project in
                 let effectiveParents = project.effectiveParentSessionIdsBySessionId()
@@ -813,6 +912,7 @@ extension AppModel {
                             model: session.agentActivity?.remoteModelInfo(),
                             availableModels: session.agentActivity?
                                 .remoteAvailableModels(),
+                            mode: session.agentActivity?.mode,
                             conversationEpoch: operation.conversationEpoch,
                             operationSupport: operation.support,
                             operationReceipts: operation.receipts?.filter {
@@ -826,6 +926,7 @@ extension AppModel {
                             unreadMarker: session.offersMarkAsRead ? session.unreadMarker : nil,
                             // What the Mac's own sidebar, ⇧⌘A and End Session use.
                             attention: session.attention.map(RemoteSessionAttention.init),
+                            ask: session.ask,
                             needsEndConfirmation: session.requiresEndConfirmation,
                             hostId: remoteHost?.id,
                             hostDisplayName: remoteHost?.displayName,
@@ -854,7 +955,8 @@ extension AppModel {
             availableHosts: hosts.count > 1 ? hosts : nil,
             hostHealth: resolvedHostHealth.isEmpty ? nil : resolvedHostHealth,
             recentlyClosedSessions: closedItems.isEmpty ? nil : closedItems,
-            quickRepliesDigest: remoteQuickRepliesDigest()
+            quickRepliesDigest: remoteQuickRepliesDigest(),
+            promptTemplates: promptTemplates.isEmpty ? nil : promptTemplates
         )
     }
 
@@ -873,9 +975,8 @@ extension AppModel {
     /// no observation time. That time moves with every heartbeat, so carrying
     /// it would make every snapshot differ and the gateway would push one to
     /// every client every few seconds per session. It is sent as 0, the
-    /// tracker's own "never observed", rather than left out: the iOS build
-    /// that reads `fresh` (sirfergy/copilot-projects-ios#243) decodes the
-    /// field as required.
+    /// tracker's own "never observed", rather than left out: a remote client
+    /// that reads `fresh` decodes the field as required.
     static func wireWorkflow(_ session: Session, at now: Date) -> RemoteSessionWorkflow? {
         guard let activity = session.agentActivity,
               var workflow = localWorkflow(session) else { return nil }
@@ -967,10 +1068,13 @@ extension AppModel {
             terminalScroll: terminalScroll, afterLine: afterLine)
         // Scan the entire copied window, not just the afterLine-narrowed text.
         // Images crossing the incremental boundary retain their full geometry.
+        let relativeTo = terminalScroll ? snapshot.capturedRange.lowerBound : 0
         let placements = RemoteKittyPlacementScanner.scan(
             cells: RemoteKittyPlacementScanner.gridCells(
-                from: snapshot.rows,
-                relativeTo: terminalScroll ? snapshot.capturedRange.lowerBound : 0),
+                from: snapshot.rows, relativeTo: relativeTo),
+            direct: view.kittyImageCapture.directPlacements(
+                isAlternateBuffer: snapshot.bufferKind == .alt,
+                rows: snapshot.capturedRange, relativeTo: relativeTo),
             firstLine: screen.firstLine,
             priorityLineRange: screen.firstLine ..< (screen.firstLine + screen.lines.count),
             currentVersion: { imageId, placementId in
@@ -1120,6 +1224,27 @@ extension AppModel {
         }
         return await performLocalSessionAction(
             sessionId: sessionId, action: RemoteSessionAction(kind: .rename, name: name)
+        )
+    }
+
+    /// Why this session's tracker can't be asked to switch autopilot right now; nil when it can.
+    func autopilotBlockedReason(sessionId: String) -> String? {
+        guard let location = locateIndex(sessionId) else { return "This session is no longer open" }
+        let session = projects[location.p].sessions[location.s]
+        if session.parked != nil { return "This session is parked" }
+        return session.agentActivity?.workflow?.supports(.autopilot) == true
+            ? nil : ComposerSlashCommand.autopilotUnavailable
+    }
+
+    /// The composer's `/autopilot`: asks the session's tracker to queue Copilot's own command,
+    /// working or not, to switch autopilot on or off.
+    /// Nothing is typed into the terminal.
+    func switchAutopilot(_ sessionId: String, on: Bool) async -> RemoteWorkflowActionResult {
+        if let reason = autopilotBlockedReason(sessionId: sessionId) {
+            return RemoteWorkflowActionResult(state: .rejected, message: reason)
+        }
+        return await performLocalSessionAction(
+            sessionId: sessionId, action: RemoteSessionAction(kind: .autopilot, autopilot: on)
         )
     }
 
@@ -1442,25 +1567,7 @@ extension AppModel {
             handoffSuffix: "set-model-request.json",
             now: clock,
             blocksInput: { parkingBlocksInput(sessionId) },
-            validate: { snapshot in
-                guard snapshot.workflow?.restartRequested != true,
-                      let target = snapshot.availableModels?
-                    .first(where: { $0.id == selection.modelId }),
-                      target.disabled != true else {
-                    return false
-                }
-                if let effort = selection.reasoningEffort {
-                    guard let supported = target.supportedReasoningEfforts,
-                          supported.contains(effort) else {
-                        return false
-                    }
-                }
-                if selection.contextTier == "long_context",
-                   target.longContextAvailable == false {
-                    return false
-                }
-                return true
-            },
+            validate: { $0.workflow?.restartRequested != true && $0.offers(selection) },
             makeHandoff: { metadata in
                 SetModelRequestFile(
                     schemaVersion: 1,
@@ -1481,13 +1588,18 @@ extension AppModel {
         sessionId: String,
         action: RemoteSessionAction,
         operation: CLIOperationRequest,
-        now: Date = Date()
+        now: Date = Date(),
+        senderLine: String? = nil
     ) -> RemoteUserInputResult {
         let clock = advancingClock(from: now)
         guard locateIndex(sessionId) != nil, action.isValid,
               let kind = CLISDKOperationKind(rawValue: action.kind.rawValue) else {
             return .invalid
         }
+        // A prompt one session sends another is handed over under the app's line. The operation's
+        // fingerprint stays the bare action's, so a replay at a later time is the same request.
+        var handed = action
+        if let senderLine { handed.prompt = action.prompt.map { senderLine + "\n" + $0 } }
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
             resumeMarkerDirectory: resumeMarkerDirectory
@@ -1531,7 +1643,7 @@ extension AppModel {
                               ) else { return false }
                     }
                     return true
-                case .abort, .queueSendNow, .queueRemove, .rename:
+                case .abort, .queueSendNow, .queueRemove, .rename, .autopilot:
                     return true
                 case .restart:
                     return self.sessionIsSettledIdle(
@@ -1552,7 +1664,7 @@ extension AppModel {
                     conversationEpoch: metadata.conversationEpoch,
                     kind: metadata.kind,
                     payloadFingerprint: metadata.payloadFingerprint,
-                    action: action
+                    action: handed
                 )
             }
         )
@@ -1614,6 +1726,16 @@ extension AppModel {
         composer.rename = { [weak self] in
             await self?.renameSession(sessionId, to: $0) ?? RemoteWorkflowActionResult(state: .rejected)
         }
+        composer.autopilotBlockedReason = { [weak self] in self?.autopilotBlockedReason(sessionId: sessionId) }
+        composer.showsAutopilot = { [weak self] in
+            guard let self, let location = self.locateIndex(sessionId) else { return false }
+            return self.projects[location.p].sessions[location.s].inAutopilot
+        }
+        composer.switchAutopilot = { [weak self] in
+            await self?.switchAutopilot(sessionId, on: $0) ?? RemoteWorkflowActionResult(state: .rejected)
+        }
+        composer.resume = { [weak self] in self?.resumeCopilotSession($0, typedInSessionId: sessionId) }
+        composer.findSession = { [weak self] in self?.presentSessionFinder() }
         if locateIndex(sessionId) != nil {
             sessionPromptComposers[sessionId] = composer
         }
@@ -1700,11 +1822,17 @@ extension AppModel {
         )
     }
 
+    /// The transcript composer's own actions: the Mac's send path, with a message marked as the user's.
+    func performComposerAction(sessionId: String, action: RemoteSessionAction, expectedConversationEpoch: String?) async -> RemoteWorkflowActionResult {
+        await performLocalSessionAction(sessionId: sessionId, action: action, expectedConversationEpoch: expectedConversationEpoch, fromUser: true)
+    }
+
     func performLocalSessionAction(
         sessionId: String,
         action: RemoteSessionAction,
         expectedConversationEpoch: String? = nil,
-        pollInterval: Duration = .milliseconds(500)
+        pollInterval: Duration = .milliseconds(500),
+        fromUser: Bool = false
     ) async -> RemoteWorkflowActionResult {
         let adapter = CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
@@ -1724,6 +1852,8 @@ extension AppModel {
         guard performSessionAction(sessionId: sessionId, action: action, operation: operation) == .accepted else {
             return RemoteWorkflowActionResult(state: .rejected, message: "The session action was not accepted.")
         }
+        // A message the user sends from the transcript composer counts as the answer.
+        if fromUser, action.kind == .send { setAsk(nil, sessionId: sessionId) }
         guard let receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: action.kind.rawValue,
             pollInterval: pollInterval, adapter: adapter
@@ -1808,6 +1938,63 @@ extension AppModel {
             }
         }
         return nil
+    }
+
+    /// The scripted `list-session-models` and `set-session-model`. The list is the one the
+    /// model picker shows, and a switch is the picker's: it answers once its receipt is known.
+    func sessionModelCommand(
+        _ request: ControlRequest, pollInterval: Duration = .milliseconds(500)
+    ) async -> ControlResponse {
+        let sessionId = request.sessionId ?? ""
+        if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
+        // A parked session is refused here: submitting a switch to one resumes it.
+        guard parkedState(sessionId) == nil else {
+            return .failure("The session is parked, so its Copilot has no model to list or switch. Run "
+                + "copilot-projects unpark-session --session \(sessionId), then try again.", code: "parked")
+        }
+        let adapter = CLIOperationAdapter(
+            activityDirectory: agentActivityDirectory, resumeMarkerDirectory: resumeMarkerDirectory)
+        // A tracker that has not read Copilot's models offers no list, which is not an empty one.
+        guard let snapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
+              !snapshot.reportsTerminalDisconnect,
+              let models = snapshot.remoteAvailableModels() else {
+            return .failure("the session's tracker is not ready, or has not read Copilot's models yet", code: "busy")
+        }
+        guard request.command == "set-session-model" else {
+            struct Listing: Encodable {
+                let currentModel: RemoteModelInfo?
+                let availableModels: [RemoteAvailableModel]
+            }
+            guard let json = Self.sortedJSON(
+                Listing(currentModel: snapshot.remoteModelInfo(), availableModels: models)
+            ) else { return .failure("could not encode the session's models") }
+            return .success(json)
+        }
+        guard let modelId = request.model else {
+            return .failure("set-session-model requires a model", code: "bad-request")
+        }
+        let selection = RemoteModelSelection(
+            modelId: modelId, reasoningEffort: request.reasoningEffort, contextTier: request.contextTier)
+        let list = "copilot-projects list-session-models --session \(sessionId)"
+        guard snapshot.offers(selection) else {
+            return .failure("The session does not offer that model, or that reasoning effort or context size "
+                + "for it. Run \(list) to see what it offers.", code: "invalid")
+        }
+        let result = await performLocalModelSwitch(
+            sessionId: sessionId, selection: selection, pollInterval: pollInterval)
+        if result.state == .applied { return .success(code: "applied") }
+        // With no operation nothing reached the tracker, so the caller can try again; a receipt is final.
+        guard result.operationId != nil else {
+            return .failure("The session's tracker did not take the model switch: it is not ready, or is "
+                + "busy with another request. Try again.", code: "busy")
+        }
+        return .failure(
+            result.state == .rejected
+                ? "Copilot refused the model switch. Run \(list) to see the session's model."
+                : "Outcome unknown. Copilot puts a switch off until a running turn ends, and that cannot be "
+                    + "confirmed here. Run \(list) to see the session's model before trying again.",
+            code: result.state.rawValue
+        )
     }
 
     func performLocalUserInputAnswer(
@@ -2717,7 +2904,26 @@ extension AppModel {
         }
     }
 
-    /// Resumes an ended Copilot CLI session selected in remote session search (Web / iOS)
+    /// The composer's `/resume <id>`: opens that ended Copilot session in a new tab of the
+    /// project of the session it was typed in, under the name Copilot's history has for it,
+    /// and shows the tab. A tab that already has the session is shown instead. Answers why
+    /// it could not, or nil.
+    func resumeCopilotSession(_ copilotSessionId: String, typedInSessionId sessionId: String) -> String? {
+        guard let location = locateIndex(sessionId) else { return "This session is no longer open" }
+        let copilotId = copilotSessionId.lowercased()
+        let name = CopilotSessionStore().record(for: copilotId)?.displayName
+        // The tab is selected here, once it is saved: a refusal is shown in the tab it was typed in.
+        let response = resumePullRequestsSession(
+            requestId: UUID(), projectId: projects[location.p].id, copilotSessionId: copilotId,
+            selectOnMac: false, initialTitle: RemoteSessionSearchContract.sanitizedTitle(name) ?? "Copilot"
+        )
+        guard let tab = response.text else { return response.error ?? "That Copilot session could not be resumed." }
+        show(projectId: nil, sessionId: tab)
+        save()
+        return nil
+    }
+
+    /// Resumes an ended Copilot CLI session selected in remote session search
     /// without changing the Mac's selected project or tab.
     func resumeRemoteSearchSession(
         _ input: RemoteResumeSearchSessionRequest,
@@ -2833,13 +3039,16 @@ extension AppModel {
     /// Queues a prompt into an existing live session for Copilot Pull Requests, or with
     /// `.immediate` steers its current task as the composer's Steer does.
     /// Replaying the same `requestId` for the same session, prompt and mode resolves its
-    /// prior outcome without delivering the prompt twice.
+    /// prior outcome without delivering the prompt twice. A prompt made for one conversation
+    /// names it in `expectedConversationEpoch`, and a new delivery is refused as busy while the session is in another.
     func sendPullRequestsSessionPrompt(
         requestId: UUID,
         projectId: String?,
         sessionId: String,
         prompt: String,
         mode: RemotePromptMode = .enqueue,
+        senderSessionId: String? = nil,
+        expectedConversationEpoch: String? = nil,
         now: Date = Date()
     ) -> ControlResponse {
         let clock = advancingClock(from: now)
@@ -2930,9 +3139,10 @@ extension AppModel {
             return .failure("The session moved to another project.", code: "conflict")
         }
         if parkingBlocksInput(sessionId) {
-            // A session still being parked can't be unparked yet either, so it stays busy.
-            if parkedState(sessionId) == .parking {
-                return .failure("The session is still being parked. Try again in a few seconds.", code: "busy")
+            // A session still being parked can't be unparked yet either, and one a close
+            // is asking about is not parked, so both stay busy.
+            guard let parked = parkedState(sessionId), parked != .parking else {
+                return .failure("The session is being parked or closed. Try again in a few seconds.", code: "busy")
             }
             return .failure("The session is parked. Open it, or run copilot-projects unpark-session "
                 + "--session \(sessionId), then send the prompt again.", code: "parked")
@@ -2941,6 +3151,9 @@ extension AppModel {
         let freshSnapshot = adapter.loadFreshSnapshot(sessionId: sessionId, now: clock)
         if let snapshot = freshSnapshot,
            let epoch = snapshot.remoteOperationProjection(at: clock()).conversationEpoch {
+            if let expectedConversationEpoch, epoch != expectedConversationEpoch {
+                return .failure("The session is in another conversation than the prompt was made for.", code: "busy")
+            }
             let operation = CLIOperationRequest(operationId: requestId.uuidString, conversationEpoch: epoch)
             let existingOutcome = adapter.submittedOperationOutcome(
                 sessionId: sessionId,
@@ -3000,7 +3213,10 @@ extension AppModel {
                 )
             }
             let operation = CLIOperationRequest(operationId: requestId.uuidString, conversationEpoch: epoch)
-            switch performSessionAction(sessionId: sessionId, action: action, operation: operation, now: clock()) {
+            let line = senderLine(from: senderSessionId, to: sessionId, at: intentAt, prompt: normalizedPrompt)
+            switch performSessionAction(
+                sessionId: sessionId, action: action, operation: operation, now: clock(), senderLine: line
+            ) {
             case .accepted:
                 _ = rememberSentPullRequestsPrompt(
                     requestId: requestId,
@@ -3031,6 +3247,62 @@ extension AppModel {
             "That session can’t take a prompt from here right now. Check that Copilot is running in its terminal, or type the prompt there.",
             code: "no-copilot"
         )
+    }
+
+    /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
+    /// `send-session-prompt` hands it to one. A session in any state of parking is passed over: a send to
+    /// it is refused, and a send to a parked one still starts its Copilot. One alert names the sessions
+    /// that could not be handed the prompt, and those whose answer could not be confirmed, each with the
+    /// send's reason. Its title counts the unconfirmed apart: they may have the prompt.
+    func sendToSeveralSessionsInteractive() {
+        let editor = SendToSeveralEditor(
+            projects: projects.map {
+                (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
+            },
+            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies
+        )
+        guard let (sessions, prompt) = editor.run(present: runAlert) else { return }
+        var listed: [String] = []
+        var unconfirmed = 0
+        for session in sessions {
+            // The dialog offers no parked session, and one can be parked while it is open.
+            if let parked = locateIndex(session.id).flatMap({ projects[$0.p].sessions[$0.s].parked }) {
+                listed.append("\(session.title): \(parked.label)")
+                continue
+            }
+            let response = sendPullRequestsSessionPrompt(
+                requestId: UUID(), projectId: nil, sessionId: session.id, prompt: prompt
+            )
+            guard !response.ok else {
+                // The prompt is the user's own, so it counts as the answer, as a message from the composer does.
+                setAsk(nil, sessionId: session.id)
+                continue
+            }
+            listed.append("\(session.title): \(response.error ?? "")")
+            if response.code == "indeterminate" { unconfirmed += 1 }
+        }
+        guard !listed.isEmpty else { return }
+        let sent = "\(sessions.count - listed.count) of \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
+        presentAlert(
+            title: "Sent to \(sent)" + (unconfirmed == 0 ? "" : ", \(unconfirmed) unconfirmed"),
+            message: listed.joined(separator: "\n")
+        )
+    }
+
+    /// The line the app puts before a prompt that one session sends another: who sent it, and when by the
+    /// app's clock. Nil for a sender the app does not have, and for a prompt that leaves the line no room.
+    private func senderLine(from senderId: String?, to receiverId: String, at time: Date, prompt: String) -> String? {
+        guard let senderId, let sender = locateIndex(senderId) else { return nil }
+        let project = projects[sender.p]
+        var title = RemoteSessionSearchContract.sanitizedTitle(project.sessions[sender.s].title) ?? ""
+        // A cut title would be text the sender never wrote, so a long one is left out.
+        if title.utf8.count > 80 { title = "" }
+        let relation = project.effectiveParentSessionId(for: receiverId) == senderId ? "your parent, "
+            : project.effectiveParentSessionId(for: senderId) == receiverId ? "your child, " : ""
+        let stamp = ISO8601DateFormatter()
+        stamp.timeZone = .current
+        let line = "[from \(relation)session \(senderId) at \(stamp.string(from: time)): \(title)]"
+        return line.utf8.count + 1 + prompt.utf8.count <= SessionInputValidation.maximumPromptBytes ? line : nil
     }
 
     private func resolveNativePullRequestsPrompt(

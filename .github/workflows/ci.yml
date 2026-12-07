@@ -46,6 +46,11 @@ jobs:
           node-version: 22.15.0
       - name: Tracker assets and contracts
         run: PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" ./scripts/check-tracker.sh
+      # The package's UI library also supports iOS, and nothing else here compiles it for iOS.
+      - name: UI library builds for iOS
+        run: >-
+          swift build --target CopilotProjectsUI --triple arm64-apple-ios17.0
+          --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"
       - name: Test
         run: swift test
       - name: Release session-close and notifications tests

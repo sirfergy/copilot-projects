@@ -226,8 +226,9 @@ final class PullRequestsWorkspaceBridgeTests: XCTestCase {
                     && request.path == "https://github.com/o/r/pull/42"
                     ? .success("rev", code: "created") : .failure("bad", code: "bad-request")
             case "send-session-prompt":
+                // The helper sends what the user wrote or chose, and names no session as its sender.
                 return request.requestId.flatMap(UUID.init(uuidString:)) != nil && request.sessionId == "s1"
-                    && request.prompt == "fix it"
+                    && request.prompt == "fix it" && request.senderSessionId == nil
                     ? .success("s1", code: "sent") : .failure("bad", code: "bad-request")
             default: return .failure("unknown command: \(request.command)")
             }

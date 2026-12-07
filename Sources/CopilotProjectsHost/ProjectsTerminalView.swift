@@ -72,6 +72,8 @@ final class ProjectsTerminalView: ProcessTerminalView {
     private var restoredPlacementReplayGeneration = 0
     private var restoredPlacementBufferWasAlternate: Bool?
     var onUserInteraction: (() -> Void)?
+    /// Offered each batch of output from this view's process until it returns true.
+    var onProcessOutput: ((ArraySlice<UInt8>) -> Bool)?
 
     override func paste(_ sender: Any) {
         onUserInteraction?()
@@ -115,13 +117,23 @@ final class ProjectsTerminalView: ProcessTerminalView {
 
     override func consumeProcessOutput(_ slice: ArraySlice<UInt8>) {
         remoteContentGeneration &+= 1
+        if onProcessOutput?(slice) == true { onProcessOutput = nil }
         guard !isRestoringImages else {
             bufferDuringImageRestore(slice)
             return
         }
-        kittyImageCapture.ingest(slice)
-        feed(byteArray: slice)
+        ingestAndFeed(slice)
         scheduleRestoredPlacementReplayIfNeeded()
+    }
+
+    /// The one path PTY bytes take into the image capture and the terminal. The
+    /// feed is split only around a direct image placement, to read its cursor.
+    private func ingestAndFeed(_ bytes: ArraySlice<UInt8>) {
+        kittyImageCapture.ingest(bytes, feedingTerminal: { feed(byteArray: $0) }) {
+            terminalContentSnapshot(region: .rows(0 ..< 0)).map {
+                .init(row: $0.cursorRow, column: $0.cursorColumn, isAlternateBuffer: $0.bufferKind == .alt)
+            }
+        }
     }
 
     /// Wires this view up to durable Kitty-image persistence for `sessionId`
@@ -189,11 +201,9 @@ final class ProjectsTerminalView: ProcessTerminalView {
         pendingImageRestoreBuffer = []
         restoreBufferBudget.release(buffered.count)
         if !buffered.isEmpty {
-            kittyImageCapture.ingest(buffered[...])
-            feed(byteArray: buffered[...])
+            ingestAndFeed(buffered[...])
         }
-        kittyImageCapture.ingest(slice)
-        feed(byteArray: slice)
+        ingestAndFeed(slice)
     }
 
     private func completeImageRestore(_ result: RemoteKittyRestoredSessionImages) {
@@ -203,8 +213,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
         pendingImageRestoreBuffer = []
         restoreBufferBudget.release(buffered.count)
         if !buffered.isEmpty {
-            kittyImageCapture.ingest(buffered[...])
-            feed(byteArray: buffered[...])
+            ingestAndFeed(buffered[...])
             scheduleRestoredPlacementReplayIfNeeded()
         }
     }
@@ -395,8 +404,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
         pendingImageRestoreBuffer.removeAll(keepingCapacity: false)
         restoreBufferBudget.release(buffered.count)
         guard !buffered.isEmpty else { return }
-        kittyImageCapture.ingest(buffered[...])
-        feed(byteArray: buffered[...])
+        ingestAndFeed(buffered[...])
     }
 
     /// Awaits this session's disk-restore `Task` directly (not a sleep), so
@@ -513,7 +521,7 @@ final class ProjectsTerminalView: ProcessTerminalView {
         return true
     }
 
-    /// Forwards a web-client wheel gesture into a TUI without attaching or
+    /// Forwards a remote client's wheel gesture into a TUI without attaching or
     /// resizing another PTY. Positive deltas mean up/older, matching the desktop
     /// `forwardScroll` convention.
     @discardableResult
@@ -549,6 +557,42 @@ final class ProjectsTerminalView: ProcessTerminalView {
     }
 
     override func addCursorRect(_ aRect: NSRect, cursor anObj: NSCursor) {}
+
+    private var linkWantsPointingHand = false
+
+    /// The pointing hand shows over a link that has a URL scheme and that SwiftTerm's
+    /// own click handling would open, and it is chosen when the mouse moves. This says
+    /// whether such a link is at this event's place. It does not look at what covers
+    /// the terminal there: the caller does. SwiftTerm has no public query: it answers
+    /// through `pointerShowsHand` when asked to look. The look also moves the hover
+    /// underline, and reports nothing to the program.
+    func wantsPointingHand(at event: NSEvent) -> Bool {
+        linkWantsPointingHand = false
+        cursorUpdate(with: event)
+        return linkWantsPointingHand
+    }
+
+    /// False, so that SwiftTerm sets no hand itself: it would also set it over a
+    /// view of ours that covers a link, and it chooses the hand after it has asked
+    /// `pointerCursor(modifiers:)`. The container's monitor sets the hand, where
+    /// SwiftTerm's own rule would: not over a link that its opening policy blocks.
+    /// A path has no scheme and gets no hand: where a program in the terminal takes
+    /// the plain click, a click on a path opens nothing.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        linkWantsPointingHand = URL(string: link)?.scheme != nil
+            && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
+        return false
+    }
+
+    /// Without this, SwiftTerm sets its own pointer on every mouse move inside
+    /// the terminal's bounds, also where another view covers the terminal, and
+    /// in the focused terminal it does so after the container's monitor.
+    /// Given the pointer that is already set, it sets none.
+    override func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor { NSCursor.current }
+
+    /// Without this, a program that asks (OSC 22) is told that every pointer
+    /// shape can be shown, and the override above shows none.
+    nonisolated override func supportsMousePointerShape(source: Terminal, shape: MousePointerShape) -> Bool { false }
 
     private func enterCoreGraphicsFallback() {
         rendererMode = .coreGraphicsFallback
@@ -789,6 +833,9 @@ final class ProjectsTerminalView: ProcessTerminalView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // The container's monitor sees mouse moves only, and SwiftTerm's own I-beam for
+        // a drag is off, so a selection dragged from a link would keep the hand.
+        defer { if NSCursor.current == .pointingHand, selectionActive { NSCursor.iBeam.set() } }
         if var press = activePointerPress {
             let point = convert(event.locationInWindow, from: nil)
             if isDragFromActivePress(to: point, press: press) {
@@ -964,9 +1011,9 @@ final class ProjectsTerminalView: ProcessTerminalView {
         guard !shouldSuppressAgentClickForwarding(for: event),
               terminalInputStateSnapshot() != nil else { return }
         // A resumed session's terminal reverts to the default x10 mouse protocol (dtach
-        // replays nothing; the CLI doesn't re-emit ?1006h on reattach), so a forwarded
+        // replays nothing; the CLI may not have sent ?1006h again), so a forwarded
         // click would be x10-encoded and the CLI's SGR-based link handler ignores it —
-        // markdown links go dead until the CLI restarts. Re-assert SGR so the click
+        // markdown links go dead until it does. Re-assert SGR so the click
         // encodes the way the CLI expects. Idempotent, and only live-agent clicks reach here.
         feed(text: "\u{1b}[?1006h")
         let pos = gridPosition(for: event)

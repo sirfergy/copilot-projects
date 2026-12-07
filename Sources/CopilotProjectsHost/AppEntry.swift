@@ -86,21 +86,16 @@ final class WorkspaceMenuState: ObservableObject {
 
 struct SSHHostsSettingsMenu: View {
     let model: AppModel
-    @ObservedObject private var menu: WorkspaceMenuState
+    let autoDiscover: Bool
+    let manualHosts: [RemoteHostInfo]
     var isSheetPresented: Bool = false
-
-    init(model: AppModel, isSheetPresented: Bool = false) {
-        self.model = model
-        self.menu = model.menuState
-        self.isSheetPresented = isSheetPresented
-    }
 
     var body: some View {
         Menu("SSH Hosts") {
             Toggle(
                 "Auto-Discover from ~/.ssh/config",
                 isOn: Binding(
-                    get: { menu.snapshot.autoDiscoverSSHHosts },
+                    get: { autoDiscover },
                     set: { model.setAutoDiscoverSSHHosts($0) }
                 )
             )
@@ -108,9 +103,9 @@ struct SSHHostsSettingsMenu: View {
                 model.addManualSSHHostInteractive()
             }
             .disabled(isSheetPresented)
-            if !menu.snapshot.manualSSHHosts.isEmpty {
+            if !manualHosts.isEmpty {
                 Divider()
-                ForEach(menu.snapshot.manualSSHHosts) { host in
+                ForEach(manualHosts) { host in
                     Button("Remove \(host.displayName) (\(host.sshTarget ?? host.id))") {
                         model.removeManualSSHHost(id: host.id)
                     }
@@ -133,6 +128,7 @@ private struct WorkspaceCommands: Commands {
     @Binding var fullWidthTranscript: Bool
     @Binding var parkIdleSessions: String
     @Binding var showsProjects: Bool
+    @AppStorage(PromptTemplates.defaultsKey) private var savedPromptTemplates = ""
 
     private var hasSheet: Bool {
         menu.snapshot.hasWorkspaceSheet || showsQuickRepliesSettings
@@ -170,11 +166,28 @@ private struct WorkspaceCommands: Commands {
             )) {
                 Text("Off").tag(SessionParking.off)
                 Text("Only When I Choose").tag(SessionParking.manual)
+                Text("After 4 Hours").tag(SessionParking.after4Hours)
+                Text("After 24 Hours").tag(SessionParking.after24Hours)
             }
             Divider()
-            SSHHostsSettingsMenu(model: model, isSheetPresented: hasSheet)
+            SSHHostsSettingsMenu(
+                model: model,
+                autoDiscover: menu.snapshot.autoDiscoverSSHHosts,
+                manualHosts: menu.snapshot.manualSSHHosts,
+                isSheetPresented: hasSheet
+            )
             Button("Pull Request Review Prompt…") {
                 model.configurePullRequestReviewPromptInteractive()
+            }
+            .disabled(hasSheet)
+            Menu("Prompt Templates") {
+                let templates = PromptTemplates.decoded(savedPromptTemplates)
+                ForEach(templates, id: \.name) { template in
+                    Button(template.name) { model.editPromptTemplateInteractive(named: template.name) }
+                }
+                if !templates.isEmpty { Divider() }
+                Button("New Template…") { model.editPromptTemplateInteractive(named: nil) }
+                    .disabled(templates.count >= PromptTemplates.maximumCount)
             }
             .disabled(hasSheet)
         }
@@ -240,6 +253,7 @@ private struct WorkspaceCommands: Commands {
                         model.globalSelectedSessionId.map(model.resumeParkedSession)
                     }
                 }
+                Button("Send to Several Sessions…") { model.sendToSeveralSessionsInteractive() }
                 Divider()
                 Button("Find Session…") { input.presentSessionFinder() }
                     .keyboardShortcut("k", modifiers: .command)
@@ -375,12 +389,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let self, (note.object as? NSMenu) === NSApp.mainMenu else { return }
-                self.model.syncMenuState(reloadSSHHosts: true, includeRuntimeAttention: true)
+        for (name, tracking) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, (note.object as? NSMenu) === NSApp.mainMenu else { return }
+                    self.model.mainMenuTracking(tracking)
+                }
             }
         }
 

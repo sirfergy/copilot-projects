@@ -205,6 +205,12 @@ final class WorkspaceLayoutTests: XCTestCase {
             projects.setPosition(270, ofDividerAt: 0)
             sessions.setPosition(250, ofDividerAt: 0)
             try await settle(window)
+            // On Dec 1 CI read 260 below where 270 was set; a failure now says what the set and the rehost left.
+            @MainActor func widths(_ split: NSSplitView) -> String {
+                let saved = UserDefaults.standard.stringArray(forKey: "NSSplitView Subview Frames copilot-projects.projects")
+                return "frame \(split.subviews[0].frame), saved \(saved?.first ?? "nothing")"
+            }
+            let afterSet = widths(projects)
 
             for closedWhileHidden in [false, true] {
                 navigation.showsProjects = !closedWhileHidden
@@ -223,7 +229,8 @@ final class WorkspaceLayoutTests: XCTestCase {
                     named: "copilot-projects.sessions", in: try XCTUnwrap(window.contentView)))
                 XCTAssertFalse(restoredProjects.isSubviewCollapsed(restoredProjects.subviews[0]))
                 XCTAssertEqual(restoredProjects.subviews[0].frame.width, 270, accuracy: 1,
-                               "Closed while hidden: \(closedWhileHidden)")
+                               "Closed while hidden: \(closedWhileHidden). After the set: \(afterSet). "
+                                   + "After the rehost: \(widths(restoredProjects))")
                 XCTAssertEqual(restoredSessions.subviews[0].frame.width, 250, accuracy: 1,
                                "Closed while hidden: \(closedWhileHidden)")
             }
@@ -242,7 +249,8 @@ final class WorkspaceLayoutTests: XCTestCase {
             navigation.showsProjects = true
             try await settle(window)
             XCTAssertFalse(splitController.splitViewItems[0].isCollapsed)
-            XCTAssertEqual(hiddenProjects.subviews[0].frame.width, 270, accuracy: 1)
+            XCTAssertEqual(hiddenProjects.subviews[0].frame.width, 270, accuracy: 1,
+                           "After the set: \(afterSet). Now: \(widths(hiddenProjects))")
             let restoredSessions = try XCTUnwrap(split(
                 named: "copilot-projects.sessions", in: try XCTUnwrap(window.contentView)))
             XCTAssertEqual(restoredSessions.subviews[0].frame.width, 250, accuracy: 1)
@@ -417,7 +425,8 @@ final class WorkspaceLayoutTests: XCTestCase {
                 XCTAssertEqual(md.visibleRect, md.bounds)
             }
 
-            @MainActor func movePointer(to point: NSPoint, in targetWindow: NSWindow = window) {
+            @MainActor @discardableResult
+            func movePointer(to point: NSPoint, in targetWindow: NSWindow = window) -> NSEvent? {
                 guard let event = NSEvent.mouseEvent(
                     with: .mouseMoved,
                     location: point,
@@ -430,9 +439,10 @@ final class WorkspaceLayoutTests: XCTestCase {
                     pressure: 0
                 ) else {
                     XCTFail("Could not construct mouseMoved event")
-                    return
+                    return nil
                 }
                 NSApp.sendEvent(event)
+                return event
             }
 
             let promptPoint = try XCTUnwrap(textFields.first(where: { $0.isEditable })).convert(NSPoint(x: 20, y: 10), to: nil)
@@ -448,9 +458,37 @@ final class WorkspaceLayoutTests: XCTestCase {
             let projectsSplit = try XCTUnwrap(split(named: "copilot-projects.projects", in: root))
             let dividerX = projectsSplit.subviews[0].frame.maxX + (projectsSplit.dividerThickness / 2)
             let splitDividerPoint = projectsSplit.convert(NSPoint(x: dividerX, y: 300), to: nil)
+            // On Dec 1 CI found the arrow at x 420 and nothing recorded which pane lay there.
+            let terminalX = terminalView.convert(terminalView.bounds, to: nil).minX
+            let panes = "Projects \(projectsSplit.subviews[0].frame.width) wide, terminal from x \(terminalX)"
+
+            // The terminal shows an OSC 8 link, a bare URL, an OSC 8 link to a file that does not
+            // exist (a link that SwiftTerm's policy blocks) and a path that exists (a link without
+            // a scheme) on its top row, and a link over its bottom quarter, where the drawer's
+            // controls cover it.
+            let grid = terminalView.terminalDimensions
+            let gridSize = terminalView.getOptimalFrameSize().size
+            let coveredRows = grid.rows / 4
+            terminalView.feed(text: "\u{1b}[H\u{1b}]8;;https://example.com/\u{07}Link\u{1b}]8;;\u{07}"
+                + " https://example.org/x \u{1b}]8;;file:///no-such-directory/file.txt\u{07}"
+                + "gone\u{1b}]8;;\u{07} /etc/hosts"
+                + "\u{1b}[\(grid.rows - coveredRows + 1);1H\u{1b}]8;;https://example.net/\u{07}"
+                + String(repeating: "x", count: grid.cols * coveredRows - 1) + "\u{1b}]8;;\u{07}")
+            @MainActor func topRowPoint(column: CGFloat) -> NSPoint {
+                terminalView.convert(NSPoint(
+                    x: (column + 0.5) * gridSize.width / CGFloat(grid.cols),
+                    y: terminalView.bounds.maxY - gridSize.height / CGFloat(grid.rows) / 2), to: nil)
+            }
+            // Asked without regard to what covers it, the terminal finds the link under the chip.
+            let overChip = try XCTUnwrap(movePointer(to: NSPoint(x: 900, y: 102)))
+            XCTAssertTrue(terminalView.wantsPointingHand(at: overChip), panes)
 
             let points: [(String, NSPoint, NSCursor)] = [
                 ("terminal-uncovered", NSPoint(x: 420, y: 300), .iBeam),
+                ("terminal-explicit-link", topRowPoint(column: 1), .pointingHand),
+                ("terminal-bare-url", topRowPoint(column: 8), .pointingHand),
+                ("terminal-blocked-link", topRowPoint(column: 28), .iBeam),
+                ("terminal-existing-path", topRowPoint(column: 35), .iBeam),
                 ("markdown-text", markdownPoint, .iBeam),
                 ("markdown-link", markdownLinkPoint, .pointingHand),
                 ("prompt-textfield", promptPoint, .iBeam),
@@ -475,10 +513,10 @@ final class WorkspaceLayoutTests: XCTestCase {
                 for (name, pt, expected) in points {
                     NSCursor.arrow.set()
                     movePointer(to: pt)
-                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from arrow")
+                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from arrow; \(panes)")
                     NSCursor.iBeam.set()
                     movePointer(to: pt)
-                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from iBeam")
+                    XCTAssertEqual(NSCursor.current, expected, "[\(focusLabel)] \(name) from iBeam; \(panes)")
                 }
             }
 
@@ -492,13 +530,128 @@ final class WorkspaceLayoutTests: XCTestCase {
             movePointer(to: splitDividerPoint)
             XCTAssertEqual(NSCursor.current, .resizeLeftRight)
 
-            // In full-width transcript mode, the covered terminal area uses the arrow cursor.
+            // In full-width transcript mode, the covered terminal area uses the arrow cursor. The
+            // point is over the terminal and above the transcript's text, where nothing is selectable.
             UserDefaults.standard.set(true, forKey: TranscriptDrawer.fullWidthTranscriptKey)
             try await settle(window)
             window.displayIfNeeded()
+            let topOfText = try XCTUnwrap(
+                findViews(MarkdownSelectableTextView.self, in: root).map { $0.convert($0.bounds, to: nil).maxY }.max()
+            )
+            let coveredPoint = NSPoint(x: 420, y: topOfText + 40)
+            XCTAssertTrue(terminalView.convert(terminalView.bounds, to: nil).contains(coveredPoint), panes)
             NSCursor.iBeam.set()
-            movePointer(to: NSPoint(x: 420, y: 300))
+            movePointer(to: coveredPoint)
             XCTAssertEqual(NSCursor.current, .arrow)
+        }
+    }
+
+    /// A right click on a link made the clicked message taller than its place in the full-width
+    /// transcript, so it lay over the turns above it until the transcript was shown again. AppKit lays
+    /// the text out itself to build the menu, from an intrinsic size that was for the transcript's
+    /// minimum width. That size follows the text to another width too: in the side drawer nothing
+    /// else tells AppKit that it changed.
+    @MainActor
+    func testRightClickingALinkLeavesATranscriptMessageInItsFrame() async throws {
+        try await withWorkspace { model, _, window in
+            let sid = try XCTUnwrap(model.globalSelectedSessionId)
+            let previousFullWidth = UserDefaults.standard.object(forKey: TranscriptDrawer.fullWidthTranscriptKey)
+            defer {
+                if let previousFullWidth {
+                    UserDefaults.standard.set(previousFullWidth, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: TranscriptDrawer.fullWidthTranscriptKey)
+                }
+            }
+            UserDefaults.standard.set(true, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+
+            let now = Date()
+            Paths.ensureStateDir()
+            let snapshot = TranscriptSnapshot(
+                schemaVersion: 3,
+                updatedAt: now,
+                copilotSessionId: "cid-1",
+                // Enough turns to scroll at both widths: the side drawer's width is then the last
+                // width the text was measured at, so only its placement says its size changed.
+                turns: (0..<6).map { (index: Int) -> TranscriptTurn in
+                    TranscriptTurn(
+                        id: "t\(index)",
+                        startedAt: now.addingTimeInterval(Double(index * 60 - 600)),
+                        endedAt: now.addingTimeInterval(Double(index * 60 - 595)),
+                        kind: "user",
+                        userContent: "What changed?",
+                        assistantMessages: [
+                            TranscriptAssistantMessage(
+                                id: "m\(index)",
+                                timestamp: now.addingTimeInterval(Double(index * 60 - 599)),
+                                content: "See [change \(index)](https://example.com/change/\(index)) for the details. "
+                                    + String(repeating: "It wraps over a few lines in the transcript. ", count: 14)
+                            )
+                        ],
+                        tools: [],
+                        isAborted: false
+                    )
+                }
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(snapshot).write(to: URL(fileURLWithPath: Paths.transcriptSnapshotPath(sessionId: sid)))
+            model.refreshSelectedTranscriptController()
+            try XCTUnwrap(model.activeTranscriptController).reload()
+            model.openTranscriptDrawer(sessionId: sid)
+            try await settle(window)
+
+            @MainActor func markdownText(in view: NSView) -> [MarkdownSelectableTextView] {
+                (view as? MarkdownSelectableTextView).map { [$0] } ?? view.subviews.flatMap(markdownText)
+            }
+            let texts = markdownText(in: try XCTUnwrap(window.contentView))
+            let message = try XCTUnwrap(texts.first { $0.string.contains("change 5") })
+            let earlier = try XCTUnwrap(texts.first { $0.string.contains("change 4") })
+            XCTAssertTrue(texts.contains { $0.string == "What changed?" })
+            @MainActor func frames() -> [NSRect] { texts.map { $0.convert($0.bounds, to: nil) } }
+            @MainActor func rightClickTheLink(in text: MarkdownSelectableTextView) throws -> NSMenu? {
+                let layoutManager = try XCTUnwrap(text.layoutManager)
+                let link = layoutManager.boundingRect(
+                    forGlyphRange: layoutManager.glyphRange(
+                        forCharacterRange: (text.string as NSString).range(of: "change"),
+                        actualCharacterRange: nil
+                    ),
+                    in: try XCTUnwrap(text.textContainer)
+                )
+                return text.menu(
+                    for: try XCTUnwrap(
+                        NSEvent.mouseEvent(
+                            with: .rightMouseDown,
+                            location: text.convert(NSPoint(x: link.midX, y: link.midY), to: nil),
+                            modifierFlags: [],
+                            timestamp: 0,
+                            windowNumber: window.windowNumber,
+                            context: nil,
+                            eventNumber: 1,
+                            clickCount: 1,
+                            pressure: 1
+                        )
+                    )
+                )
+            }
+
+            let placed = frames()
+            XCTAssertGreaterThan(message.bounds.width, 420, "The message should span the transcript")
+            let menu = try XCTUnwrap(try rightClickTheLink(in: message))
+            XCTAssertTrue(menu.items.contains { $0.title == "Copy Link" })
+            XCTAssertEqual(frames(), placed, "The message should keep its place in the full-width transcript")
+
+            UserDefaults.standard.set(false, forKey: TranscriptDrawer.fullWidthTranscriptKey)
+            try await settle(window)
+            let narrowed = frames()
+            XCTAssertNotNil(earlier.window)
+            XCTAssertLessThan(earlier.bounds.width, 420, "The messages should be in the side drawer")
+            // Another message: AppKit did not lay the first one out again while its link was selected.
+            _ = try rightClickTheLink(in: earlier)
+            XCTAssertEqual(frames(), narrowed, "A message should keep its place in the side drawer")
+            earlier.setSelectedRange(NSRange(location: 0, length: 0))
+            _ = try rightClickTheLink(in: earlier)
+            XCTAssertEqual(frames(), narrowed, "A second layout should change nothing")
         }
     }
 }

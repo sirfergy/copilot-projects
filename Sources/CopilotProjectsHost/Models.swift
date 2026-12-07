@@ -17,11 +17,21 @@ struct Session: Identifiable, Codable, Equatable {
     }
     var verifiedPullRequestKeys: [String]?
     var pendingLedgerPullRequestKeys: [String]?
+    /// `set-pull-requests` named these: nothing collected is added to them. Persisted only while set.
+    var pullRequestsAreSet = false
     var parentSessionId: String?
+    /// This session is told of what its child sessions ask as a form, to answer it.
+    /// Persisted only while off.
+    var answersChildQuestions = true
     var startingPrompt: String? = nil
     /// Set while Copilot is stopped to free memory, or is being stopped or started
     /// again. Persisted only while set, so other sessions keep their saved shape.
     var parked: ParkedSession?
+    /// The one line the session left the user with `ask-user`. Persisted only while set.
+    var ask: String?
+    /// The pull requests `watch-pull-requests` has the session told about, each by its key with the state the
+    /// session was last told, in the word `list-status --json` prints. Persisted only while set.
+    var pullRequestWatch: [String: String]?
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
 
@@ -63,6 +73,14 @@ struct Session: Identifiable, Codable, Equatable {
     /// What the session's tracker says it is doing, written only by
     /// `AppModel.reconcileStatus`. Waiting means its tracker lists pending input.
     var status: SessionStatus = .idle
+    /// The forms the session asks that its parent has, by request id. Written at each status pass of a
+    /// wait. The id of a form that is no longer listed counts for nothing.
+    var parentHeldForms: Set<String> = []
+    /// The session's parent has every question the session asks, and there is one, the session lists no
+    /// permission request and no alert of a question of its own stands, so its wait has no question and no
+    /// permission request to alert the user of. Written at each status pass of a wait, and read only of
+    /// a wait that goes on.
+    var parentHasQuestions = false
     var hasUnread: Bool = false {
         didSet { if hasUnread { unreadMarker = UUID().uuidString } }
     }
@@ -83,6 +101,12 @@ struct Session: Identifiable, Codable, Equatable {
 
     var activeSubagentCount: Int { agentActivity?.activeSubagents.count ?? 0 }
     var schedules: [TrackedSchedule] { agentActivity?.schedules ?? [] }
+    var inAutopilot: Bool { agentActivity?.mode == "autopilot" }
+    /// How many prompts wait in Copilot's queue until the session's turn, agents and shells end. A steer on its
+    /// way into the turn is not one of them.
+    var enqueuedPromptCount: Int {
+        agentActivity?.workflow?.queuedPrompts?.filter { $0.mode == .enqueue }.count ?? 0
+    }
     var hasBackgroundWork: Bool {
         backgroundAgentsActive || scheduledTurnActive || activeSubagentCount > 0
     }
@@ -99,13 +123,20 @@ struct Session: Identifiable, Codable, Equatable {
         status == .running ? runningStartedAtMilliseconds : nil
     }
 
+    /// When the earliest question the session waits on was asked. A session that does not wait has none, whatever
+    /// its tracker still lists, and neither has a wait on a permission request alone, which carries no time.
+    var questionAskedAtMilliseconds: Int64? {
+        guard status == .waiting, let asked = agentActivity?.oldestQuestionAskedAt else { return nil }
+        return Int64(asked.timeIntervalSince1970 * 1_000)
+    }
+
     static let activityPullRequestPolicyToken = "policy:strict-v1"
+    static let pullRequestLimit = 3
 
     var effectivePullRequestKeys: [String] {
-        let candidates = (pullRequestKeys ?? [])
-            + (agentActivity?.pullRequestKeys ?? [])
+        let collected = pullRequestsAreSet ? [] : (agentActivity?.pullRequestKeys ?? [])
             + (startingPrompt.map { RemotePullRequestsContract.extractKeys(from: $0, limit: 3) } ?? [])
-        return Self.canonicalPullRequestKeys(candidates, limit: 3) ?? []
+        return Self.canonicalPullRequestKeys((pullRequestKeys ?? []) + collected, limit: Self.pullRequestLimit) ?? []
     }
 
     mutating func sanitizePersistedPullRequestKeys(
@@ -290,6 +321,7 @@ struct Session: Identifiable, Codable, Equatable {
         switch attention {
         case .waiting: return "Waiting for input"
         case .failed: return "Request failed"
+        case .asks: return status == .running ? "Running" : "Asks you"
         case .ready: return "Finished"
         case .unread, nil: return status == .running ? "Running" : "Idle"
         }
@@ -300,13 +332,15 @@ struct Session: Identifiable, Codable, Equatable {
     var attention: RemoteSessionAttention.Kind? {
         if status == .waiting { return .waiting }
         if failedRequest != nil { return .failed }
+        if ask != nil { return .asks }
         if status == .idle && finishedUnseen { return .ready }
         return isUnread ? .unread : nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
-        case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked
+        case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked, ask
+        case answersChildQuestions, pullRequestsAreSet, pullRequestWatch
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
     }
@@ -352,6 +386,8 @@ struct Session: Identifiable, Codable, Equatable {
             try container.decodeIfPresent([String].self, forKey: .pendingLedgerPullRequestKeys)
         )
         self.parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
+        self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? true
+        self.pullRequestsAreSet = try container.decodeIfPresent(Bool.self, forKey: .pullRequestsAreSet) ?? false
         if let rawPrompt = try container.decodeIfPresent(String.self, forKey: .startingPrompt) {
             if rawPrompt.hasPrefix(Self.encodedStartingPromptPrefix),
                let data = Data(base64Encoded: String(rawPrompt.dropFirst(Self.encodedStartingPromptPrefix.count))),
@@ -366,6 +402,8 @@ struct Session: Identifiable, Codable, Equatable {
         self.manuallyMarkedUnread = try container.decodeIfPresent(Bool.self, forKey: .manuallyMarkedUnread)
         // An unreadable record leaves an ordinary tab, which resumes when shown.
         self.parked = try? container.decodeIfPresent(ParkedSession.self, forKey: .parked)
+        self.ask = try container.decodeIfPresent(String.self, forKey: .ask)
+        self.pullRequestWatch = try container.decodeIfPresent([String: String].self, forKey: .pullRequestWatch)
         self.runningStartedAtMilliseconds = try container.decodeIfPresent(Int64.self, forKey: .runningStartedAtMilliseconds)
         self.runningRequestIdentity = try container.decodeIfPresent(String.self, forKey: .runningRequestIdentity)
     }
@@ -381,12 +419,16 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(verifiedPullRequestKeys, forKey: .verifiedPullRequestKeys)
         try container.encodeIfPresent(pendingLedgerPullRequestKeys, forKey: .pendingLedgerPullRequestKeys)
         try container.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
+        if !answersChildQuestions { try container.encode(false, forKey: .answersChildQuestions) }
+        if pullRequestsAreSet { try container.encode(true, forKey: .pullRequestsAreSet) }
         if let startingPrompt, !startingPrompt.isEmpty {
             let encoded = Self.encodedStartingPromptPrefix + Data(startingPrompt.utf8).base64EncodedString()
             try container.encode(encoded, forKey: .startingPrompt)
         }
         try container.encodeIfPresent(manuallyMarkedUnread, forKey: .manuallyMarkedUnread)
         try container.encodeIfPresent(parked, forKey: .parked)
+        try container.encodeIfPresent(ask, forKey: .ask)
+        try container.encodeIfPresent(pullRequestWatch, forKey: .pullRequestWatch)
         try container.encodeIfPresent(runningStartedAtMilliseconds, forKey: .runningStartedAtMilliseconds)
         try container.encodeIfPresent(runningRequestIdentity, forKey: .runningRequestIdentity)
     }
@@ -421,12 +463,14 @@ struct SessionChildSummary: Equatable, Sendable {
     var runningCount: Int = 0
     var waitingCount: Int = 0
     var failedCount: Int = 0
+    var parkedCount: Int = 0
 
     init(children: [Session]) {
         self.totalCount = children.count
         self.runningCount = children.filter { $0.status == .running }.count
         self.waitingCount = children.filter { $0.status == .waiting }.count
         self.failedCount = children.filter { $0.failedRequest != nil }.count
+        self.parkedCount = children.filter { $0.parked?.state == .parked }.count
     }
 
     var label: String {
@@ -435,6 +479,7 @@ struct SessionChildSummary: Equatable, Sendable {
         if runningCount > 0 { details.append("\(runningCount) running") }
         if waitingCount > 0 { details.append("\(waitingCount) waiting") }
         if failedCount > 0 { details.append("\(failedCount) failed") }
+        if parkedCount > 0 { details.append("\(parkedCount) parked") }
         return details.isEmpty ? base : "\(base) · \(details.joined(separator: ", "))"
     }
 }
@@ -507,6 +552,8 @@ extension Project {
     var backgroundWorkCount: Int { sessions.filter(\.hasBackgroundWork).count }
     var scheduledCount: Int { sessions.filter { !$0.schedules.isEmpty }.count }
     var failedCount: Int { sessions.filter { $0.failedRequest != nil }.count }
+    var askingCount: Int { sessions.filter { $0.ask != nil }.count }
+    var parkedCount: Int { sessions.filter { $0.parked?.state == .parked }.count }
     var hasUnread: Bool { sessions.contains { $0.isUnread } }
     var hasBackgroundWork: Bool { backgroundWorkCount > 0 }
 
@@ -616,12 +663,12 @@ extension Project {
 
     /// Whether a child session should auto-peek while its parent is collapsed.
     func shouldAutoPeekChild(_ child: Session) -> Bool {
-        child.id == selectedSessionId || child.status == .waiting
+        child.id == selectedSessionId || child.status == .waiting || child.ask != nil
     }
 
     /// Ordered rows to render in `SessionList`: top-level sessions in project order,
     /// each immediately followed by all of its children when expanded or its
-    /// auto-peeked children (selected or waiting) when collapsed.
+    /// auto-peeked children when collapsed.
     func sessionDisplayItems(expandedParentIds: Set<String>) -> [SessionDisplayItem] {
         let effectiveParents = effectiveParentSessionIdsBySessionId()
         var childrenByParentId: [String: [Session]] = [:]
@@ -680,6 +727,7 @@ enum FleetActivityKind: String, CaseIterable, Equatable, Sendable {
     case scheduled
     case waiting
     case failed
+    case asks
     case ready
 
     func matches(_ session: Session) -> Bool {
@@ -689,6 +737,7 @@ enum FleetActivityKind: String, CaseIterable, Equatable, Sendable {
         case .scheduled: return !session.schedules.isEmpty
         case .waiting: return session.status == .waiting
         case .failed: return session.failedRequest != nil
+        case .asks: return session.ask != nil
         case .ready: return session.finishedUnseen
         }
     }

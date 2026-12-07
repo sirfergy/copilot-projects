@@ -25,10 +25,25 @@ public struct ControlRequest: Codable, Sendable {
     public var prompt: String?
     /// How `send-session-prompt` delivers its prompt. Absent means `.enqueue`.
     public var promptMode: RemotePromptMode?
+    /// The session whose terminal `send-session-prompt` was run in, which the app names in a
+    /// first line before the prompt. Absent for a prompt sent from outside any session.
+    public var senderSessionId: String?
     public var hostId: String?
     public var parentSessionId: String?
     /// The queued prompt `queued-prompts` acts on.
     public var messageId: String?
+    /// The model `set-session-model` switches to, or `new-copilot-session` starts
+    /// Copilot with, and the reasoning effort and context size chosen with it.
+    public var model: String?
+    public var reasoningEffort: String?
+    public var contextTier: String?
+    /// The prompt template `new-copilot-session` puts before its prompt, and
+    /// whether it starts Copilot in autopilot.
+    public var promptTemplate: String?
+    public var autopilot: Bool?
+    /// Whether `resume-copilot-session` leaves the selection alone in a project that has
+    /// tabs. Absent means a tab it opens takes the selection.
+    public var keepSelection: Bool?
 
     public init(command: String) {
         self.command = command
@@ -60,6 +75,10 @@ public struct ControlResponse: Codable, Sendable {
 }
 
 public enum Wire {
+    /// The app never drops a request of up to this many bytes, before the end of its line, for its size. It
+    /// may drop a longer one.
+    public static let maximumRequestBytes = 64 * 1024
+
     /// Encodes a value to a single line of JSON terminated by `\n`.
     public static func encodeLine<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()

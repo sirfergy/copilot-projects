@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 4,
+  "updatedAt": "2026-11-30T00:00:00Z",
+  "copilotSessionId": "conversation",
+  "turns": [{
+    "id": "turn-1", "startedAt": "2026-11-30T00:00:00Z",
+    "kind": "foreground", "userContent": "Example",
+    "assistantMessages": [],
+    "tools": [{ "id": "call-view", "name": "view", "title": "shot.jpg", "success": true }],
+    "isAborted": false,
+    "images": [
+      { "imageId": 16777217, "contentVersion": 18446744073709551614, "contentVersionText": "18446744073709551614",
+        "pixelWidth": 240, "pixelHeight": 120, "isPromptAttachment": true },
+      { "imageId": 33554433, "contentVersion": 18446744073709551613, "contentVersionText": "18446744073709551613",
+        "pixelWidth": 90, "pixelHeight": 60, "toolCallId": "call-view" }
+    ]
+  }, {
+    "id": "turn-2", "startedAt": "2026-11-30T00:01:00Z",
+    "kind": "foreground", "userContent": "Example",
+    "assistantMessages": [], "tools": [], "isAborted": false,
+    "images": [
+      { "imageId": 42, "contentVersion": 7, "contentVersionText": "7", "displayedAt": "2026-11-30T00:01:05Z" }
+    ]
+  }]
+}

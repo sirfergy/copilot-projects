@@ -1131,7 +1131,7 @@ public struct MarkdownText: View, Equatable {
         }
     }
 
-    fileprivate static func copyToPasteboard(_ string: String) {
+    static func copyToPasteboard(_ string: String) {
         #if canImport(UIKit) && !os(watchOS)
         UIPasteboard.general.string = string
         #elseif canImport(AppKit)
@@ -1157,8 +1157,7 @@ private struct MarkdownCodeBlockView: View {
             .padding(.trailing, 54)
             .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             // A minimum height with no maximum takes a smaller height proposal, so a code block
-            // taller than 54 pt shrank to it and was clipped: copilot-projects-ios's
-            // testMarkdownMessageResistsVerticalTruncation measured 481 pt against 494 pt.
+            // taller than 54 pt shrank to it and was clipped.
             .fixedSize(horizontal: false, vertical: true)
             #else
             .padding(.trailing, 34)
@@ -2162,7 +2161,7 @@ extension MarkdownText {
 }
 
 #if canImport(UIKit) && !os(watchOS)
-/// A read-only `UITextView` that provides standard iOS text selection controls
+/// A read-only `UITextView` that provides the system's standard text selection controls
 /// (word/range highlighting, draggable grabber handles, and the system edit menu)
 /// without scrolling independently or clipping selection handles.
 public final class MarkdownSelectableTextView: UITextView {
@@ -3030,10 +3029,13 @@ public final class MarkdownSelectableTextView: NSTextView {
         return result
     }
 
+    /// AppKit sizes the view from this whenever it lays the view out itself, as it does to build the
+    /// context menu, so wrapping text reports its size at the width it is placed at. Reported at the
+    /// last width SwiftUI proposed, the full-width transcript's minimum, a right click on a link made
+    /// the message as tall as it is in the side drawer, and it lay over the turns above it.
     public override var intrinsicContentSize: NSSize {
-        let targetWidth = wrapsText && preferredMaxLayoutWidth > 0
-            ? preferredMaxLayoutWidth
-            : CGFloat.greatestFiniteMagnitude
+        let width = frame.width > 0 ? frame.width : preferredMaxLayoutWidth
+        let targetWidth = wrapsText && width > 0 ? width : CGFloat.greatestFiniteMagnitude
         return measuredSize(forWidth: targetWidth)
     }
 
@@ -3066,8 +3068,7 @@ public final class MarkdownSelectableTextView: NSTextView {
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         isMeasuring = false
-        // AppKit's constraint pass measures through intrinsicContentSize at the last width SwiftUI
-        // proposed, which needn't be the width SwiftUI placed the view at. Left laid out at it, a
+        // SwiftUI measures at widths it then doesn't place the view at. Left laid out at one, a
         // question in the full-width transcript wrapped at 850 pt in a 935 pt card and its last
         // lines were cut off.
         setFrameSize(placedSize)
@@ -3083,6 +3084,8 @@ public final class MarkdownSelectableTextView: NSTextView {
     private var isMeasuring = false
 
     public override func setFrameSize(_ newSize: NSSize) {
+        // Wrapping text keeps its width through a measurement, so only a placement changes it.
+        let placedAtAnotherWidth = wrapsText && newSize.width != frame.width
         super.setFrameSize(newSize)
         if !isMeasuring, newSize.width > 0, let textContainer {
             let containerWidth = wrapsText
@@ -3093,6 +3096,7 @@ public final class MarkdownSelectableTextView: NSTextView {
                 height: CGFloat.greatestFiniteMagnitude
             )
         }
+        if placedAtAnotherWidth { invalidateIntrinsicContentSize() }
     }
 
     public override func draw(_ dirtyRect: NSRect) {

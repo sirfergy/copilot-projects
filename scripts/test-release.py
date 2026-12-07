@@ -526,7 +526,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(any(cmd == "codesign" for _, cmd, _ in self.calls))
 
     def test_actual_assembler_keeps_any_explicit_version(self):
-        # copilot-projects-remote's CI assembles with VERSION=0.0.0; only release.sh requires date versions.
+        # An integration's CI assembles with VERSION=0.0.0; only release.sh requires date versions.
         for version in ("0.0.0", "2026.10.8.3"):
             with self.subTest(version=version):
                 result = self.run_assembler(version=version)
@@ -840,7 +840,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_first_date_release_accepts_the_legacy_predecessor(self):
         sha = self.git(self.project_root, "rev-parse", "HEAD")
-        # This repository's last legacy release, and the integration's (copilot-projects-remote).
+        # This repository's last legacy release, and the integration's.
         for latest, older in (
             ("v0.9.121", "v0.9.99,v0.9.120,v0.9.121-rc1,v0.9"),
             ("v0.10.55", "v0.9.121,v0.10.9,v0.10.54"),
@@ -882,7 +882,7 @@ class ReleaseTests(unittest.TestCase):
         self.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
         return root
 
-    def run_release_validation(self, root, date, event="push", version="", latest=""):
+    def run_release_validation(self, root, date, event="push", version="", latest="", named=True):
         script = self.root / "validate-release.sh"
         script.write_text(workflow_step_script("release"))
         output = self.root / "github-output"
@@ -891,7 +891,9 @@ class ReleaseTests(unittest.TestCase):
         self.env.update(
             GITHUB_REF="refs/heads/main", GITHUB_SHA=head, GITHUB_OUTPUT=str(output),
             GITHUB_STEP_SUMMARY=str(self.root / "github-summary"), EVENT_NAME=event,
-            INPUT_VERSION=version, MOCK_DATE=date, MOCK_MERGED_SHA=head, MOCK_LATEST_TAG=latest,
+            INPUT_VERSION=version, MOCK_DATE=date, MOCK_LATEST_TAG=latest,
+            # Unnamed: the pull request GitHub lists was merged as another commit.
+            MOCK_MERGED_SHA=head if named else "0" * 40,
         )
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=root, env=self.env,
@@ -960,6 +962,21 @@ class ReleaseTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn(message, result.stdout)
                     self.assertEqual(outputs, {})
+
+    def test_workflow_fails_a_merge_github_names_no_pull_request_for_and_skips_a_direct_push(self):
+        root = self.release_checkout("unnamed", ("v0.9.121",))
+        self.git(root, "commit", "--allow-empty", "-qm", "resume an ended session in a new tab (#424)")
+        result, outputs = self.run_release_validation(root, "2026 10 08 PDT", latest="v0.9.121", named=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("so nothing was released.\nRun this job again when no Release run is running or waiting",
+                      result.stdout)
+        self.assertEqual(outputs, {})
+
+        self.git(root, "commit", "--allow-empty", "-qm", "pushed straight to main")
+        result, outputs = self.run_release_validation(root, "2026 10 08 PDT", latest="v0.9.121", named=False)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(outputs, {"should_release": "false"})
+        self.assertIn("was not created by a PR merge to main", (self.root / "github-summary").read_text())
 
     def test_workflow_skips_its_tests_only_for_a_tree_a_green_pull_request_run_tested(self):
         root = self.release_checkout("tested", ("v0.9.121",))
@@ -1152,6 +1169,29 @@ class ReleaseVersionTests(unittest.TestCase):
             with self.subTest(pulls=pulls):
                 result = self.call("is_pull_request_merge_to_main", sha, stdin=json.dumps(pulls))
                 self.assertEqual(result.returncode == 0, releases, result.stderr)
+
+    def test_a_merge_is_missing_its_pull_request_when_github_names_no_merged_one_for_a_numbered_subject(self):
+        # 10f562f, the squash merge of pull request 424.
+        sha = "10f562f4ad6788e8b8c3a5637e94310174aa9709"
+        numbered = "add a command that resumes an ended copilot session in a new tab (#424)"
+        merged = {"merged_at": "2026-12-02T17:46:31Z", "base": {"ref": "main"}, "merge_commit_sha": sha}
+        merge_commit = "Merge pull request #283 from sirfergy/a-branch"
+        for pulls, subject, missing in (
+            ([], numbered, True),
+            ([], merge_commit, True),
+            # Listed before GitHub records its merge.
+            ([{**merged, "merged_at": None}], numbered, True),
+            # Merged into another branch and then pushed to main: GitHub names it.
+            ([{**merged, "base": {"ref": "release"}}], numbered, False),
+            # A direct push, and subjects that are not a merge's own.
+            ([], "pushed straight to main", False),
+            ([], f'Revert "{numbered}"', False),
+            ([], f'Revert "{merge_commit}"', False),
+            ([], "add a command(#424)", False),
+        ):
+            with self.subTest(pulls=pulls, subject=subject):
+                result = self.call("is_merge_missing_its_pull_request", sha, subject, stdin=json.dumps(pulls))
+                self.assertEqual(result.returncode == 0, missing, result.stderr)
 
 
 class KeychainSearchTests(unittest.TestCase):

@@ -132,10 +132,24 @@ class FakeSession {
         cursorStatus: "ok",
       };
     };
+    // The newest page of the log as Copilot answers a backward read: the newest
+    // matching events, in order, and whether it looked at the log's first event.
+    this.eventLog = () => this.getEvents();
+    this.eventLogTailCalls = [];
+    this.eventLogTailHandler = async ({ max, types }) => {
+      const log = await this.eventLog();
+      const events = [];
+      let oldest = log.length;
+      while (oldest > 0 && events.length < max) {
+        oldest -= 1;
+        if (types.includes(log[oldest].type)) events.unshift(log[oldest]);
+      }
+      return { events, hasMore: oldest > 0 };
+    };
     this.processing = false;
     this.runtimeCalls = [];
     this.workflowCalls = [];
-    this.statusHandler = async () => ({ version: "1.0.84-8", protocolVersion: 3 });
+    this.statusHandler = async () => ({ version: "1.0.113-0", protocolVersion: 4 });
     this.sessionLimits = null;
     this.metadataHandler = async ({ sessionId }) => ({
       sessionId, isRemote: false, sessionLimits: this.sessionLimits,
@@ -158,6 +172,7 @@ class FakeSession {
     this.queueProcessHandler = async () => null;
     this.extensionsReloadHandler = async () => null;
     this.scheduleListHandler = async () => ({ entries: [] });
+    this.taskListHandler = async () => ({ tasks: [] });
     this.userInputHandler = async () => ({ success: true });
     this.elicitationHandler = async () => ({ success: true });
     this.modelSwitchHandler = async (request) => ({
@@ -216,6 +231,10 @@ class FakeSession {
           return { sessionId: this.foregroundSessionId ?? this.sessionId };
         }
         if (method === "session.eventLog.read") {
+          if (params.direction === "backward") {
+            this.eventLogTailCalls.push(params);
+            return this.eventLogTailHandler(params);
+          }
           this.questionEventCalls.push(params);
           return this.questionEventHandler(params);
         }
@@ -228,6 +247,7 @@ class FakeSession {
           this.queueProcessCalls.push(params);
           return this.queueProcessHandler(params);
         }
+        if (method === "session.tasks.list") return this.taskListHandler(params);
         this.runtimeCalls.push({ method, ...params });
         if (method === "session.metadata.snapshot") return this.metadataHandler(params);
         if (method === "session.metadata.isProcessing") return this.processingHandler(params);
@@ -250,9 +270,8 @@ class FakeSession {
           return { success: true };
         }
         if (method === "session.options.update") {
-          // SDK protocol 4 reads the limits under execution, protocol 3 in the flat field.
-          const { protocolVersion } = await this.statusHandler();
-          const limits = protocolVersion === 4 ? params.execution?.limits : params.sessionLimits;
+          // Like the runtime, take the limits under execution and not in the flat field.
+          const limits = params.execution?.limits;
           if (limits !== undefined) this.sessionLimits = limits;
           return { success: true };
         }
@@ -341,6 +360,10 @@ async function waitFor(predicate, message, timeoutMs = 2_000) {
     if (value) return value;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+  // A last look, so a process that stood still past the deadline cannot fail a wait whose condition
+  // holds. On Dec 1 a 2 s wait gave up once on a busy machine; the rerun took 83 ms.
+  const late = predicate();
+  if (late) return late;
   assert.fail(message);
 }
 
@@ -477,7 +500,7 @@ test("a join that loses the hook-reload race resumes on the next frame boundary"
   timeout: 10_000,
 }, async (t) => {
   const delivered = rpcFrame(JSON.stringify({ jsonrpc: "2.0", method: "session.lifecycle", params: {} }));
-  const split = rpcFrame(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 3 } }));
+  const split = rpcFrame(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 4 } }));
   const staleInput = () => {};
   const staleOutput = () => {};
   const keptInput = () => {};
@@ -842,12 +865,16 @@ test("the park check answers idle or busy and never sends anything to the runtim
   const runtime = await createRuntime(t);
   const capabilities = (await workflowReady(runtime)).capabilities;
   assert.ok(capabilities.includes("session-park-check"));
+  const refusalsOf = captureRefusals(t);
+  let asked;
   const ask = async () => {
-    const request = workflowHandoff(runtime, "session-park-check", {});
-    await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, request.operationId)?.state),
+    asked = workflowHandoff(runtime, "session-park-check", {});
+    await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, asked.operationId)?.state),
       "park check was not answered");
-    return receipt(runtime, request.operationId).state;
+    return receipt(runtime, asked.operationId).state;
   };
+  // What the log says the last refusal read.
+  const logged = (...fields) => fields.map((field) => refusalsOf(asked)[0][field]);
   assert.equal(await ask(), "applied");
 
   const idleActivity = runtime.session.activityHandler;
@@ -863,6 +890,7 @@ test("the park check answers idle or busy and never sends anything to the runtim
     return idleActivity(params);
   };
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("activityMoved"), [true]);
   runtime.session.activityHandler = idleActivity;
   await runtime.session.emit("elicitation.requested", pendingURLQuestion("open"));
   assert.equal(await ask(), "rejected");
@@ -872,8 +900,17 @@ test("the park check answers idle or busy and never sends anything to the runtim
     items: [{ kind: "command", id: "queued" }], steeringMessages: [], inFlightSteeringCount: 0,
   });
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages"), [1, 0]);
+  // Steering messages that wait, and one a running turn has taken.
+  runtime.session.pendingItemsHandler = async () => ({ items: [], steeringMessages: ["", ""], inFlightSteeringCount: 0 });
+  assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [0, 2, 0]);
+  runtime.session.pendingItemsHandler = async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 1 });
+  assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [0, 0, 1]);
   runtime.session.pendingItemsHandler = async () => { throw new Error("unavailable"); };
   assert.equal(await ask(), "rejected");
+  assert.deepEqual(logged("queueItems", "steeringMessages", "inFlightSteeringCount"), [null, null, null]);
   runtime.session.pendingItemsHandler = null;
   assert.equal(await ask(), "applied");
 
@@ -978,14 +1015,15 @@ test("restart cannot reuse question recovery from a previous conversation", {
   assert.equal(runtime.session.workflowCalls[0].sessionId, nextID);
 });
 
-test("restart waits for oversized questions that cannot be displayed remotely", {
+test("restart waits for questions that cannot be displayed remotely", {
   concurrency: false,
 }, async (t) => {
   for (const kind of ["elicitation", "user_input"]) {
     for (const recovered of [false, true]) {
+      // A form with no schema and no link, and a question with more than fifty choices, are left to the terminal.
       const data = kind === "elicitation"
-        ? { ...pendingURLQuestion("oversized"), message: "x".repeat(16_385) }
-        : { requestId: "oversized", question: "x".repeat(16_385), choices: ["Continue"] };
+        ? { requestId: "terminal-only", message: "Confirm in the terminal" }
+        : { requestId: "terminal-only", question: "Which?", choices: Array.from({ length: 51 }, (_, index) => `${index}`) };
       const runtime = await createRuntime(t, (session) => {
         if (recovered) session.questionEvents.push(questionEvent(`${kind}.requested`, data));
       });
@@ -1000,7 +1038,7 @@ test("restart waits for oversized questions that cannot be displayed remotely", 
       assert.equal(receipt(runtime, pending.operationId).state, "rejected", `${kind} recovered=${recovered}`);
       assert.deepEqual(runtime.session.workflowCalls, []);
 
-      await runtime.session.emit(`${kind}.completed`, { requestId: "oversized" }, {}, !recovered);
+      await runtime.session.emit(`${kind}.completed`, { requestId: "terminal-only" }, {}, !recovered);
       if (recovered) runtime.intervalCallback();
       await new Promise(resolve => setImmediate(resolve));
       const ready = workflowHandoff(runtime, "session-restart", {});
@@ -1011,11 +1049,13 @@ test("restart waits for oversized questions that cannot be displayed remotely", 
   }
 });
 
-test("a heartbeat restart or MCP reload waits for question recovery without delaying exact receipt replay", {
+test("a heartbeat restart, MCP reload or park check waits for question recovery without delaying exact receipt replay", {
   concurrency: false,
 }, async (t) => {
-  const kinds = ["session-restart", "session-reload-mcp"];
+  const kinds = ["session-restart", "session-reload-mcp", "session-park-check"];
   for (const [kind, delayed] of kinds.flatMap((kind) => [[kind, false], [kind, true]])) {
+    // A park check sends nothing to the runtime.
+    const calls = kind === "session-park-check" ? 0 : 1;
     const runtime = await createRuntime(t);
     await workflowReady(runtime);
     const emptyPage = { events: [], cursor: "tail", hasMore: false, cursorStatus: "ok" };
@@ -1041,7 +1081,7 @@ test("a heartbeat restart or MCP reload waits for question recovery without dela
     await waitFor(() => ["applied", "rejected"].includes(receipt(runtime, fields.operationId)?.state),
       `heartbeat did not dispatch ${kind} after recovery`);
     assert.equal(receipt(runtime, fields.operationId).state, "applied");
-    assert.equal(runtime.session.workflowCalls.length, 1);
+    assert.equal(runtime.session.workflowCalls.length, calls);
 
     const applied = receipt(runtime, fields.operationId);
     runtime.session.questionEventHandler = () => new Promise(resolve => { finish = resolve; });
@@ -1049,7 +1089,7 @@ test("a heartbeat restart or MCP reload waits for question recovery without dela
     runtime.intervalCallback();
     await waitFor(() => !realExistsSync(path), "receipt replay waited for question recovery");
     assert.deepEqual(receipt(runtime, fields.operationId), applied);
-    assert.equal(runtime.session.workflowCalls.length, 1);
+    assert.equal(runtime.session.workflowCalls.length, calls);
   }
 });
 
@@ -1156,30 +1196,37 @@ const idleChecks = {
   foregroundTurnActive: false, scheduledTurnActive: false, subagents: 0, questionEvents: 0, pendingInput: false,
 };
 
-test("the log says which check refused a busy session's restart", {
+test("the log says which check refused a busy session's restart or park check", {
   concurrency: false,
 }, async (t) => {
   const refusalsOf = captureRefusals(t);
-  for (const [busy, failed] of [
+  for (const [busy, failed, kind = "session-restart"] of [
     ["question", { questionEvents: 1, pendingInput: true }],
     ["runtime", { freshActiveWork: true }],
+    // What only a park check reads: here a schedule the tracker has not listed yet.
+    ["schedule", {
+      scheduleEntries: 1, queueItems: 0, steeringMessages: 0, inFlightSteeringCount: 0, activityMoved: false,
+      schedules: 0, pendingMessages: 0,
+    }, "session-park-check"],
   ]) {
     const runtime = await createRuntime(t);
     await workflowReady(runtime);
     if (busy === "question") {
       await runtime.session.emit("elicitation.requested", pendingURLQuestion("missed"), {}, false);
-    } else {
+    } else if (busy === "runtime") {
       runtime.session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
+    } else {
+      runtime.session.scheduleListHandler = async () => ({ entries: [{ id: 1 }] });
     }
-    const request = workflowHandoff(runtime, "session-restart", {});
-    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "busy restart not rejected");
+    const request = workflowHandoff(runtime, kind, {});
+    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", `busy ${kind} not rejected`);
     assert.deepEqual(refusalsOf(request), [{
       freshProcessing: false, freshActiveWork: false, sendStarted: false, ...idleChecks, ...failed,
     }]);
   }
 });
 
-test("the log of a restart refused during a heartbeat's question read shows only questions not caught up", {
+test("the log of a restart or park check refused during a heartbeat's question read shows only questions not caught up", {
   concurrency: false,
 }, async (t) => {
   const refusalsOf = captureRefusals(t);
@@ -1193,9 +1240,14 @@ test("the log of a restart refused during a heartbeat's question read shows only
   t.after(() => finish?.());
   runtime.intervalCallback();
   await waitFor(() => finish, "heartbeat question read did not start");
-  const request = workflowHandoff(runtime, "session-restart", {});
-  await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "restart not rejected");
-  assert.deepEqual(refusalsOf(request), [{ payload: true, capable: true, ...idleChecks, questionsCaughtUp: false }]);
+  for (const kind of ["session-restart", "session-park-check"]) {
+    const request = workflowHandoff(runtime, kind, {});
+    await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", `${kind} not rejected`);
+    assert.deepEqual(refusalsOf(request), [{
+      payload: true, capable: true, ...idleChecks, questionsCaughtUp: false,
+      ...(kind === "session-park-check" && { schedules: 0, pendingMessages: 0 }),
+    }]);
+  }
 });
 
 test("a completed native send invalidates restart preflight before a delayed turn-start event", {
@@ -1392,11 +1444,16 @@ test("the park check waits for live schedules instead of trusting the empty star
 test("a waiting schedule does not block a restart or an MCP reload", {
   concurrency: false,
 }, async (t) => {
+  const refusalsOf = captureRefusals(t);
   for (const [kind, command] of [["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]) {
     const runtime = await createRuntime(t, (session) => {
       session.scheduleListHandler = async () => ({ entries: [{ id: "scheduled-work" }] });
     });
     await waitFor(() => (readSnapshot(runtime).workflow?.schedules ?? []).length === 1, "schedule not published");
+    // It does block a park check, and the log says the tracker has it listed.
+    const park = workflowHandoff(runtime, "session-park-check", {});
+    await waitFor(() => refusalsOf(park)[0], "scheduled park check not refused");
+    assert.deepEqual([refusalsOf(park)[0].schedules, refusalsOf(park)[0].pendingMessages], [1, 0]);
     const request = workflowHandoff(runtime, kind, {});
     await waitFor(() => receipt(runtime, request.operationId)?.state === "applied", `scheduled ${kind} not queued`);
     assert.deepEqual(runtime.session.workflowCalls, [{
@@ -1408,6 +1465,7 @@ test("a waiting schedule does not block a restart or an MCP reload", {
 test("unavailable or malformed schedule observations cannot admit a park", {
   concurrency: false,
 }, async (t) => {
+  const refusalsOf = captureRefusals(t);
   for (const result of [null, {}, { entries: "unknown" }, new Error("schedule query failed")]) {
     const runtime = await createRuntime(t, (session) => {
       session.rpc.schedule.list = async () => ({ entries: [] });
@@ -1420,6 +1478,7 @@ test("unavailable or malformed schedule observations cannot admit a park", {
     const request = workflowHandoff(runtime, "session-park-check", {});
     await waitFor(() => receipt(runtime, request.operationId)?.state === "rejected", "unknown schedules were accepted");
     assert.deepEqual(runtime.session.workflowCalls, []);
+    assert.equal(refusalsOf(request)[0].scheduleEntries, null);
   }
 });
 
@@ -1902,6 +1961,11 @@ test("queue actions find a queued prompt by its messageId and report one that ha
     await waitFor(() => listed().join() === items.map((item) => item.messageId).join(), "queue was not published");
   };
   await published();
+  // A park check is refused while prompts are queued, and the log says how many.
+  const refusalsOf = captureRefusals(t);
+  const park = workflowHandoff(runtime, "session-park-check", {});
+  await waitFor(() => refusalsOf(park)[0], "park check not refused over queued prompts");
+  assert.deepEqual([refusalsOf(park)[0].schedules, refusalsOf(park)[0].pendingMessages], [0, 3]);
   const act = async (kind, messageId) => {
     const request = workflowHandoff(runtime, kind, { messageId });
     const answered = () => ["applied", "rejected"].includes(receipt(runtime, request.operationId)?.state);
@@ -1961,18 +2025,21 @@ test("a prompt queued as part of a batch is neither sent now nor taken back on i
   assert.deepEqual(runtime.session.workflowCalls, []);
 });
 
+// Hands the tracker an action and answers how it ended, with the error code when there is one.
+async function workflowAnswer(runtime, kind, action) {
+  const request = workflowHandoff(runtime, kind, action);
+  const terminal = () => ["applied", "rejected", "indeterminate"].includes(receipt(runtime, request.operationId)?.state);
+  await waitFor(terminal, `${kind} was not answered`);
+  const { state, errorCode } = receipt(runtime, request.operationId);
+  return errorCode ? `${state} ${errorCode}` : state;
+}
+
 test("a rename sets the session's name whatever Copilot is doing, and a bad name never reaches it", {
   concurrency: false,
 }, async (t) => {
   const runtime = await createRuntime(t);
   assert.ok((await workflowReady(runtime)).capabilities.includes("session-rename"));
-  const answer = async (kind, action) => {
-    const request = workflowHandoff(runtime, kind, action);
-    const terminal = () => ["applied", "rejected", "indeterminate"].includes(receipt(runtime, request.operationId)?.state);
-    await waitFor(terminal, `${kind} was not answered`);
-    const { state, errorCode } = receipt(runtime, request.operationId);
-    return errorCode ? `${state} ${errorCode}` : state;
-  };
+  const answer = (kind, action) => workflowAnswer(runtime, kind, action);
   // Copilot is sent the name that was checked: the trimmed one.
   assert.equal(await answer("session-rename", { name: "  New name \n" }), "applied");
   // Copilot takes a name while it waits on a permission, where a send is refused.
@@ -2006,6 +2073,84 @@ test("a runtime without the rename request refuses a rename and stops offering i
   const { capabilities } = await workflowReady(runtime);
   assert.equal(capabilities.includes("session-rename"), false);
   assert.ok(capabilities.includes("session-abort"));
+});
+
+test("an autopilot switch queues Copilot's /autopilot while Copilot works, with on or off only when asked", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  assert.ok((await workflowReady(runtime)).capabilities.includes("session-autopilot"));
+  const answer = (action, kind = "session-autopilot") => workflowAnswer(runtime, kind, action);
+  // A running turn refuses a restart. The switch waits its turn in Copilot's own queue.
+  runtime.session.processing = true;
+  assert.equal(await answer({}, "session-restart"), "rejected target-unavailable");
+  for (const action of [{}, { autopilot: true }, { autopilot: false }]) {
+    assert.equal(await answer(action), "applied", JSON.stringify(action));
+  }
+  const commands = ["/autopilot", "/autopilot on", "/autopilot off"].map((command) => ({
+    method: "session.commands.enqueue", sessionId: runtime.copilotSessionId, command,
+  }));
+  assert.deepEqual(runtime.session.workflowCalls, commands);
+  // On or off is all it says, and no other action may say either.
+  for (const action of [{ autopilot: "on" }, { autopilot: 1 }, { prompt: "an objective" }]) {
+    assert.equal(await answer(action), "rejected target-unavailable", JSON.stringify(action));
+  }
+  assert.equal(await answer({ autopilot: true }, "session-abort"), "rejected target-unavailable");
+  assert.deepEqual(runtime.session.workflowCalls, commands);
+  // Copilot queues no commands for a session that is not local.
+  runtime.session.enqueueHandler = async () => ({ queued: false });
+  assert.equal(await answer({}), "rejected");
+});
+
+test("the snapshot carries Copilot's mode from its metadata and its change event, while the tracker can see Copilot", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session) => {
+    const metadata = session.metadataHandler;
+    session.currentMode = "autopilot";
+    session.metadataHandler = async (params) => ({ ...await metadata(params), currentMode: session.currentMode });
+  });
+  await waitFor(() => readSnapshot(runtime).mode === "autopilot", "the mode at start was not published");
+  // Copilot announces a change, and the snapshot has it before the next poll.
+  runtime.session.currentMode = "interactive";
+  await runtime.session.emit("session.mode_changed", { previousMode: "autopilot", newMode: "interactive" });
+  assert.equal(readSnapshot(runtime).mode, "interactive");
+  // A sub-agent's change is not the session's.
+  await runtime.session.emit(
+    "session.mode_changed", { previousMode: "interactive", newMode: "autopilot" }, { agentId: "agent-1" }
+  );
+  assert.equal(readSnapshot(runtime).mode, "interactive");
+  // A poll finds a change that no event announced.
+  runtime.session.currentMode = "plan";
+  await heartbeat(runtime);
+  await waitFor(() => readSnapshot(runtime).mode === "plan", "the polled mode was not published");
+  // A read sent before a change and answered after its event does not put the old mode back.
+  const answer = runtime.session.metadataHandler;
+  const held = [];
+  runtime.session.metadataHandler = async (params) => {
+    const before = await answer(params);
+    await new Promise((resolve) => held.push(resolve));
+    return before;
+  };
+  runtime.intervalCallback();
+  await waitFor(() => held.length > 0, "the read was not sent");
+  runtime.session.metadataHandler = answer;
+  runtime.session.currentMode = "autopilot";
+  await runtime.session.emit("session.mode_changed", { previousMode: "plan", newMode: "autopilot" });
+  held.forEach((release) => release());
+  await settled();
+  assert.equal(readSnapshot(runtime).mode, "autopilot");
+  // A read sent after the event is applied.
+  runtime.session.currentMode = "interactive";
+  await heartbeat(runtime);
+  await waitFor(() => readSnapshot(runtime).mode === "interactive", "a later poll's mode was not published");
+  // A tracker that has lost Copilot cannot see the mode, and reports none.
+  runtime.session.metadataHandler = async () => { throw new Error("Connection is closed."); };
+  await heartbeat(runtime);
+  await waitFor(
+    () => readSnapshot(runtime).error?.includes("Connection is closed"), "the disconnect was not published"
+  );
+  assert.equal(readSnapshot(runtime).mode, undefined);
 });
 
 test("native sends are fenced by permissions and budget decisions", {
@@ -2047,11 +2192,18 @@ test("native actions after rotation never use the SDK's stale join-time session"
 test("old runtime and missing budget metadata never advertise unsupported controls", {
   concurrency: false,
 }, async (t) => {
-  const old = await createRuntime(t, (session) => {
-    session.statusHandler = async () => ({ version: "1.0.70", protocolVersion: 3 });
-  });
-  await waitFor(() => readSnapshot(old).workflow?.error, "missing unsupported state");
-  assert.deepEqual(readSnapshot(old).workflow.capabilities, []);
+  // Another protocol, another major version, and no version to read.
+  for (const status of [
+    { version: "1.0.112", protocolVersion: 3 },
+    { version: "2.0.0", protocolVersion: 4 },
+    { protocolVersion: 4 },
+  ]) {
+    const old = await createRuntime(t, (session) => {
+      session.statusHandler = async () => status;
+    });
+    await waitFor(() => readSnapshot(old).workflow?.error, "missing unsupported state");
+    assert.deepEqual(readSnapshot(old).workflow.capabilities, []);
+  }
   const current = await createRuntime(t, (session) => {
     session.metadataHandler = async ({ sessionId }) => ({ sessionId, isRemote: false });
   });
@@ -2102,21 +2254,6 @@ test("budget changes read back the exact limit and answers use the current pendi
     entry.method === "session.ui.handlePendingSessionLimitsExhausted"
   );
   assert.deepEqual(call.response, { action: "add", additionalAiCredits: 10 });
-  const unset = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: null });
-  await waitFor(() => receipt(runtime, unset.operationId)?.state === "applied", "budget removal missing");
-  assert.equal(runtime.session.sessionLimits, null);
-});
-
-test("a runtime on SDK protocol 4 offers the controls and takes a budget under execution", {
-  concurrency: false,
-}, async (t) => {
-  const runtime = await createRuntime(t, (session) => {
-    session.statusHandler = async () => ({ version: "1.0.113", protocolVersion: 4 });
-  });
-  await workflowReady(runtime);
-  const set = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: 30 });
-  await waitFor(() => receipt(runtime, set.operationId)?.state === "applied", "budget change not verified");
-  assert.deepEqual(runtime.session.sessionLimits, { maxAiCredits: 30 });
   const unset = workflowHandoff(runtime, "set-session-budget", { maxAiCredits: null });
   await waitFor(() => receipt(runtime, unset.operationId)?.state === "applied", "budget removal missing");
   assert.equal(runtime.session.sessionLimits, null);
@@ -2833,6 +2970,7 @@ test("polls without a durable journal keep SDK history, its model, and live turn
 
   await liveTurnsAcrossMissingJournalPolls(runtime, ["history-0", "history-1"]);
   assert.deepEqual(readSnapshot(runtime).model, { name: "fixture-model", reasoningEffort: "high" });
+  assert.equal(runtime.session.eventLogTailCalls.length, 0, "without a journal only the whole history is read");
 });
 
 test("polls without a durable journal keep a restored transcript and its dropped turns", {
@@ -3434,7 +3572,7 @@ test("a later request without a user turn neither clears nor inherits a failure"
     "the failure was not recorded", 4_000
   );
 
-  // A remote command is not a transcript boundary, but it is a new request.
+  // A remote command ends the turn before it and is a new request.
   await emit("user.message", { content: "remote", source: "command-1" });
   await emit("assistant.turn_start", { turnId: "0" });
   await emit("assistant.message", { messageId: "remote", content: "Remote reply." });
@@ -3459,6 +3597,221 @@ test("a later request without a user turn neither clears nor inherits a failure"
   assert.notEqual(second.id, failed.id);
   assert.notEqual(second.id, reply.id);
   assert.equal("error" in transcriptTurnsOf(runtime).find((turn) => turn.id === reply.id), false);
+});
+
+// The journal is read again a while after a live event, and the transcript is published a while
+// after a live message, each on a timer of the tracker's. On a busy machine both ran late and back
+// to back, so the publish came when the re-read had begun and had read nothing. A tracker from
+// `journalTracker` never runs these two timers by itself: `runTimers` runs the ones armed so far,
+// the re-read first, and its `waitFor` runs them while it waits. So no stall decides the order.
+const reReadDelay = 200;
+const publishDelay = 400;
+
+// A journal that holds one request, left open.
+function writeOpenRequest(journal, id) {
+  realMkdirSync(join(journal, ".."), { recursive: true });
+  realWriteFileSync(journal, JSON.stringify({
+    id, type: "user.message", timestamp: new Date().toISOString(), data: { content: id },
+  }) + "\n");
+}
+
+// A tracker whose transcript comes from such a journal, and an `emit` that journals each event it
+// emits except the idle.
+async function journalTracker(t) {
+  const runtime = await createRuntime(t, (session, fixture) => {
+    writeOpenRequest(durableJournal(fixture), "earlier");
+  });
+  pinCopilotHome(t, runtime);
+  await workflowReady(runtime);
+  const armed = [];
+  const setTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...args) => delay === reReadDelay || delay === publishDelay
+    ? (armed.push({ callback, delay }), setTimeout(() => {}, 0))
+    : setTimeout(callback, delay, ...args);
+  t.after(() => { globalThis.setTimeout = setTimeout; });
+  const runTimers = () => armed.splice(0).sort((a, b) => a.delay - b.delay).forEach(({ callback }) => callback());
+  const emit = async (type, data) => {
+    const event = await runtime.session.emit(type, data);
+    if (type !== "session.idle") fs.appendFileSync(durableJournal(runtime), JSON.stringify(event) + "\n");
+    return event;
+  };
+  const turn = (id) => transcriptTurnsOf(runtime).find((entry) => entry.id === id);
+  // The transcript holds the journal's turn, so the tracker's first read of the journal is over.
+  await waitFor(() => turn("earlier"), "the journal was not read at the start", 4_000);
+  const waitForRunningTimers = (predicate, ...rest) => waitFor(() => (runTimers(), predicate()), ...rest);
+  return { runtime, emit, turn, armed, runTimers, waitFor: waitForRunningTimers };
+}
+const shows = (text) => (turn) => turn?.assistantMessages.some((message) => message.content === text);
+
+// Each case leaves one turn open in the transcript and names the event that starts the next
+// request without a typed message. `before` returns the open turn's id.
+const failedRequest = async ({ emit, turn, armed, waitFor }) => {
+  const failed = await emit("user.message", { content: "record my voice" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await emit("assistant.message", { messageId: "progress", content: "Capturing playback." });
+  assert.ok(armed.some(({ delay }) => delay === publishDelay), "the publish of a live message is held");
+  await emit("assistant.turn_end", { turnId: "0" });
+  await emit("session.error", queryFailure);
+  await emit("session.idle");
+  await waitFor(() => turn(failed.id)?.error, "the failure was not recorded", 4_000);
+  return failed.id;
+};
+const remoteCommand = (emit) => emit("user.message", { content: "remote", source: "command-1" });
+for (const [name, { before, start }] of Object.entries({
+  "a remote command after a failed request": { before: failedRequest, start: remoteCommand },
+  "a remote command as the first live event": { before: async () => "earlier", start: remoteCommand },
+  "a remote command during a typed request": {
+    before: async ({ emit, turn, waitFor }) => {
+      const typed = await emit("user.message", { content: "typed" });
+      await emit("assistant.turn_start", { turnId: "0" });
+      await emit("assistant.message", { messageId: "progress", content: "Working." });
+      await waitFor(() => shows("Working.")(turn(typed.id)), "the typed request was not recorded", 4_000);
+      return typed.id;
+    },
+    start: remoteCommand,
+  },
+  "a wake after an idle": {
+    before: failedRequest,
+    start: (emit) => emit("system.notification", { content: "Agent finished" }),
+  },
+})) {
+  test(`a live reply is never shown in the turn before its request: ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const tracker = await journalTracker(t);
+    const { runtime, emit, turn, armed, runTimers, waitFor } = tracker;
+    const open = await before(tracker);
+    await start(emit);
+    await emit("assistant.turn_start", { turnId: "0" });
+    await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "stream" });
+    await emit("assistant.turn_end", { turnId: "0" });
+    const delays = armed.map(({ delay }) => delay);
+    runTimers();
+    assert.equal(shows("Remote reply.")(turn(open)), false, "the reply was shown in the turn before its request");
+    assert.deepEqual(delays, [reReadDelay], "one re-read is armed, and no publish for text that is not shown");
+
+    const reply = await waitFor(
+      () => transcriptTurnsOf(runtime).find(shows("Remote reply.")), "the reply was not recorded", 4_000
+    );
+    assert.notEqual(reply.id, open);
+    assert.equal(shows("Remote reply.")(turn(open)), false);
+
+    // Once the request's start is read from the journal, the open turn is the request's own. A
+    // message still streaming (which never reaches the journal) is shown in it whole, with the
+    // piece that came before the start was read.
+    await runtime.session.emit("assistant.message_delta", { messageId: "more", deltaContent: "ed" });
+    await emit("assistant.turn_start", { turnId: "1" });
+    await waitFor(
+      () => shows("streamed")(turn(reply.id)), "the message was not shown whole in the request's turn", 4_000
+    );
+  });
+}
+
+test("a message that starts streaming before its request has a turn is shown whole", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  // Here the journal's record of the remote command is read before its live event arrives.
+  const command = await runtime.session.emit("user.message", { content: "remote", source: "command-1" }, {}, false);
+  fs.appendFileSync(durableJournal(runtime), JSON.stringify(command) + "\n");
+  runtime.intervalCallback();
+  await waitFor(() => turn("earlier")?.endedAt, "the remote command was not read", 4_000);
+  await runtime.session.emit(command.type, command.data, { id: command.id });
+  // The request has no turn of its own until its first message or tool is read.
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "stream" });
+  const tool = await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(() => turn(tool.id), "the request's turn was not recorded", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "ed" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await waitFor(
+    () => shows("streamed")(turn(tool.id)), "the message was not shown whole in the request's turn", 4_000
+  );
+});
+
+test("live text is still shown after the journal is replaced by one without the request's start", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  await waitFor(() => turn("earlier")?.endedAt, "the remote command was not read", 4_000);
+  // A shorter journal that never held the remote command; a live event has it read.
+  writeOpenRequest(durableJournal(runtime), "replaced");
+  await runtime.session.emit("assistant.turn_start", { turnId: "0" });
+  await waitFor(() => turn("replaced"), "the new journal was not read", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "late", deltaContent: "streamed" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await waitFor(
+    () => shows("streamed")(turn("replaced")), "live text was withheld after the journal was replaced", 4_000
+  );
+});
+
+test("live text is shown after the journal is replaced before the request's start is read", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  const journal = durableJournal(runtime);
+  await runtime.session.emit("user.message", { content: "remote", source: "command-1" });
+  // The new journal never holds the remote command.
+  realRmSync(journal);
+  writeOpenRequest(journal, "replaced");
+  await waitFor(() => turn("replaced"), "the new journal was not read", 4_000);
+  await runtime.session.emit("assistant.message_delta", { messageId: "reply", deltaContent: "streamed" });
+  await emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(
+    () => shows("streamed")(turn("replaced")), "live text was withheld after the journal was replaced", 4_000
+  );
+});
+
+test("live text is still shown when the journal is lost before a remote command is read from it", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, runTimers, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  realRmSync(durableJournal(runtime), { force: true });
+  runTimers();
+  // The transcript follows live events from here, and it never read the remote command.
+  await runtime.session.emit("assistant.message_delta", { messageId: "late", deltaContent: "streamed" });
+  await runtime.session.emit("tool.execution_start", { toolCallId: "tool", toolName: "bash" });
+  await waitFor(
+    () => transcriptTurnsOf(runtime).some(shows("streamed")),
+    "live text was withheld after the journal was lost", 4_000
+  );
+});
+
+test("a remote command of one conversation does not withhold live text in the next", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  await remoteCommand(emit);
+  // The next conversation's journal holds a request that is still running.
+  const next = uuid();
+  const journal = durableJournal({ ...runtime, copilotSessionId: next });
+  writeOpenRequest(journal, "running");
+  runtime.session.sessionId = next;
+  await runtime.session.emit("session.start", { sessionId: next });
+  await waitFor(() => turn("running"), "the next conversation was not read", 4_000);
+
+  await runtime.session.emit("assistant.message_delta", { messageId: "live", deltaContent: "streamed" });
+  const started = await runtime.session.emit("assistant.turn_start", { turnId: "0" });
+  fs.appendFileSync(journal, JSON.stringify(started) + "\n");
+  await waitFor(() => shows("streamed")(turn("running")), "live text was withheld in the next conversation", 4_000);
+});
+
+test("without a journal a remote command's live reply is not withheld with the typed request before it", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (type, data) => runtime.session.emit(type, data);
+  const typed = await emit("user.message", { content: "typed" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await remoteCommand(emit);
+  await emit("assistant.turn_start", { turnId: "0" });
+  // The reply's first message opens its turn; the text that streams next is shown there.
+  await emit("assistant.message", { messageId: "reply", content: "Remote reply." });
+  await emit("assistant.message_delta", { messageId: "live", deltaContent: "streamed" });
+  await waitFor(() => transcriptTurnsOf(runtime).some((turn) => turn.id !== typed.id && shows("streamed")(turn)),
+    "the remote reply's live text was not shown in a turn of its own", 4_000);
 });
 
 test("background agents keep a failure quiet until the request ends", {
@@ -3711,6 +4064,192 @@ test("late attach recovers a free-text form and answers its real request exactly
   }]);
   snapshot = readSnapshot(runtime);
   assert.deepEqual(snapshot.trackedElicitations, []);
+});
+
+test("a form's entry holds the tool call that its request names", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  await runtime.session.emit("elicitation.requested", pendingURLQuestion("asked", "call-asked"));
+  await runtime.session.emit("elicitation.requested", {
+    requestId: "unnamed", message: "Confirm?",
+    requestedSchema: { type: "object", properties: { confirmed: { type: "boolean", default: true } } },
+  });
+  const entries = await waitFor(() => {
+    const listed = readSnapshot(runtime).trackedElicitations;
+    return listed.length === 2 && listed;
+  }, "the forms were not published");
+  assert.deepEqual(entries.map((entry) => [entry.requestId, entry.toolCallId]), [
+    ["asked", "call-asked"], ["unnamed", null],
+  ]);
+});
+
+const QUESTION_TEXT_LIMIT = 16_384;
+const QUESTION_START_LEFT_OUT = "(The start of this message is left out here. See the session for all of it.)\n\n";
+// What is left of the limit for a question's own text under that line.
+const QUESTION_END_BYTES = QUESTION_TEXT_LIMIT - Buffer.byteLength(QUESTION_START_LEFT_OUT);
+
+// A draft above the question that asks about it: 17,560 bytes in all with the question the form seen on
+// Dec 4 2026 asked. `listed` is what the snapshot holds of it: as many whole lines of its end as fit
+// under the line that says its start is left out.
+function draftThenQuestion(ask = "Post this draft review?") {
+  const lines = Array.from({ length: 247 }, (_, index) =>
+    `${String(index).padStart(3, "0")}: ${"x".repeat(65)}\n`);
+  const text = lines.join("") + ask;
+  assert.equal(Buffer.byteLength(text), 17_537 + Buffer.byteLength(ask));
+  let first = 0;
+  while (Buffer.byteLength(lines.slice(first).join("") + ask) > QUESTION_END_BYTES) first += 1;
+  return { text, listed: QUESTION_START_LEFT_OUT + lines.slice(first).join("") + ask };
+}
+
+test("a form whose message is over the limit is listed with the end of it and answered as asked", {
+  concurrency: false,
+}, async (t) => {
+  for (const recovered of [false, true]) {
+    const runtime = await createRuntime(t);
+    const draft = draftThenQuestion();
+    assert.equal(Buffer.byteLength(draft.text), 17_560);
+    const asked = {
+      requestId: "long-form", toolCallId: "call-long", message: draft.text,
+      requestedSchema: {
+        type: "object", properties: { decision: { type: "string", enum: ["Post it"] } }, required: ["decision"],
+      },
+    };
+    await runtime.session.emit("elicitation.requested", asked, {}, !recovered);
+    if (recovered) runtime.intervalCallback();
+    const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
+      `a form with a long message was not listed (recovered=${recovered})`);
+    assert.equal(entry.message, draft.listed);
+    // All but the message is as the agent asked it.
+    assert.equal(entry.requestId, asked.requestId);
+    assert.equal(entry.toolCallId, asked.toolCallId);
+    assert.deepEqual(entry.schema, {
+      ...asked.requestedSchema, "x-copilot-projects-property-order": ["decision"],
+    });
+
+    const fields = operationFields(runtime, "answer-elicitation");
+    writeHandoff(runtime, runtime.elicitationPath, {
+      schemaVersion: 1, copilotSessionId: runtime.copilotSessionId,
+      requestId: asked.requestId, action: "accept", content: { decision: "Post it" }, ...fields,
+    });
+    trigger(runtime, `${runtime.appSessionId}.elicitation-response.json`);
+    await waitFor(() => receipt(runtime, fields.operationId)?.state === "applied", "answer not applied");
+    assert.deepEqual(runtime.session.elicitationCalls, [{
+      requestId: asked.requestId, result: { action: "accept", content: { decision: "Post it" } },
+    }]);
+  }
+});
+
+test("a question whose text is over the limit is listed with the end of it and every choice whole", {
+  concurrency: false,
+}, async (t) => {
+  for (const recovered of [false, true]) {
+    const runtime = await createRuntime(t);
+    const draft = draftThenQuestion("Continue?");
+    // With the text as it was asked, the text and the choices together are over their limit of
+    // 32,768 bytes. With the text as it is listed, they are under it.
+    const choices = ["Go", "y".repeat(8_000), "n".repeat(8_000)];
+    await runtime.session.emit("user_input.requested", {
+      requestId: "long-question", question: draft.text, choices, allowFreeform: false,
+    }, {}, !recovered);
+    if (recovered) runtime.intervalCallback();
+    const entry = await waitFor(() => readSnapshot(runtime).trackedUserInputs[0],
+      `a question with a long text was not listed (recovered=${recovered})`);
+    assert.equal(entry.question, draft.listed);
+    assert.equal(entry.requestId, "long-question");
+    assert.deepEqual(entry.choices, choices);
+    assert.equal(entry.allowFreeform, false);
+
+    const fields = operationFields(runtime, "answer-user-input");
+    writeHandoff(runtime, runtime.userInputPath, {
+      schemaVersion: 1, copilotSessionId: runtime.copilotSessionId, requestId: "long-question",
+      answer: choices[1], wasFreeform: false, ...fields,
+    });
+    trigger(runtime, `${runtime.appSessionId}.user-input-response.json`);
+    await waitFor(() => receipt(runtime, fields.operationId)?.state === "applied", "answer not applied");
+    assert.deepEqual(runtime.session.userInputCalls, [{
+      requestId: "long-question", response: { answer: choices[1], wasFreeform: false },
+    }]);
+  }
+});
+
+test("a question the terminal asks whose message is over the limit is listed with the end of it, without its default", {
+  concurrency: false,
+}, async (t) => {
+  const draft = draftThenQuestion();
+  for (const [asked, listed, mode] of [
+    ["Post this draft review?", "Post this draft review?", "terminal-default"],
+    [draft.text, draft.listed, "terminal"],
+  ]) {
+    const runtime = await createRuntime(t, (session, runtime) => {
+      writeDurableQuestion(runtime, {
+        toolCallId: "call-post", message: asked,
+        requestedSchema: { properties: { post: { type: "boolean", default: true } } },
+      });
+      session.questionEventHandler = async () => { throw new Error("event log unavailable"); };
+    });
+    await waitFor(() => runtime.session.questionEventCalls.length > 0, "cursor read was not attempted");
+    const entry = await waitFor(() => readSnapshot(runtime).trackedElicitations[0],
+      "the terminal's question was not listed");
+    assert.equal(entry.requestId, "synthetic::durable-ask-user::call-post");
+    assert.equal(entry.message, listed);
+    // The app sends the default only while the terminal shows the listed message.
+    assert.equal(entry.mode, mode);
+    assert.equal("schema" in entry, mode === "terminal-default");
+  }
+});
+
+async function listedQuestionTexts(t, texts) {
+  const runtime = await createRuntime(t);
+  for (const [index, text] of texts.entries()) {
+    await runtime.session.emit("elicitation.requested", { ...pendingURLQuestion(`form-${index}`), message: text });
+    await runtime.session.emit("user_input.requested", {
+      requestId: `question-${index}`, question: text, choices: [], allowFreeform: true,
+    });
+  }
+  const snapshot = readSnapshot(runtime);
+  assert.deepEqual(snapshot.trackedElicitations.map((entry) => entry.requestId), texts.map((_, index) => `form-${index}`));
+  assert.deepEqual(snapshot.trackedUserInputs.map((entry) => entry.requestId), texts.map((_, index) => `question-${index}`));
+  const questions = snapshot.trackedUserInputs.map((entry) => entry.question);
+  assert.deepEqual(snapshot.trackedElicitations.map((entry) => entry.message), questions);
+  return questions;
+}
+
+test("a question's text at the limit is listed whole, and one byte over it is listed with its end", {
+  concurrency: false,
+}, async (t) => {
+  const atLimit = "x".repeat(QUESTION_TEXT_LIMIT - 6) + "\nPost?";
+  assert.deepEqual(await listedQuestionTexts(t, [atLimit, `x${atLimit}`]), [
+    atLimit,
+    QUESTION_START_LEFT_OUT + atLimit.slice(-QUESTION_END_BYTES),
+  ]);
+});
+
+test("a long question's text is cut between characters, never inside one", {
+  concurrency: false,
+}, async (t) => {
+  // Four bytes a character and no line to start at: each text puts the cut at another byte of a
+  // character, by the length of what follows the characters.
+  const character = "😀";
+  const ends = ["", "a", "aa", "aaa"];
+  assert.deepEqual(
+    await listedQuestionTexts(t, ends.map((end) => character.repeat(5_000) + end)),
+    ends.map((end) => QUESTION_START_LEFT_OUT
+      + character.repeat(Math.floor((QUESTION_END_BYTES - end.length) / 4)) + end));
+});
+
+test("a long question's text starts at a line only where one starts near the cut", {
+  concurrency: false,
+}, async (t) => {
+  // The cut is in a line of 9,000 bytes, more than 6,000 bytes before its end: too far to start there.
+  const farFromALine = `${"x".repeat(9_000)}\n${"y".repeat(10_000)}\nPost?`;
+  // The cut is where a line starts: that line is kept.
+  const end = `first kept line\n${"z".repeat(QUESTION_END_BYTES - 22)}\nPost?`;
+  assert.equal(Buffer.byteLength(end), QUESTION_END_BYTES);
+  assert.deepEqual(await listedQuestionTexts(t, [farFromALine, `${"left out ".repeat(20)}\n${end}`]), [
+    QUESTION_START_LEFT_OUT + farFromALine.slice(-QUESTION_END_BYTES),
+    QUESTION_START_LEFT_OUT + end,
+  ]);
 });
 
 test("published form schemas record the agent's property order and drop forged orders", {
@@ -4460,6 +4999,83 @@ test("two idle heartbeats end a foreground turn whose idle events never arrive",
   assert.equal(readSnapshot(runtime).idleGeneration, generation + 1);
 });
 
+test("an agent woken after it completed leaves the list once the runtime says it stopped", async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (...args) => runtime.session.emit(...args);
+  const listed = () => readSnapshot(runtime).activeSubagents.map((agent) => agent.id);
+  // What the CLI logged for 20 agents on Nov 20 and 23: a multi-turn agent
+  // completes, its parent's write_agent wakes it for more turns, and the last
+  // of those ends with no event after it.
+  const child = uuid();
+  let status = "running";
+  let reads = 0;
+  runtime.session.taskListHandler = async () => {
+    reads += 1;
+    return { tasks: [{ type: "agent", id: child, status }] };
+  };
+  await emit("subagent.started", { agentDisplayName: "adv-review-gpt" }, { agentId: child });
+  await emit("assistant.turn_start", { turnId: "0" }, { agentId: child });
+  await emit("assistant.turn_end", { turnId: "0" }, { agentId: child });
+  await emit("subagent.completed", {}, { agentId: child });
+  await heartbeat(runtime);
+  assert.equal(reads, 0, "an agent that completed needs no read");
+  await emit("user.message", { content: "Host follow-up" }, { agentId: child });
+  await emit("assistant.turn_start", { turnId: "0" }, { agentId: child });
+  assert.deepEqual(listed(), [child]);
+
+  // Between two turns of one run the runtime still reports it running.
+  await emit("assistant.turn_end", { turnId: "0" }, { agentId: child });
+  await heartbeat(runtime);
+  assert.equal(reads, 1);
+  assert.deepEqual(listed(), [child]);
+  await emit("assistant.turn_start", { turnId: "1" }, { agentId: child });
+  await heartbeat(runtime);
+  assert.equal(reads, 1, "nor does one inside a turn");
+  await emit("assistant.turn_end", { turnId: "1" }, { agentId: child });
+  status = "idle";
+  await heartbeat(runtime);
+  assert.deepEqual(listed(), []);
+
+  // An answer read before a message woke it again must not hide its new run.
+  let answer;
+  runtime.session.taskListHandler = () => {
+    reads += 1;
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  await emit("assistant.turn_start", { turnId: "0" }, { agentId: child });
+  await emit("assistant.turn_end", { turnId: "0" }, { agentId: child });
+  runtime.intervalCallback();
+  await waitFor(() => answer, "task list read did not start");
+  await heartbeat(runtime);
+  assert.equal(reads, 3, "a read still pending is not sent again");
+  await emit("assistant.turn_start", { turnId: "1" }, { agentId: child });
+  await emit("assistant.turn_end", { turnId: "1" }, { agentId: child });
+  answer({ tasks: [{ type: "agent", id: child, status: "idle" }] });
+  await settled();
+  assert.deepEqual(listed(), [child]);
+});
+
+test("the task list is read for the tracker's own conversation, and once for an agent it leaves out", async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (...args) => runtime.session.emit(...args);
+  // After /new the SDK's session still names the conversation the tracker left.
+  const next = uuid();
+  runtime.session.foregroundSessionId = next;
+  await emit("session.start", { sessionId: next });
+  await waitFor(() => readSnapshot(runtime).copilotSessionId === next, "owner did not rotate");
+  const asked = [];
+  runtime.session.taskListHandler = async ({ sessionId }) => {
+    asked.push(sessionId);
+    return { tasks: [] };
+  };
+  await emit("assistant.turn_start", { turnId: "0" }, { agentId: "sidekick" });
+  await emit("assistant.turn_end", { turnId: "0" }, { agentId: "sidekick" });
+  await heartbeat(runtime);
+  await heartbeat(runtime);
+  assert.deepEqual(asked, [next]);
+  assert.equal(readSnapshot(runtime).activeSubagents.length, 1);
+});
+
 test("late idle query cannot overwrite a new foreground turn", {
   concurrency: false,
 }, async (t) => {
@@ -4626,7 +5242,7 @@ test("a hung runtime query leaves each heartbeat's liveness publish to its timer
   assert.ok(published.workflow.observedAtMilliseconds < secondTick);
 });
 
-test("a heartbeat armed before shutdown does not write the snapshot back", {
+test("a heartbeat or task-list read armed before shutdown does not write the snapshot back", {
   concurrency: false,
 }, async (t) => {
   let shutdown;
@@ -4640,8 +5256,14 @@ test("a heartbeat armed before shutdown does not write the snapshot back", {
   // Shutdown removes the snapshot, then waits on this RPC before it exits.
   runtime.session.rpc.eventLog.releaseInterest = () => new Promise(() => {});
   runtime.session.processingHandler = () => new Promise(() => {});
+  const child = uuid();
+  let answer;
+  runtime.session.taskListHandler = () => new Promise((resolve) => { answer = resolve; });
+  await runtime.session.emit("assistant.turn_start", { turnId: "0" }, { agentId: child });
+  await runtime.session.emit("assistant.turn_end", { turnId: "0" }, { agentId: child });
   runtime.intervalCallback();
   shutdown();
+  answer({ tasks: [{ type: "agent", id: child, status: "idle" }] });
   assert.equal(realExistsSync(runtime.snapshotPath), false);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(realExistsSync(runtime.snapshotPath), false);
@@ -6351,6 +6973,10 @@ test("cold resume with unflushed in-memory session.resume clears durable ask_use
         data: { role: "system", content: "startup notice" },
       },
     ];
+    // With a journal the tracker reads the newest page of that log, which holds this resume,
+    // and never all of it.
+    session.eventLog = async () => session.history;
+    session.getEvents = async () => { throw new Error("the whole history was read"); };
   });
 
   await waitFor(
@@ -6753,4 +7379,245 @@ test("rotated /resume applies buffered lifecycle boundaries and newer in-memory 
       true
     );
   }
+});
+
+// With a journal the tracker reads only the end of Copilot's log at its start. These give it a
+// journal on disk and that log in memory: the journal's events, then those not yet written.
+function journalAndLog(session, fixture, written, unwritten = []) {
+  const journal = durableJournal(fixture);
+  realMkdirSync(join(journal, ".."), { recursive: true });
+  realWriteFileSync(journal, written.map((event) => JSON.stringify(event) + "\n").join(""));
+  session.history = [...written, ...unwritten];
+}
+let loggedAt = Date.parse("2026-09-01T04:00:00.000Z");
+const logged = (type, data = {}, extra = {}) =>
+  ({ id: uuid(), type, timestamp: new Date(loggedAt += 1_000).toISOString(), data, ...extra });
+const turnIds = (runtime) => transcriptTurnsOf(runtime).map((turn) => turn.id);
+const fillers = (count) => Array.from({ length: count }, () => logged("assistant.turn_end"));
+// What a close asks of Copilot, in order.
+function recordClose(session) {
+  const calls = [];
+  session.abortHandler = async () => {
+    calls.push("abort");
+    await session.emit("session.idle", { aborted: true });
+  };
+  session.enqueueHandler = async ({ command }) => (calls.push(`enqueue:${command}`), { queued: true });
+  return calls;
+}
+
+test("a resume's model is not overwritten by the journal's older one", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, [
+      logged("session.start", { selectedModel: "journal-model" }),
+      logged("user.message", { content: "work" }),
+      logged("assistant.turn_start", { turnId: "0" }),
+      logged("assistant.turn_end", { turnId: "0" }),
+    ], [logged("session.resume", { selectedModel: "resumed-model" })]);
+  });
+  await waitFor(() => runtime.durableReadsFinished > 0, "the journal was not read");
+  await waitFor(() => readSnapshot(runtime).model?.name === "resumed-model",
+    "the journal's older model replaced the resume's");
+});
+
+test("without a journal the history's models are each applied once", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t, (session) => {
+    session.history = [
+      logged("session.start", { selectedModel: "first" }),
+      logged("session.model_change", { newModel: "second" }),
+    ];
+  });
+  const models = runtime.activityWrites.map((write) => write.model?.name);
+  assert.ok(models.includes("second") && models.lastIndexOf("first") < models.indexOf("second"),
+    `an older model was published again after a newer one: ${models}`);
+});
+
+test("close probes with an abort when the end of the log shows a turn that may be running", {
+  concurrency: false,
+}, async (t) => {
+  let calls;
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, [logged("assistant.turn_start", { turnId: "0" })]);
+    calls = recordClose(session);
+  });
+  requestClose(runtime);
+  await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued");
+  assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
+});
+
+for (const [name, answered] of Object.entries({
+  "is read": (answer) => answer(),
+  "is not answered in time": () => new Promise(() => {}),
+})) {
+  test(`the whole history rebuilds the transcript when the journal is lost while the end of the log ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const runtime = await createRuntime(t);
+    pinCopilotHome(t, runtime);
+    // The next conversation's log: a turn, more events than a page holds, and a turn that is running.
+    const next = { ...runtime, copilotSessionId: uuid() };
+    const log = [
+      logged("user.message", { content: "first" }, { id: "first" }),
+      ...fillers(250),
+      logged("user.message", { content: "last" }, { id: "last" }),
+      logged("assistant.turn_start", { turnId: "0" }),
+    ];
+    journalAndLog(runtime.session, next, log);
+    let wholeReads = 0;
+    runtime.session.getEvents = async () => (wholeReads += 1, log);
+    runtime.session.eventLog = async () => log;
+    const answer = runtime.session.eventLogTailHandler;
+    runtime.session.eventLogTailHandler = async (params) => {
+      // The journal goes, and a poll finds that out, before the page is answered.
+      realRmSync(durableJournal(next), { force: true });
+      const reads = runtime.durableReadsFinished;
+      runtime.intervalCallback();
+      await waitFor(() => runtime.durableReadsFinished > reads, "the journal's first read did not end");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return answered(() => answer(params));
+    };
+    runtime.session.sessionId = next.copilotSessionId;
+    await runtime.session.emit("session.start", { sessionId: next.copilotSessionId });
+    await waitFor(() => turnIds(runtime).join() === "first,last",
+      "the transcript was not rebuilt from the whole history", 8_000);
+    assert.equal(wholeReads, 1);
+  });
+}
+
+// A tracker started on a journal that ends in a running turn, and on a log that adds what Copilot
+// has not written: by default a resume. `page` answers the read of the end of the log, and
+// `counts.whole` is how often the whole log was read.
+async function startOnLogEnd(t, {
+  page = (answer) => answer(), written = () => [], unwritten = () => [logged("session.resume")],
+}) {
+  const counts = { whole: 0 };
+  const journal = [
+    logged("user.message", { content: "work" }, { id: "work" }),
+    logged("assistant.turn_start", { turnId: "0" }),
+    ...written(),
+  ];
+  const runtime = await createRuntime(t, (session, fixture) => {
+    journalAndLog(session, fixture, journal, unwritten());
+    const answer = session.eventLogTailHandler;
+    session.eventLogTailHandler = (params) => page(() => answer(params), session);
+    session.eventLog = async () => session.history;
+    session.getEvents = async () => (counts.whole += 1, session.history);
+  });
+  await waitFor(() => turnIds(runtime)[0] === "work", "the journal was not read");
+  return { runtime, counts };
+}
+
+// The model shown tells which history the start took: the page's, or the whole log's.
+const fromPage = () => logged("session.model_change", { newModel: "page" });
+const rootTurnStart = () => logged("assistant.turn_start", { turnId: "1" });
+for (const [name, page, whole] of [
+  ["is the history's end when the log begins on it", () => ({ events: [fromPage()], hasMore: false }), 0],
+  ["is the history's end when it holds the root's turn start",
+    () => ({ events: [null, fromPage(), rootTurnStart()], hasMore: true }), 0],
+  ["is the history's end when it holds a resume that ended the root's turn",
+    () => ({ events: [fromPage(), logged("session.resume")], hasMore: true }), 0],
+  ["leaves the whole history to be read when it holds only a sub-agent's turn start",
+    () => ({ events: [fromPage(), { ...rootTurnStart(), agentId: "reviewer" }], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume of a session that was working",
+    () => ({ events: [fromPage(), logged("session.resume", { sessionWasActive: true })], hasMore: true }), 1],
+  ["leaves the whole history to be read when it holds only a resume that goes on with the turn",
+    () => ({ events: [fromPage(), logged("session.resume", { continuePendingWork: true })], hasMore: true }), 1],
+  ["leaves the whole history to be read when it does not say that the log begins on it",
+    () => ({ events: [fromPage()] }), 1],
+  ["leaves the whole history to be read when the answer has no list of events", () => ({ hasMore: false }), 1],
+  ["leaves the whole history to be read when it is refused", () => { throw new Error("Method not found"); }, 1],
+]) {
+  test(`the newest page of the log ${name}`, {
+    concurrency: false,
+  }, async (t) => {
+    const { runtime, counts } = await startOnLogEnd(t, {
+      page, unwritten: () => [logged("session.model_change", { newModel: "whole" })],
+    });
+    await waitFor(() => readSnapshot(runtime).model?.name === (whole ? "whole" : "page"),
+      "the start took the other history");
+    assert.equal(counts.whole, whole);
+  });
+}
+
+test("an end of the log that is not answered in time leaves the history unread", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, counts } = await startOnLogEnd(t, { page: () => new Promise(() => {}) });
+  const calls = recordClose(runtime.session);
+  requestClose(runtime);
+  // Without a history the close cannot tell that the resume ended the turn.
+  await waitFor(() => calls.includes("enqueue:/exit"), "close was not queued", 8_000);
+  assert.deepEqual(calls, ["abort", "enqueue:/exit"]);
+  assert.equal(counts.whole, 0, "the whole history is not read in its place");
+});
+
+test("a start that the next conversation overtakes does not go on to read the whole history", {
+  concurrency: false,
+}, async (t) => {
+  const next = uuid();
+  const { runtime, counts } = await startOnLogEnd(t, { page: async (answer, session) => {
+    session.sessionId = next;
+    await session.emit("session.start", { sessionId: next });
+    return answer();
+  } });
+  assert.deepEqual(runtime.session.eventLogTailCalls.map(({ sessionId }) => sessionId),
+    [runtime.copilotSessionId]);
+  assert.equal(counts.whole, 1, "the next conversation has no journal, and reads its whole history once");
+});
+
+// Why each of these types is read from the end of the log: an event of it that Copilot has not
+// written changes what the start may take from an unwritten resume, or from the journal.
+for (const [type, data] of Object.entries({
+  "user.message": { content: "next" },
+  "assistant.turn_start": { turnId: "1" },
+  "assistant.turn_end": { turnId: "0" },
+  "assistant.message": { messageId: "reply", content: "text" },
+  "tool.execution_start": { toolName: "view", toolCallId: "call", arguments: {} },
+  "tool.execution_complete": { toolCallId: "call", success: true },
+  "hook.start": { hookType: "userPromptTransformed" },
+  "session.start": {},
+  "session.error": queryFailure,
+  "session.task_complete": { summary: "done" },
+})) {
+  test(`work after an unwritten resume keeps it from ending the turn: ${type}`, {
+    concurrency: false,
+  }, async (t) => {
+    const { runtime } = await startOnLogEnd(t, {
+      unwritten: () => [logged("session.resume"), logged(type, data)],
+    });
+    assert.deepEqual(turnIds(runtime), ["work"]);
+  });
+}
+
+test("an unwritten shutdown ends the turn that was running", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime } = await startOnLogEnd(t, { unwritten: () => [logged("session.shutdown")] });
+  assert.equal(transcriptTurnsOf(runtime)[0].isAborted, true);
+});
+
+test("unwritten permission requests and answers are counted with the journal's", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, counts } = await startOnLogEnd(t, {
+    // More than a page of events follows the journal's two requests, so they lie behind the page.
+    // Less than a page, and more than half of one, follows the root's turn start.
+    written: () => [
+      logged("permission.requested", { requestId: "answered" }),
+      logged("permission.requested", { requestId: "kept" }),
+      ...fillers(200),
+      rootTurnStart(),
+      ...fillers(150),
+    ],
+    unwritten: () => [
+      logged("permission.completed", { requestId: "answered" }),
+      logged("permission.requested", { requestId: "asked" }),
+    ],
+  });
+  await waitFor(() => readSnapshot(runtime).pendingPermissionRequestIds.sort().join() === "asked,kept",
+    "the pending permission requests are not the two unanswered ones");
+  assert.equal(counts.whole, 0);
 });

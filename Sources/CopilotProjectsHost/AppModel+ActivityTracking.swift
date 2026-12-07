@@ -1,6 +1,7 @@
 import Foundation
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsPullRequests
 import Darwin
 
 /// Where a session's tracker-only status came from.
@@ -103,6 +104,30 @@ extension AppModel {
         let waiting = tracker.state != .gone
             && snapshot?.isFresh(at: now) == true && snapshot?.hasPendingInput == true
         session.status = waiting ? .waiting : tracker.status
+        // A wait asks the user for nothing while the session's parent has its questions.
+        let asked = previous == .waiting && !session.parentHasQuestions
+        let hadForms = session.parentHeldForms
+        var parentHasAll = false
+        var givenUp = false
+        if waiting, let snapshot {
+            // An alert whose question was answered is withdrawn first: what follows goes by the alerts that stand.
+            dismissAnsweredQuestionNotifications(sessionId: sid, now: now)
+            let alertStands = questionNotifications[sid] != nil
+            // With no reading of the parent, the forms it had that are still open stay with it. So they do
+            // while a question alert of the session stands: the user is asked already. The parent can still
+            // take a form then.
+            let judged = askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, live: live, now: now)
+            let open = hadForms.intersection((snapshot.trackedElicitations ?? []).map(\.requestId))
+            session.parentHeldForms = (judged ?? []).union(judged == nil || alertStands ? open : [])
+            // A form that the parent had and has no longer, and that is still open.
+            givenUp = !open.isSubset(of: session.parentHeldForms)
+            // What a parent is not told of is the user's, and so is a wait with an alert of a question up. A
+            // wait that lists no form the parent has is not the parent's either, such as one on a budget decision.
+            parentHasAll = !alertStands && !session.parentHeldForms.isEmpty
+                && snapshot.asksOnly(session.parentHeldForms)
+            // A permission request is the user's.
+            session.parentHasQuestions = parentHasAll && snapshot.pendingPermissionRequestIds?.isEmpty != false
+        }
 
         // The elapsed timer's start marks a foreground turn in progress: the
         // tracker's own, not a working reading alone. On Nov 13 a schedule's turn
@@ -168,11 +193,14 @@ extension AppModel {
 
         let changed = session != projects[pi].sessions[si]
         if changed { projects[pi].sessions[si] = session }
-        if previous == .waiting, session.status != .waiting {
+        if asked, session.status != .waiting || session.parentHasQuestions {
             cancelWaitingNotifications(sessionId: sid)
-        } else if previous != .waiting, session.status == .waiting, !launchScanPending, let snapshot {
-            // The first prompt of a wait alerts; more within the same wait do not.
-            if snapshot.trackedUserInputs?.isEmpty == false
+        } else if !asked || givenUp, session.status == .waiting, !session.parentHasQuestions, !launchScanPending,
+                  let snapshot {
+            // The first prompt a wait asks the user alerts; more while it goes on asking do not. A question
+            // the parent has is not that prompt: a permission request that joins it is. A question the parent
+            // gives up alerts whatever else the wait asks the user: the user was not asked it.
+            if !parentHasAll, snapshot.trackedUserInputs?.isEmpty == false
                 || snapshot.trackedElicitations?.isEmpty == false {
                 scheduleElicitationNotification(sessionId: sid)
             } else if snapshot.pendingPermissionRequestIds?.isEmpty == false {
@@ -227,6 +255,7 @@ extension AppModel {
         agentActivityRefreshCoolingDown = false
         agentActivityRefreshPending = false
         launchScanPending = true
+        pullRequestStateReader = pullRequestStateReader ?? LinkedPullRequestStates()
 
         try? FileManager.default.createDirectory(
             at: agentActivityDirectory,
@@ -440,7 +469,7 @@ extension AppModel {
                         let merged = Session.canonicalPullRequestKeys(
                             (existing ?? []) + (canonicalFresh ?? []), limit: 5
                         )
-                        if merged != existing {
+                        if merged != existing, !nextProjects[pi].sessions[si].pullRequestsAreSet {
                             nextProjects[pi].sessions[si].pullRequestKeys = merged
                             activityChanged = true
                             startingPromptChanged = true
@@ -503,6 +532,9 @@ extension AppModel {
             reconcileStatus(now: readTime())
             launchScanPending = false
             reconcileParkedSessions(now: readTime())
+            parkSessionsIdleTooLong(now: readTime())
+            readPullRequestStates(now: readTime())
+            tellPullRequestWatches(now: readTime())
             for target in budgetNotifications {
                 postNotification(
                     projectId: target.projectId, sessionId: target.sessionId, kind: .permission,
@@ -538,8 +570,8 @@ extension AppModel {
         withCoalescedProjectPublications {
             let snapshot = ProcessTree.snapshot()
             // Sessions whose shell currently hosts a live agent (copilot) process.
-            // Also used by scroll-forwarding: a resumed session's terminal is desynced
-            // (SwiftTerm restarted in the normal buffer, copilot never re-emits its
+            // Also used by scroll-forwarding: a resumed session's terminal can be desynced
+            // (SwiftTerm restarted in the normal buffer, copilot may not have re-sent its
             // mouse mode), but copilot's input parser still expects mouse events — so
             // the wheel is force-forwarded as mouse when the session has a live agent.
             let names = agentProcessNames
@@ -655,7 +687,7 @@ extension AppModel {
         return NotificationReplyResolver.completionReply(snapshot: snapshot, now: clock())
     }
 
-    private func receiptBoundSnapshot(sessionId: String, now: () -> Date) -> AgentActivitySnapshot? {
+    func receiptBoundSnapshot(sessionId: String, now: () -> Date) -> AgentActivitySnapshot? {
         CLIOperationAdapter(
             activityDirectory: agentActivityDirectory,
             resumeMarkerDirectory: resumeMarkerDirectory
@@ -697,6 +729,11 @@ extension AppModel {
             projects[loc.p].sessions[loc.s].finishedUnseen = true
             // An aborted turn keeps the dot and posts no alert.
             guard !(snapshotActivity?.lastIdleAborted == true && idleIsCurrent) else { return }
+            // So does a turn that ends with a schedule armed, unless its request failed: the session
+            // goes on by itself. Of 228 alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them
+            // followed by a turn nobody typed.
+            let session = projects[loc.p].sessions[loc.s]
+            guard session.schedules.isEmpty || session.failedRequest != nil else { return }
             postNotification(
                 projectId: projects[loc.p].id,
                 sessionId: sessionId,

@@ -460,11 +460,7 @@ final class CoreLogicTests: XCTestCase {
         let copilotSessionId = "11111111-1111-4111-8111-111111111111"
         let historySetup = requestDuringHistory ? #"""
             calls.push("history:start");
-            const duringHistoryRequestPath = join(
-              process.env.COPILOT_PROJECTS_ROOT, "sessions",
-              `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`
-            );
-            writeFileSync(duringHistoryRequestPath, "");
+            requestClose();
             await new Promise((resolve) => setTimeout(
               resolve, __HISTORY_DELAY_MILLISECONDS__
             ));
@@ -474,6 +470,22 @@ final class CoreLogicTests: XCTestCase {
             with: String(historyDelayMilliseconds)
         ) : ""
         let prelude = #"""
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        // The harness hands the tracker's directory watcher its event. Three times on Dec 3, on a
+        // busy CI runner, the system's own had not come in time for three of these tests.
+        let watcher = null;
+        fs.watch = (directory, listener) => {
+          if (directory === dirname(requestPath)) watcher = listener;
+          return { close() {} };
+        };
+        syncBuiltinESMExports();
+        const requestName = `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`;
+        const requestPath = join(process.env.COPILOT_PROJECTS_ROOT, "sessions", requestName);
+        const requestClose = () => {
+          writeFileSync(requestPath, "");
+          watcher("rename", requestName);
+        };
         const calls = [];
         const namedListeners = new Map();
         const historyEvents = __HISTORY_EVENTS__;
@@ -529,14 +541,10 @@ final class CoreLogicTests: XCTestCase {
             of: "const CLOSE_IDLE_TIMEOUT_MS = 5_000;",
             with: "const CLOSE_IDLE_TIMEOUT_MS = 100;"
         )
-        let writeRequest = requestDuringHistory ? "" : #"writeFileSync(requestPath, "");"#
+        let writeRequest = requestDuringHistory ? "" : "requestClose();"
         let epilogue = #"""
 
         __LIVE_EVENTS__
-        const requestPath = join(
-          process.env.COPILOT_PROJECTS_ROOT, "sessions",
-          `${process.env.COPILOT_PROJECTS_SESSION}.close-session-request`
-        );
         __WRITE_REQUEST__
         for (let attempt = 0; attempt < 200; attempt += 1) {
           if (calls.some((call) => call.startsWith("enqueue:"))) break;
@@ -5051,15 +5059,58 @@ final class CoreLogicTests: XCTestCase {
         ]
 
         XCTAssertEqual(
-            ProcessTree.agentSessions(
+            Set(ProcessTree.agentProcesses(
                 agentNames: ["copilot"],
                 in: snapshot,
+                includingStopped: true,
                 environmentOf: { _ in ["COPILOT_PROJECTS_SESSION": stale] },
                 dtachProcesses: dtach,
                 sessionsDirectory: sessions
-            ),
+            ).keys),
             [expected]
         )
+    }
+
+    func testAgentProcessesAreGroupedByTheSessionThatHostsThem() {
+        let first = "D7A1C176-B80F-4E6A-B0B5-378A70ACE162"
+        let second = "6780CCA3-92AF-4506-95F2-F018A195A1A1"
+        let sessions = URL(fileURLWithPath: "/tmp/state/sessions", isDirectory: true)
+        var snapshot = ProcessTree.Snapshot()
+        // One tab runs a Copilot that started a second one, which started a helper of the same name.
+        snapshot.parentOf = [10: 20, 11: 10, 12: 11, 20: 30, 30: 1, 40: 50, 50: 1]
+        snapshot.nameOf = [
+            10: "copilot", 11: "copilot", 12: "copilot", 20: "zsh", 30: "dtach",
+            40: "copilot", 50: "dtach",
+        ]
+        let dtach = [(pid_t(30), first), (pid_t(50), second)].map { pid, session in
+            ProcessTree.DtachProcess(
+                pid: pid,
+                parentPID: 1,
+                socketPath: sessions.appendingPathComponent("\(session).sock").path,
+                isMaster: true
+            )
+        }
+
+        // The second Copilot is stopped, and so is the other tab's only one.
+        snapshot.stopped = [11, 40]
+        let expected: [(Bool, [String: [pid_t]])] = [
+            (true, [first: [10, 11, 12], second: [40]]),
+            (false, [first: [10, 12]]),
+        ]
+        for (includingStopped, processes) in expected {
+            XCTAssertEqual(
+                ProcessTree.agentProcesses(
+                    agentNames: ["copilot"],
+                    in: snapshot,
+                    includingStopped: includingStopped,
+                    environmentOf: { _ in [:] },
+                    dtachProcesses: dtach,
+                    sessionsDirectory: sessions
+                ).mapValues { $0.sorted() },
+                processes,
+                "includingStopped: \(includingStopped)"
+            )
+        }
     }
 
     func testProcessTreeSnapshotCacheHitsWithinMaxAgeExpiresAndBypassesOnZero() throws {
@@ -5125,6 +5176,12 @@ final class CoreLogicTests: XCTestCase {
         // descendants(of:) bypasses the cached pre-spawn baseline and refreshes the cache.
         XCTAssertTrue(ProcessTree.descendants(of: getpid()).contains { $0.pid == childPID })
         XCTAssertNotNil(ProcessTree.snapshot(maxAge: .seconds(5)).nameOf[childPID])
+
+        // A stopped process is in a fresh snapshot's `stopped`, and out of it once continued.
+        kill(childPID, SIGSTOP)
+        XCTAssertTrue(ProcessTree.snapshot(maxAge: .zero).stopped.contains(childPID))
+        kill(childPID, SIGCONT)
+        XCTAssertFalse(ProcessTree.snapshot(maxAge: .zero).stopped.contains(childPID))
 
         child.terminate()
         child.waitUntilExit()

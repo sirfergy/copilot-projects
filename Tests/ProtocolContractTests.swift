@@ -183,6 +183,22 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertNil(snapshot.droppedTurns)
     }
 
+    func testTranscriptImagesSayWhereTheyBelong() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let turns = try decoder.decode(
+            TranscriptSnapshot.self,
+            from: ProtocolFixtures.data(named: "transcript-images")
+        ).turns
+        // The prompt's image and the tool's are placed by the client, outside the timeline.
+        XCTAssertEqual(turns[0].images?.map(\.isPromptAttachment), [true, nil])
+        XCTAssertEqual(turns[0].images?.map(\.toolCallId), [nil, "call-view"])
+        XCTAssertEqual(turns[0].images?.map(\.contentVersionText), ["18446744073709551614", "18446744073709551613"])
+        XCTAssertTrue(turns[0].timelineItems().isEmpty)
+        // An image the terminal drew names no place and stays in the timeline.
+        XCTAssertEqual(turns[1].timelineItems().map(\.id), ["image-42"])
+    }
+
     func testTranscriptDroppedTurnsAreOptionalAndNeverBreakTheTranscript() throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -278,7 +294,7 @@ final class ProtocolContractTests: XCTestCase {
     }
 
     func testParkSessionContractIsNotAdvertisedByTheHostProtocol() throws {
-        // Web and iOS mirror these strings.
+        // Remote clients mirror these strings.
         XCTAssertEqual(RemoteSessionParkContract.capability, "park-session-v1")
         XCTAssertEqual(RemoteSessionParkContract.controlType, "park-session")
         // Only a gateway that routes the control advertises it.
@@ -532,7 +548,7 @@ final class ProtocolContractTests: XCTestCase {
         # copilot-projects: name="Surface WSL" cwd="/root/Repos"
         Host woodhaven.thefergies.com
           User root
-          ProxyCommand /opt/homebrew/bin/cloudflared access ssh --hostname %h
+          ProxyCommand /usr/bin/nc -X connect -x proxy.example.com:3128 %h %p
 
         Host devbox
           HostName 10.0.0.42
@@ -645,6 +661,14 @@ final class ProtocolContractTests: XCTestCase {
         ))
         guard case .created = out1 else { return XCTFail("Expected created, got \(out1)") }
         XCTAssertEqual(model.projects[0].sessions.last?.hostId, "woodhaven")
+
+        // A named directory is used on the session's host, not checked on this Mac.
+        let remoteCwd = model.createLocalCopilotSession(
+            requestId: UUID(), projectId: "p1", title: "Child", prompt: "Work",
+            workingDirectory: "/home/me/work tree"
+        )
+        guard case .created = remoteCwd else { return XCTFail("Expected created, got \(remoteCwd)") }
+        XCTAssertEqual(model.projects[0].sessions.last?.cwd, "/home/me/work tree")
 
         // 2. Explicit "local" overrides project's defaultHostId and clears stale .remote-host marker
         let req2 = UUID()
@@ -1040,15 +1064,19 @@ final class ProtocolContractTests: XCTestCase {
             sshTarget: "woodhaven.thefergies.com",
             isLocal: false
         )
+        // On Dec 3 a busy CI runner stretched the ping's round trip to 340 ms, over a fixed limit of 300. The
+        // limit is now what this run measured: the whole probe less the 0.6 s the fake connection sleeps.
+        let probeStarted = ContinuousClock.now
         let okResult = await HostHealthMonitor.probeSSHHost(
             woodhavenHost,
             sshExecutablePath: okScript.path,
             timeoutSeconds: 2.0
         )
+        let probeMilliseconds = probeStarted.duration(to: ContinuousClock.now) / .milliseconds(1)
         XCTAssertTrue(okResult.reachable)
         XCTAssertEqual(okResult.level, .healthy)
         XCTAssertGreaterThanOrEqual(okResult.latencyMilliseconds ?? 0, 20)
-        XCTAssertLessThan(okResult.latencyMilliseconds ?? 999, 300)
+        XCTAssertLessThanOrEqual(Double(okResult.latencyMilliseconds ?? .max), probeMilliseconds - 600)
         XCTAssertEqual(okResult.cpuUsagePercent, 30)
         XCTAssertEqual(okResult.memoryUsagePercent, 48)
         XCTAssertEqual(okResult.diskAvailableBytes, 85_800_000_000)

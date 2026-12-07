@@ -111,6 +111,8 @@ test("native workflow RPCs target the requested session", {
   assert.equal(metadata.sessionId, second.sessionId);
   assert.equal(metadata.isRemote, false);
   assert.ok(Object.hasOwn(metadata, "sessionLimits"));
+  // The tracker reports this as the session's mode.
+  assert.equal(typeof metadata.currentMode, "string");
   const setBudget = (limits) => call("session.options.update",
     grouped ? { execution: { limits } } : { sessionLimits: limits });
   await setBudget({ maxAiCredits: 30 });

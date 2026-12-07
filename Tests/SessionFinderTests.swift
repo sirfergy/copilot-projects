@@ -734,8 +734,12 @@ final class SessionFinderTests: XCTestCase {
         """)
         defer { try? FileManager.default.removeItem(at: root) }
         let runs = root.appendingPathComponent("runs").path
-        detached.timeout = 1.0
         detached.terminationGrace = 0.2
+        // The timeout fires once the child has recorded its pid: by then it has left the group and lost its
+        // parent. On Dec 2 the fixed second fired first on a busy CI runner, and the read below found no pid file.
+        detached.sleep = { [weak self] _ in
+            try? await self?.waitForRecordedPIDs(at: pidsFile, count: 1)
+        }
         let started = Date()
         do {
             _ = try await detached.rank(query: "anything", entries: [entry("A")])
@@ -756,6 +760,7 @@ final class SessionFinderTests: XCTestCase {
         try? FileManager.default.removeItem(at: pidsFile)
         try? FileManager.default.removeItem(at: epipeFile)
         detached.timeout = 30
+        detached.sleep = LunaProcess.defaultSleep
         let task = Task { try await detached.rank(query: "anything", entries: [entry("A")]) }
         let readyDeadline = Date().addingTimeInterval(5)
         while ((try? recordedPIDs(at: pidsFile).count) ?? 0) < 1, Date() < readyDeadline {
@@ -1252,7 +1257,7 @@ final class SessionFinderModelTests: XCTestCase {
                 sessionCwds: ["/Users/me/Repos/copilot-projects"]
             ),
             SessionFinderProjectTarget(
-                id: "p-ios", name: "copilot-projects-ios", cwd: "/Users/me/Repos/copilot-projects-ios",
+                id: "p-tools", name: "copilot-projects-tools", cwd: "/Users/me/Repos/copilot-projects-tools",
                 sessionCwds: []
             ),
             SessionFinderProjectTarget(
@@ -1274,12 +1279,12 @@ final class SessionFinderModelTests: XCTestCase {
         // Exact project cwd match.
         XCTAssertEqual(
             SessionFinderSearch.targetProject(
-                forCwd: "/Users/me/Repos/copilot-projects-ios",
+                forCwd: "/Users/me/Repos/copilot-projects-tools",
                 projects: projects,
                 selectedProjectId: "p-general",
                 defaultStartupDir: "/Users/me/Repos"
             )?.id,
-            "p-ios"
+            "p-tools"
         )
         // Project cwd folder matches worktree prefix and repository name even when project.name differs
         // and no live tabs remain at that directory.
@@ -1302,17 +1307,17 @@ final class SessionFinderModelTests: XCTestCase {
             )?.id,
             "p-work"
         )
-        // Sibling worktree prefix prefers longest match (`copilot-projects-ios` over `copilot-projects`),
+        // Sibling worktree prefix prefers longest match (`copilot-projects-tools` over `copilot-projects`),
         // even when `copilot-projects` is selected.
         XCTAssertEqual(
             SessionFinderSearch.targetProject(
-                forCwd: "/Users/me/Repos/copilot-projects-ios-fix",
-                repository: "sirfergy/copilot-projects-ios",
+                forCwd: "/Users/me/Repos/copilot-projects-tools-fix",
+                repository: "sirfergy/copilot-projects-tools",
                 projects: projects,
                 selectedProjectId: "p-cp",
                 defaultStartupDir: "/Users/me/Repos"
             )?.id,
-            "p-ios"
+            "p-tools"
         )
         // Worktree folder prefix match (`copilot-projects-fix` -> `copilot-projects`).
         XCTAssertEqual(
@@ -1339,10 +1344,10 @@ final class SessionFinderModelTests: XCTestCase {
             SessionFinderSearch.targetProject(
                 forCwd: "/Users/me/Repos",
                 projects: projects,
-                selectedProjectId: "p-ios",
+                selectedProjectId: "p-tools",
                 defaultStartupDir: "/Users/me/Repos"
             )?.id,
-            "p-ios"
+            "p-tools"
         )
     }
 

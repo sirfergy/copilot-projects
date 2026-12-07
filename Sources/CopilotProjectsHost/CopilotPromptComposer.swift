@@ -401,18 +401,32 @@ struct ComposerSlashCommand: Identifiable, Equatable {
 
     static let rename = ComposerSlashCommand(command: "/rename", summary: "Rename this session", argument: "new name")
     static let renameUnavailable = "This session can't be renamed from here. Run /rename in its terminal."
+    static let autopilot = ComposerSlashCommand(
+        command: "/autopilot", summary: "Toggle autopilot; add on or off to set it")
+    static let autopilotUnavailable = "Autopilot can't be switched from here. Run /autopilot in the session's terminal."
+    static let resume = ComposerSlashCommand(
+        command: "/resume", summary: "Open an ended Copilot session in a new tab", argument: "session id")
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
+        autopilot,
+        resume,
     ]
 
     /// The known command `draft` starts with, whatever its case, and what follows
-    /// it. A command that takes nothing is one only on its own.
+    /// it. A command that takes nothing is one only on its own; `/autopilot` is also
+    /// one with `on` or `off` after it, whatever its case, answered in lower case, and
+    /// `/resume` is one on its own or with a session id after it.
     static func parse(_ draft: String) -> (command: ComposerSlashCommand, argument: String)? {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = text.prefix { !$0.isWhitespace }
         guard let command = known.first(where: { $0.command == name.lowercased() }) else { return nil }
         let argument = text.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Anything but on or off after /autopilot is an objective, which only Copilot takes.
+        let setting = argument.lowercased()
+        if command == autopilot, ["on", "off"].contains(setting) { return (command, setting) }
+        // Anything but a session id after /resume is for Copilot's own command.
+        if command == resume, !argument.isEmpty, !CopilotSessionStore.isValidSessionId(argument) { return nil }
         return command.argument == nil && !argument.isEmpty ? nil : (command, argument)
     }
 
@@ -468,6 +482,17 @@ final class DesktopSessionPromptComposer: ObservableObject {
     var rename: @MainActor (String) async -> RemoteWorkflowActionResult = { _ in
         RemoteWorkflowActionResult(state: .rejected)
     }
+    /// Set by the model: why `/autopilot` can't run, whether the session shows autopilot, and
+    /// the call that asks the session's tracker to switch autopilot on or off.
+    var autopilotBlockedReason: @MainActor () -> String? = { ComposerSlashCommand.autopilotUnavailable }
+    var showsAutopilot: @MainActor () -> Bool = { false }
+    var switchAutopilot: @MainActor (Bool) async -> RemoteWorkflowActionResult = { _ in
+        RemoteWorkflowActionResult(state: .rejected)
+    }
+    /// Set by the model: the call that opens an ended Copilot session, named by its id, in a new
+    /// tab and answers why it could not, and the call that opens Find Session.
+    var resume: @MainActor (String) -> String? = { _ in "This session is no longer open" }
+    var findSession: @MainActor () -> Void = {}
 
     /// The slash command the draft is. Send runs it rather than sending the
     /// draft to Copilot as a message.
@@ -478,6 +503,8 @@ final class DesktopSessionPromptComposer: ObservableObject {
     /// Why the draft's slash command can't run right now; nil when it can.
     var slashCommandBlockedReason: String? {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
+        if command == .autopilot { return autopilotBlockedReason() }
+        if command == .resume { return nil }
         return command == .rename ? renameBlockedReason(argument) : restartBlockedReason()
     }
 
@@ -900,18 +927,39 @@ final class DesktopSessionPromptComposer: ObservableObject {
         onAction: @MainActor (RemoteSessionAction) async -> RemoteWorkflowActionResult,
         now: Date = Date()
     ) async {
-        if let (command, name) = ComposerSlashCommand.parse(prompt) {
+        if let (command, argument) = ComposerSlashCommand.parse(prompt) {
             // The request waits for the tracker's answer: a second Run in that time
             // was refused and re-enabled Run, and the answer erased a newer draft.
             guard !isSending else { return }
+            // /resume asks no tracker: with a session id it opens that session in a new tab, and
+            // on its own it opens Find Session.
+            if command == .resume {
+                statusMessage = argument.isEmpty ? nil : resume(argument)
+                if argument.isEmpty { findSession() }
+                if statusMessage == nil { prompt = "" }
+                return
+            }
             let draft = prompt
+            // On its own, /autopilot asks for off when the session shows autopilot and for on
+            // otherwise, so a repeat before the shown mode changes asks for the same mode.
+            let setting = command == .autopilot && argument.isEmpty ? (showsAutopilot() ? "off" : "on") : argument
             isSending = true
             statusMessage = "Waiting for Copilot to confirm..."
-            let result = await (command == .rename ? rename(name) : restart())
+            let result = await (
+                command == .autopilot ? switchAutopilot(setting == "on")
+                    : command == .rename ? rename(argument) : restart())
             isSending = false
-            let refused = command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
-            statusMessage = result.state == .applied ? nil : result.message ?? refused
-            if statusMessage == nil, prompt == draft { prompt = "" }
+            let refused = command == .autopilot ? "Copilot did not take /autopilot."
+                : command == .rename ? "Copilot did not rename this session." : "Copilot did not restart."
+            // The transcript lists queued prompts, not queued commands, so the composer says what was queued.
+            let queued = command == .autopilot ? "Copilot queued \(command.command) \(setting)." : nil
+            statusMessage = result.state == .applied ? queued : result.message ?? refused
+            if result.state == .applied, prompt == draft { prompt = "" }
+            // An unknown outcome leaves the draft to be run again, and by then the session may show
+            // the mode this run asked for. The draft becomes the command that says which way.
+            if result.state == .indeterminate, command == .autopilot, prompt == draft {
+                prompt = "\(command.command) \(setting)"
+            }
             return
         }
         syncConversationEpoch(operation.conversationEpoch)
@@ -1026,13 +1074,20 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     let availableHosts: [RemoteHostInfo]
     private(set) var selectedHostId: String?
     private var hostPopUpButton: NSPopUpButton?
+    /// The saved template the prompt follows, or nil for none. The pop-up is there
+    /// when a template is saved.
+    private(set) var selectedPromptTemplate: PromptTemplate?
+    private(set) var promptTemplatePopUpButton: NSPopUpButton?
+    let autopilotCheckbox = NSButton(checkboxWithTitle: "Start in autopilot", target: nil, action: nil)
+    var startsInAutopilot: Bool { autopilotCheckbox.state == .on }
     private let instructions = "Write the first prompt for an interactive Copilot session. "
         + "Return adds a line; Command-Return starts Copilot. "
         + "If startup fails, use the tab's Copy Starting Prompt menu before closing the tab or quitting."
 
     init(
         availableHosts: [RemoteHostInfo] = [.local],
-        selectedHostId: String? = nil
+        selectedHostId: String? = nil,
+        promptTemplates: [PromptTemplate] = []
     ) {
         self.availableHosts = availableHosts
         self.selectedHostId = selectedHostId ?? availableHosts.first?.id
@@ -1056,12 +1111,15 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         let hasRemoteSelection = self.selectedHostId.map {
             $0.caseInsensitiveCompare(RemoteHostInfo.localId) != .orderedSame
         } == true
-        if availableHosts.count > 1 || hasRemoteSelection {
-            let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 214))
-            let label = NSTextField(labelWithString: "Host:")
+        // The rows above the prompt, top first: each a label and its pop-up, or the checkbox.
+        var rows: [[NSView]] = []
+        func label(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-            label.frame = NSRect(x: 0, y: 188, width: 40, height: 20)
-            let popUp = NSPopUpButton(frame: NSRect(x: 44, y: 186, width: 220, height: 24), pullsDown: false)
+            return label
+        }
+        if availableHosts.count > 1 || hasRemoteSelection {
+            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
             for host in availableHosts {
                 let title = host.isLocal ? host.displayName : "\(host.displayName) (\(host.sshTarget ?? host.id))"
                 popUp.addItem(withTitle: title)
@@ -1081,14 +1139,38 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
             popUp.action = #selector(hostSelectionChanged(_:))
             popUp.setAccessibilityLabel("Execution host")
             self.hostPopUpButton = popUp
-            scrollView.frame = NSRect(x: 0, y: 0, width: 440, height: 180)
-            container.addSubview(label)
-            container.addSubview(popUp)
-            container.addSubview(scrollView)
-            alert.accessoryView = container
-        } else {
-            alert.accessoryView = scrollView
+            rows.append([label("Host:"), popUp])
         }
+        if !promptTemplates.isEmpty {
+            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+            popUp.addItem(withTitle: "None")
+            // `addItem(withTitle:)` removes an item with the same title, and a template can be named "None".
+            for template in promptTemplates {
+                let item = NSMenuItem(title: template.name, action: nil, keyEquivalent: "")
+                item.representedObject = template
+                popUp.menu?.addItem(item)
+            }
+            popUp.target = self
+            popUp.action = #selector(promptTemplateChanged(_:))
+            popUp.setAccessibilityLabel("Prompt template")
+            self.promptTemplatePopUpButton = popUp
+            rows.append([label("Template:"), popUp])
+        }
+        rows.append([autopilotCheckbox])
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 184 + 30 * rows.count))
+        for (index, row) in rows.reversed().enumerated() {
+            let y = CGFloat(186 + 30 * index)
+            if row.count == 2 {
+                row[0].frame = NSRect(x: 0, y: y + 2, width: 64, height: 20)
+                row[1].frame = NSRect(x: 68, y: y, width: 220, height: 24)
+            } else {
+                row[0].frame = NSRect(x: 0, y: y, width: 440, height: 24)
+            }
+            row.forEach(container.addSubview)
+        }
+        scrollView.frame = NSRect(x: 0, y: 0, width: 440, height: 180)
+        container.addSubview(scrollView)
+        alert.accessoryView = container
         alert.window.initialFirstResponder = textView
         updateValidation()
     }
@@ -1097,6 +1179,11 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         if let hostId = sender.selectedItem?.representedObject as? String {
             selectedHostId = hostId
         }
+    }
+
+    @objc private func promptTemplateChanged(_ sender: NSPopUpButton) {
+        selectedPromptTemplate = sender.selectedItem?.representedObject as? PromptTemplate
+        updateValidation()
     }
 
     /// Plain-text prompt editor shared by the starting-prompt composer and the
@@ -1133,11 +1220,17 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     }
 
     private func updateValidation() {
-        let valid = SessionInputValidation.isValidPrompt(textView.string)
+        // A template and the prompt after it share one prompt's size.
+        let valid = SessionInputValidation.isValidPrompt(textView.string) && (selectedPromptTemplate.map {
+            SessionInputValidation.isValidPrompt(PromptTemplates.prompt($0, goal: textView.string))
+        } ?? true)
+        let limit = selectedPromptTemplate.map(PromptTemplates.goalBytes(with:))
+            ?? SessionInputValidation.maximumPromptBytes
         alert.buttons[0].isEnabled = valid
         alert.informativeText = valid || textView.string.isEmpty
             ? instructions
-            : "Enter a nonempty prompt of at most 8,192 UTF-8 bytes, without terminal control characters."
+            : "Enter a nonempty prompt of at most \(limit.formatted(.number.locale(Locale(identifier: "en_US")))) "
+                + "UTF-8 bytes, without terminal control characters."
     }
 
     func run(
@@ -1374,5 +1467,196 @@ enum PullRequestReviewPromptEditor {
                 + "Command-Return saves."
         }
         return errorMessage + " Command-Return saves."
+    }
+}
+
+/// The editor for one prompt template: its name above its text. A saved
+/// template can also be deleted.
+@MainActor
+enum PromptTemplateEditor {
+    enum Outcome: Equatable {
+        case saved(PromptTemplate), deleted, cancelled
+    }
+
+    /// `problem` says why a draft cannot be saved; the editor shows it and stays open.
+    static func runModal(
+        editing existing: PromptTemplate?,
+        problem: (PromptTemplate) -> String?,
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    ) -> Outcome {
+        var draft = existing ?? PromptTemplate(name: "", text: "")
+        var errorMessage: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = existing == nil ? "New Prompt Template" : "Edit Prompt Template"
+            alert.informativeText = errorMessage
+                ?? "A new Copilot session can start with this text, followed by the prompt you give it. "
+                + "A pull request URL in the text links every session started with it to that pull request. "
+                + "Command-Return saves."
+            let nameField = NSTextField(string: draft.name)
+            nameField.frame = NSRect(x: 0, y: 188, width: 440, height: 24)
+            nameField.placeholderString = "Name"
+            nameField.setAccessibilityLabel("Prompt template name")
+            let (scrollView, textView) = CopilotPromptComposer.makePromptEditorScrollView(
+                initialText: draft.text,
+                font: .systemFont(ofSize: NSFont.systemFontSize)
+            )
+            textView.setAccessibilityLabel("Prompt template text")
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 214))
+            container.addSubview(nameField)
+            container.addSubview(scrollView)
+            alert.accessoryView = container
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            if existing != nil {
+                let delete = alert.addButton(withTitle: "Delete")
+                delete.keyEquivalent = ""
+                delete.hasDestructiveAction = true
+            }
+            alert.buttons[0].keyEquivalent = "\r"
+            alert.buttons[0].keyEquivalentModifierMask = [.command]
+            alert.buttons[1].keyEquivalent = "\u{1b}"
+            alert.layout()
+            alert.window.initialFirstResponder = existing == nil ? nameField : textView
+
+            let response = present(alert)
+            draft = PromptTemplate(
+                name: nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                text: textView.string
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            switch response {
+            case .alertFirstButtonReturn:
+                guard let message = problem(draft) else { return .saved(draft) }
+                errorMessage = message + " Command-Return saves."
+            case .alertThirdButtonReturn where existing != nil:
+                return .deleted
+            default:
+                return .cancelled
+            }
+        }
+    }
+}
+
+/// The dialog of Send to Several Sessions…: a checkbox for every session under its
+/// project's name, the quick replies, and the prompt.
+@MainActor
+final class SendToSeveralEditor: NSObject {
+    /// Lays out from its top, so the list opens at its first row.
+    private final class Checklist: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private let alert = NSAlert()
+    private let textView: NSTextView
+    private var boxes: [(session: Session, box: NSButton)] = []
+
+    /// `projects` holds each project's name and its sessions as the session list orders them.
+    init(projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem]) {
+        let (editor, textView) = CopilotPromptComposer.makePromptEditorScrollView(
+            initialText: "",
+            font: .systemFont(ofSize: NSFont.systemFontSize)
+        )
+        self.textView = textView
+        super.init()
+        textView.setAccessibilityLabel("Prompt")
+        alert.messageText = "Send to Several Sessions"
+        alert.informativeText = "Each session you check gets the prompt and runs a turn on it. "
+            + "A busy session queues it. Return adds a line; Command-Return sends."
+        alert.addButton(withTitle: "Send")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].keyEquivalent = "\r"
+        alert.buttons[0].keyEquivalentModifierMask = [.command]
+        alert.buttons[1].keyEquivalent = "\u{1b}"
+
+        func label(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+            return label
+        }
+        let list = Checklist()
+        var bottom: CGFloat = 0
+        for project in projects {
+            let name = label(project.name)
+            name.textColor = .secondaryLabelColor
+            name.frame = NSRect(x: 8, y: bottom + 6, width: 412, height: 16)
+            list.addSubview(name)
+            bottom += 24
+            for item in project.sessions {
+                let title = item.session.parked.map { "\(item.session.title) — \($0.label)" } ?? item.session.title
+                let box = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+                box.isEnabled = item.session.parked == nil
+                // Tab moves from box to box past the project's name, so the box says it too.
+                box.setAccessibilityLabel("\(title), \(project.name)")
+                let indent: CGFloat = item.isChild ? 28 : 8
+                box.frame = NSRect(x: indent, y: bottom, width: 420 - indent, height: 20)
+                list.addSubview(box)
+                boxes.append((item.session, box))
+                bottom += 22
+            }
+        }
+        // No wider than its rows, which fit what the scroll view shows: wider, a swipe moves the list sideways.
+        list.frame = NSRect(x: 0, y: 0, width: 420, height: bottom + 4)
+        let listScrollView = NSScrollView()
+        listScrollView.hasVerticalScroller = true
+        listScrollView.borderType = .bezelBorder
+        listScrollView.documentView = list
+
+        // From the bottom: the prompt, the quick replies when there are any, the list.
+        editor.frame = NSRect(x: 0, y: 0, width: 440, height: 120)
+        var top: CGFloat = 128
+        var views: [NSView] = [editor, listScrollView]
+        if !quickReplies.isEmpty {
+            let popUp = NSPopUpButton(frame: NSRect(x: 80, y: top, width: 220, height: 24), pullsDown: false)
+            popUp.addItem(withTitle: "None")
+            // `addItem(withTitle:)` removes an item with the same title, and a reply can be labelled "None".
+            for reply in quickReplies {
+                let item = NSMenuItem(title: reply.label, action: nil, keyEquivalent: "")
+                item.representedObject = reply.prompt
+                popUp.menu?.addItem(item)
+            }
+            popUp.target = self
+            popUp.action = #selector(quickReplyChosen(_:))
+            popUp.setAccessibilityLabel("Quick reply")
+            let title = label("Quick reply:")
+            title.frame = NSRect(x: 0, y: top + 2, width: 76, height: 20)
+            views += [title, popUp]
+            top += 32
+        }
+        listScrollView.frame = NSRect(x: 0, y: top, width: 440, height: 200)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: top + 200))
+        views.forEach(container.addSubview)
+        alert.accessoryView = container
+    }
+
+    /// Puts the chosen reply's prompt in the editor, as an edit of its own that Undo takes back.
+    /// Nothing is sent until Send.
+    @objc private func quickReplyChosen(_ sender: NSPopUpButton) {
+        guard let prompt = sender.selectedItem?.representedObject as? String else { return }
+        // Cut off from the typing before it and after it, so the reply is one undo step.
+        textView.breakUndoCoalescing()
+        let all = NSRange(location: 0, length: (textView.string as NSString).length)
+        textView.insertText(prompt, replacementRange: all)
+        textView.breakUndoCoalescing()
+    }
+
+    /// The checked sessions in the list's order and the prompt, or nil when the dialog is cancelled.
+    /// A send with nothing checked, or with a prompt that can't be sent, says so and stays open.
+    func run(
+        present: @MainActor (NSAlert) -> NSApplication.ModalResponse
+    ) -> (sessions: [Session], prompt: String)? {
+        while true {
+            alert.layout()
+            alert.window.initialFirstResponder = textView
+            guard present(alert) == .alertFirstButtonReturn else { return nil }
+            let checked = boxes.filter { $0.box.state == .on }.map(\.session)
+            let problem = checked.isEmpty ? "Check at least one session."
+                : SessionInputValidation.isValidPrompt(textView.string) ? nil
+                : AppModel.CopilotSessionStartError.invalidPrompt.localizedDescription
+            guard let problem else { return (checked, textView.string) }
+            alert.informativeText = problem + " Command-Return sends."
+        }
     }
 }

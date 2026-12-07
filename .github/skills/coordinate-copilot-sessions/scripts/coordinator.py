@@ -77,7 +77,7 @@ def control_socket_path(env: dict[str, str] | None = None) -> str:
         return str(default_socket)
     forwarded_sockets = [
         path
-        for path in (default_socket.parent / "by-session").glob("*/control.sock")
+        for path in (default_socket.parent / "by-session").glob("*/*")
         if path.is_socket()
     ]
     if forwarded_sockets:
@@ -289,7 +289,9 @@ def launch_session_and_wait(
     env: dict[str, str] | None = None,
     cli_runner: Callable[[list[str]], str] = run_cli,
     sleep_fn: Callable[[float], None] = time.sleep,
+    worktree: str | None = None,
 ) -> dict[str, object]:
+    worktree = validate_worktree(worktree)
     read_prompt_file(prompt_file)
     environment = env if env is not None else os.environ
     effective_parent = (
@@ -312,6 +314,8 @@ def launch_session_and_wait(
     ]
     if host and host.strip():
         base_cmd.extend(["--host", host.strip()])
+    if worktree:
+        base_cmd.extend(["--cwd", worktree])
     parent_args: list[str] = []
     if no_parent:
         parent_args = ["--no-parent"]
@@ -378,7 +382,16 @@ def launch_session_and_wait(
         "prompt_file": str(Path(prompt_file).resolve()),
         "status": observed_status,
         "startup_seconds": elapsed,
+        **({"worktree": worktree} if worktree else {}),
     }
+
+
+def validate_worktree(worktree: str | None) -> str | None:
+    if worktree is None:
+        return None
+    if not worktree.strip() or not Path(worktree).is_absolute():
+        raise CoordinatorError("worktree must be a non-empty absolute path")
+    return worktree
 
 
 def launch_batch(
@@ -405,6 +418,9 @@ def launch_batch(
             raise CoordinatorError(
                 f"manifest item #{idx} requires non-empty 'title' and 'prompt_file'"
             )
+        worktree = item.get("worktree")
+        if worktree is not None:
+            validate_worktree(str(worktree))
         read_prompt_file(prompt_file)
 
     results: list[dict[str, object]] = []
@@ -436,9 +452,8 @@ def launch_batch(
             env=env,
             cli_runner=cli_runner,
             sleep_fn=sleep_fn,
+            worktree=str(item.get("worktree") or "").strip() or None,
         )
-        if item.get("worktree"):
-            res["worktree"] = str(item["worktree"])
         results.append(res)
     return results
 
@@ -466,6 +481,10 @@ def send_session_prompt(
         payload["projectId"] = project_id.strip()
     if steer:
         payload["promptMode"] = "immediate"
+    # The app names the session this runs in, and the time, in a first line before the prompt.
+    sender_session_id = os.environ.get("COPILOT_PROJECTS_SESSION", "").strip()
+    if sender_session_id:
+        payload["senderSessionId"] = sender_session_id
 
     socket_path = socket_path or control_socket_path()  # one socket for every request below
     def dispatch(req: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
@@ -521,6 +540,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--prompt-file", required=True, help="Path to <=8192B UTF-8 prompt.")
     p_launch.add_argument("--request-id", help="Optional UUID request ID.")
     p_launch.add_argument("--host", help="Optional SSH host override.")
+    p_launch.add_argument("--worktree", help="Absolute directory the session starts in, on its host.")
     p_launch.add_argument(
         "--no-wait",
         action="store_true",
@@ -613,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
                 parent_session_id=args.parent_session,
                 no_parent=args.no_parent,
                 host=args.host,
+                worktree=args.worktree,
             )
             print(json.dumps(res, indent=2))
             return 0

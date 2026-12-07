@@ -13,18 +13,26 @@ public enum CLIMain {
         "list-projects", "projects",
         "list-hosts", "hosts",
         "set-default-host",
+        "session-host",
+        "set-pull-requests",
+        "ask-user",
+        "watch-pull-requests",
         "list-status", "ls",
         "new-project",
         "new-session",
         "new-copilot-session",
+        "resume-copilot-session",
         "send-session-prompt",
         "queued-prompts",
+        "questions", "answer-question", "answer-child-questions",
         "set-parent-session",
         "close-session",
         "restart-session",
         "reload-session-mcp",
         "park-session",
         "unpark-session",
+        "list-session-models",
+        "set-session-model",
         "rename-project",
         "focus",
         "attach",
@@ -122,13 +130,20 @@ public enum CLIMain {
             return resolveSession(rest)
         case "new-copilot-session":
             return newCopilotSession(rest, environment: environment)
+        case "resume-copilot-session":
+            return resumeCopilotSession(rest, environment: environment)
         case "send-session-prompt":
             return sendSessionPrompt(rest, environment: environment)
         case "queued-prompts":
             return queuedPrompts(rest, environment: environment)
+        case "questions", "answer-question", "answer-child-questions":
+            return questionCommand(command, rest, environment: environment)
+        case "watch-pull-requests":
+            return watchPullRequests(rest, environment: environment)
         case "set-parent-session":
             return setParentSession(rest, environment: environment)
-        case "close-session", "restart-session", "reload-session-mcp", "park-session", "unpark-session":
+        case "close-session", "restart-session", "reload-session-mcp", "park-session", "unpark-session",
+             "list-session-models", "set-session-model":
             return explicitSessionCommand(command, rest, environment: environment)
         default:
             break
@@ -163,6 +178,32 @@ public enum CLIMain {
             req.hostId = parsed.flags["host"]
         case "set-default-host":
             req.hostId = parsed.flags["host"] ?? parsed.positionals.first
+        case "set-pull-requests":
+            // `--add` is a switch here: as a flag it would take the name after it as its value.
+            let named = parseFlags(rest.filter { $0 != "--add" })
+            // A mistyped flag would take a name as its value, and a blank name is none: either names fewer than given.
+            let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+                + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
+            guard extras.isEmpty else {
+                fail("set-pull-requests: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects set-pull-requests [--add] [URL | OWNER/REPO#N ...] [--session ID]")
+                return 2
+            }
+            req.action = rest.contains("--add") ? "add" : nil
+            req.text = named.positionals.joined(separator: " ")
+        case "ask-user":
+            // `--clear` is a switch here: as a flag it would take the word after it as its value.
+            let named = parseFlags(rest.filter { $0 != "--clear" })
+            let clear = rest.contains("--clear")
+            // Any other flag would take a word of the line as its value, and a clear takes no line.
+            let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+            guard extras.isEmpty, clear == named.positionals.isEmpty else {
+                fail("ask-user: \(extras.isEmpty ? "give one line, or --clear" : "unexpected " + extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects ask-user \"<one line>\" | --clear [--session ID]")
+                return 2
+            }
+            req.action = clear ? "clear" : nil
+            req.text = named.positionals.joined(separator: " ")
         case "rename-project":
             req.name = parsed.flags["name"] ?? parsed.positionals.first
             if req.name == nil {
@@ -175,7 +216,18 @@ public enum CLIMain {
             req.path = p
         case "remote":
             req.action = parsed.positionals.first ?? "status"
-        case "focus", "list-projects", "list-hosts", "list-status", "ping":
+        case "session-host":
+            // A guessed argument must not get the calling session's answer.
+            let extras = parsed.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" } + parsed.positionals
+            guard extras.isEmpty else {
+                fail("session-host: unexpected \(extras.joined(separator: " "))\n"
+                    + "usage: copilot-projects session-host [--session ID]")
+                return 2
+            }
+        case "list-status", "list-hosts":
+            // An app from before a command's `--json` ignores the action and answers its text.
+            if parsed.flags["json"] != nil { req.action = "json" }
+        case "focus", "list-projects", "ping":
             break
         default:
             fail("unknown command: \(command)")
@@ -245,17 +297,20 @@ public enum CLIMain {
         case "invalid": return 7
         case "busy": return 8
         case "parked": return 9
+        case "in-use": return 10
         default: return 1
         }
     }
 
     private static func newCopilotSession(_ args: [String], environment: [String: String]) -> Int32 {
         let usage = "usage: copilot-projects new-copilot-session --project ID --request-id UUID "
-            + "--prompt-file PATH [--title TITLE] [--host HOST] [--parent-session ID | --no-parent]"
+            + "--prompt-file PATH [--title TITLE] [--host HOST] [--parent-session ID | --no-parent] "
+            + "[\(modelUsage)] [--prompt-template NAME] [--autopilot] [--cwd DIR]"
         let parsed = parseFlags(args)
-        let allowed: Set<String> = [
+        let allowed: Set<String> = modelFlags.union([
             "project", "request-id", "prompt-file", "title", "host", "parent-session", "no-parent",
-        ]
+            "prompt-template", "autopilot", "cwd",
+        ])
         let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
         guard unknown.isEmpty, parsed.positionals.isEmpty else {
             let extras = unknown.map { "--\($0)" } + parsed.positionals
@@ -263,6 +318,9 @@ public enum CLIMain {
             return 2
         }
         guard (parsed.flags["no-parent"] ?? "").isEmpty,
+              (parsed.flags["autopilot"] ?? "").isEmpty,
+              parsed.flags["prompt-template"] != "",
+              parsed.flags["cwd"] != "",
               !(parsed.flags["no-parent"] != nil && parsed.flags["parent-session"] != nil),
               let projectId = parsed.flags["project"], !projectId.isEmpty,
               let rawRequestId = parsed.flags["request-id"],
@@ -276,16 +334,52 @@ public enum CLIMain {
         }
 
         var req = ControlRequest(command: "new-copilot-session")
+        guard setModelFlags(parsed.flags, on: &req) else {
+            fail(usage)
+            return 2
+        }
         req.projectId = projectId
         req.requestId = requestId.uuidString
         req.prompt = prompt
         req.title = parsed.flags["title"]
         req.hostId = parsed.flags["host"]
+        req.promptTemplate = parsed.flags["prompt-template"]
+        req.autopilot = parsed.flags["autopilot"] == nil ? nil : true
+        req.cwd = parsed.flags["cwd"]
         if parsed.flags["no-parent"] == nil {
             let rawParent = (parsed.flags["parent-session"] ?? Env.sessionId(environment))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             req.parentSessionId = (rawParent?.isEmpty == false) ? rawParent : nil
         }
+        return sendAutomationRequest(req, environment: environment)
+    }
+
+    // MARK: - resume-copilot-session (automation)
+
+    private static func resumeCopilotSession(_ args: [String], environment: [String: String]) -> Int32 {
+        let usage = "usage: copilot-projects resume-copilot-session --project ID --request-id UUID "
+            + "--copilot-session ID"
+        let parsed = parseFlags(args)
+        let allowed: Set<String> = ["project", "request-id", "copilot-session"]
+        let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
+        guard unknown.isEmpty, parsed.positionals.isEmpty else {
+            let extras = unknown.map { "--\($0)" } + parsed.positionals
+            fail("resume-copilot-session: unexpected \(extras.joined(separator: " "))\n\(usage)")
+            return 2
+        }
+        guard let projectId = parsed.flags["project"], !projectId.isEmpty,
+              let rawRequestId = parsed.flags["request-id"],
+              let requestId = UUID(uuidString: rawRequestId),
+              let copilotSessionId = parsed.flags["copilot-session"],
+              CopilotSessionStore.isValidSessionId(copilotSessionId) else {
+            fail(usage)
+            return 2
+        }
+        var req = ControlRequest(command: "resume-copilot-session")
+        req.projectId = projectId
+        req.requestId = requestId.uuidString
+        req.copilotSessionId = copilotSessionId
+        req.keepSelection = true
         return sendAutomationRequest(req, environment: environment)
     }
 
@@ -344,6 +438,7 @@ public enum CLIMain {
         req.projectId = parsed.flags["project"]
         req.requestId = requestId.uuidString
         req.prompt = prompt
+        req.senderSessionId = Env.sessionId(environment)
         if parsed.flags["steer"] != nil { req.promptMode = .immediate }
         return sendAutomationRequest(req, environment: environment)
     }
@@ -376,6 +471,66 @@ public enum CLIMain {
         // An action answers once the tracker's receipt is known, as a park does, so its client waits longer.
         return sendAutomationRequest(
             req, environment: environment, timeout: req.action == nil ? ControlClient().timeout : 30)
+    }
+
+    // MARK: - questions (automation)
+
+    /// `questions` lists what a session asks, `answer-question` answers a form among them, and
+    /// `answer-child-questions` sets whether a session answers the questions of its child sessions.
+    private static func questionCommand(
+        _ command: String, _ args: [String], environment: [String: String]
+    ) -> Int32 {
+        let answers = ["values-file", "decline"]
+        let own: (usage: String, flags: [String]) = switch command {
+        case "answer-question": (" --request-id ID (--values-file PATH | --decline)", ["request-id"] + answers)
+        case "answer-child-questions": (" [--off]", ["off"])
+        default: (" [--request-id ID]", ["request-id"])
+        }
+        let usage = "usage: copilot-projects \(command) --session ID [--project ID]\(own.usage)"
+        let parsed = parseFlags(args)
+        let allowed = Set(["session", "project"] + own.flags)
+        let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
+        guard unknown.isEmpty, parsed.positionals.isEmpty else {
+            let extras = unknown.map { "--\($0)" } + parsed.positionals
+            fail("\(command): unexpected \(extras.joined(separator: " "))\n\(usage)")
+            return 2
+        }
+        // One answer, and only --decline comes without a value.
+        let given = answers.filter { parsed.flags[$0] != nil }
+        guard let sessionId = parsed.flags["session"], !sessionId.isEmpty,
+              parsed.flags["project"].map({ !$0.isEmpty }) ?? true,
+              parsed.flags["request-id"].map({ !$0.isEmpty }) ?? true,
+              (parsed.flags["off"] ?? "").isEmpty,
+              command != "answer-question" || (parsed.flags["request-id"]?.isEmpty == false && given.count == 1
+                  && (parsed.flags[given[0]] == "") == (given[0] == "decline")) else {
+            fail(usage)
+            return 2
+        }
+        var req = ControlRequest(command: command)
+        req.sessionId = sessionId
+        req.projectId = parsed.flags["project"]
+        req.requestId = parsed.flags["request-id"]
+        req.action = given.first ?? (parsed.flags["off"] != nil ? "off" : nil)
+        req.text = given.first.flatMap { parsed.flags[$0] }
+        if req.action == "values-file" {
+            guard let values = FileManager.default.contents(atPath: req.text ?? ""),
+                  let text = String(data: values, encoding: .utf8) else {
+                fail("the values file is missing, unreadable or not UTF-8")
+                return 2
+            }
+            req.text = text
+            // A request larger than the app reads may not reach it, and the command would report an I/O error,
+            // as it does for a lost connection. The app counts a request without the end of its line.
+            let size = (try? Wire.encodeLine(req).count - 1) ?? 0
+            guard size <= Wire.maximumRequestBytes else {
+                fail("the values file is too large: its \(values.count) bytes make a request of \(size) bytes, "
+                    + "and a request can be at most \(Wire.maximumRequestBytes) bytes")
+                return 2
+            }
+        }
+        // An answer may wait for the tracker's receipt, so its client waits longer.
+        return sendAutomationRequest(
+            req, environment: environment, timeout: command == "answer-question" ? 30 : ControlClient().timeout)
     }
 
     private static func readPromptFile(atPath promptPath: String) -> String? {
@@ -417,6 +572,29 @@ public enum CLIMain {
         }
     }
 
+    // MARK: - watch-pull-requests (automation)
+
+    private static func watchPullRequests(_ args: [String], environment: [String: String]) -> Int32 {
+        // `--off` is a switch here: as a flag it would take the name after it as its value.
+        let named = parseFlags(args.filter { $0 != "--off" })
+        let off = args.contains("--off")
+        // A mistyped flag would take a name as its value, and a blank name is none: either names fewer than given.
+        let extras = named.flags.keys.filter { $0 != "session" }.sorted().map { "--\($0)" }
+            + named.positionals.filter { $0.allSatisfy(\.isWhitespace) }.map { _ in "''" }
+        // `--off` ends the watch of every pull request, so it takes no name.
+        guard extras.isEmpty, !off || named.positionals.isEmpty else {
+            fail("watch-pull-requests: \(extras.isEmpty ? "--off takes no pull request" : "unexpected " + extras.joined(separator: " "))\n"
+                + "usage: copilot-projects watch-pull-requests [URL | OWNER/REPO#N ...] | --off [--session ID]")
+            return 2
+        }
+        var req = ControlRequest(command: "watch-pull-requests")
+        req.sessionId = named.flags["session"] ?? Env.sessionId(environment)
+        req.action = off ? "off" : nil
+        req.text = named.positionals.joined(separator: " ")
+        // The app asks GitHub before it answers, so its client waits longer.
+        return sendAutomationRequest(req, environment: environment, timeout: 30)
+    }
+
     // MARK: - set-parent-session (automation)
 
     private static func setParentSession(_ args: [String], environment: [String: String]) -> Int32 {
@@ -451,34 +629,61 @@ public enum CLIMain {
         return sendAutomationRequest(req, environment: environment)
     }
 
-    // MARK: - close-session, restart-session, reload-session-mcp, park-session, unpark-session (automation)
+    // MARK: - commands that name their session (automation)
+
+    private static let modelFlags: Set<String> = ["model", "reasoning-effort", "context-tier"]
+    private static let modelUsage = "--model ID [--reasoning-effort LEVEL] [--context-tier default|long_context]"
+
+    /// Reads the model flags `set-session-model` and `new-copilot-session` share. False
+    /// when one has no value, the context size is neither `default` nor `long_context`,
+    /// or an effort or a context size comes without a model.
+    private static func setModelFlags(_ flags: [String: String], on req: inout ControlRequest) -> Bool {
+        let model = flags["model"], effort = flags["reasoning-effort"], tier = flags["context-tier"]
+        guard model != "", effort != "", tier.map({ $0 == "default" || $0 == "long_context" }) ?? true,
+              model != nil || (effort == nil && tier == nil) else { return false }
+        req.model = model
+        req.reasoningEffort = effort
+        req.contextTier = tier
+        return true
+    }
 
     /// The target is always explicit: the calling terminal's session is never implied,
     /// so a script cannot end or restart the session it runs in by omitting `--session`.
     private static func explicitSessionCommand(
         _ command: String, _ args: [String], environment: [String: String]
     ) -> Int32 {
+        let switchesModel = command == "set-session-model"
         let usage = "usage: copilot-projects \(command) --session ID [--project ID]"
+            + (switchesModel ? " \(modelUsage)" : "")
         let parsed = parseFlags(args)
-        let allowed: Set<String> = ["session", "project"]
+        let allowed: Set<String> = (switchesModel ? modelFlags : []).union(["session", "project"])
         let unknown = parsed.flags.keys.filter { !allowed.contains($0) }.sorted()
         guard unknown.isEmpty, parsed.positionals.isEmpty else {
             let extras = unknown.map { "--\($0)" } + parsed.positionals
             fail("\(command): unexpected \(extras.joined(separator: " "))\n\(usage)")
             return 2
         }
+        var req = ControlRequest(command: command)
         guard let sessionId = parsed.flags["session"], !sessionId.isEmpty,
-              parsed.flags["project"].map({ !$0.isEmpty }) ?? true else {
+              parsed.flags["project"].map({ !$0.isEmpty }) ?? true,
+              setModelFlags(parsed.flags, on: &req), switchesModel == (req.model != nil) else {
             fail(usage)
             return 2
         }
 
-        var req = ControlRequest(command: command)
         req.sessionId = sessionId
         req.projectId = parsed.flags["project"]
-        // A park and an unpark answer once their result is known, so their client waits longer.
-        let waits = command == "park-session" || command == "unpark-session"
-        return sendAutomationRequest(req, environment: environment, timeout: waits ? 120 : ControlClient().timeout)
+        // A park and an unpark answer once their result is known, a close once the
+        // session's Copilot has said whether it is idle, and a model switch once the
+        // tracker's receipt is known, so their client waits longer.
+        let timeout: TimeInterval
+        switch command {
+        case "park-session", "unpark-session": timeout = 120
+        case "close-session": timeout = ControlClient.closeSessionTimeout
+        case "set-session-model": timeout = 30
+        default: timeout = ControlClient().timeout
+        }
+        return sendAutomationRequest(req, environment: environment, timeout: timeout)
     }
 
     // MARK: - aliases
@@ -706,17 +911,37 @@ public enum CLIMain {
           copilot-projects notify <title> [body]   Post a macOS notification
               [--title T] [--body B] [--session ID] [--project ID]
           copilot-projects list-projects           List projects and their status
-          copilot-projects list-hosts              List available execution hosts
-          copilot-projects list-status (ls)        List per-session status + ids
+          copilot-projects list-hosts              List available execution hosts, or each host's health and sessions as JSON
+              [--json]
+          copilot-projects session-host            Print the host a session runs on and its project's default host
+              [--session ID]
+          copilot-projects set-pull-requests       Name a session's pull requests, in place of the collected ones
+              [--add] [URL | OWNER/REPO#N ...] [--session ID]
+          copilot-projects ask-user "<one line>"   Leave the user a line on a session's row, or take it back
+              | --clear   [--session ID]
+          copilot-projects watch-pull-requests     Have a session told when a pull request is merged or closed
+              [URL | OWNER/REPO#N ...] | --off   [--session ID]
+          copilot-projects list-status (ls)        List per-session status + ids, or each session's facts as JSON
+              [--json]
           copilot-projects attach [session]        Attach/resume a session (also works over SSH)
           copilot-projects new-project [name]      Create a project [--cwd DIR] [--default-host HOST]
           copilot-projects new-session             Add a session to a project [--cwd DIR] [--project ID] [--host HOST]
           copilot-projects new-copilot-session     Start Copilot with a prompt, idempotent by request id
               --project ID --request-id UUID --prompt-file PATH [--title T] [--host HOST] [--parent-session ID | --no-parent]
+              [--model ID [--reasoning-effort LEVEL] [--context-tier default|long_context]]
+              [--prompt-template NAME] [--autopilot] [--cwd DIR]
+          copilot-projects resume-copilot-session  Resume an ended Copilot session in a new tab, idempotent by request id
+              --project ID --request-id UUID --copilot-session ID
           copilot-projects send-session-prompt     Queue a prompt into an existing session, or steer its current task
               --session ID [--project ID] [--request-id UUID] [--steer] (--prompt TEXT | --prompt-file PATH)
           copilot-projects queued-prompts          List a session's queued prompts as JSON, or send one now or take it back
               --session ID [--project ID] [--send-now MESSAGE_ID | --remove MESSAGE_ID]
+          copilot-projects questions               List the questions a session's Copilot waits on, as JSON
+              --session ID [--project ID] [--request-id ID]
+          copilot-projects answer-question         Answer a form among them, and wait for the result
+              --session ID [--project ID] --request-id ID (--values-file PATH | --decline)
+          copilot-projects answer-child-questions  Have a session answer its child sessions' questions, or stop with --off
+              --session ID [--project ID] [--off]
           copilot-projects set-parent-session      Group a session under a parent or ungroup it
               --session ID [--parent-session ID | --no-parent] [--project ID]
           copilot-projects set-default-host [host] Set default host for a project [--project ID]
@@ -730,6 +955,10 @@ public enum CLIMain {
               --session ID [--project ID]
           copilot-projects unpark-session          Start a parked session's Copilot again, and wait until it takes a prompt
               --session ID [--project ID]
+          copilot-projects list-session-models     List the models a session's Copilot can switch to, as JSON
+              --session ID [--project ID]
+          copilot-projects set-session-model       Switch a session's Copilot to another model, and wait for the result
+              --session ID [--project ID] --model ID [--reasoning-effort LEVEL] [--context-tier default|long_context]
           copilot-projects rename-project <name>   Rename a project [--project ID]
           copilot-projects focus                   Focus a project/session [--project ID] [--session ID]
           copilot-projects ping                    Check the app is reachable

@@ -34,6 +34,14 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     /// view attached to a shell that outlived the previous app process. Its
     /// programs negotiated terminal modes with a view that no longer exists.
     private(set) var reattachedToExistingShell = false
+    /// Sends `SIGCONT` to the session's Copilot processes that a fresh read finds not stopped.
+    var continueCopilot: (_ sessionId: String) -> Void = { sessionId in
+        Task.detached(priority: .userInitiated) {
+            let snapshot = ProcessTree.snapshot(maxAge: .zero)
+            ProcessTree.agentProcesses(agentNames: ["copilot"], in: snapshot, includingStopped: false)[sessionId]?
+                .forEach { kill($0, SIGCONT) }
+        }
+    }
     /// Probes for a surviving master, then starts the process with the
     /// arguments this controller was created with.
     private var launch: (() -> Void)?
@@ -169,6 +177,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
          dtachExecutable: String?, dtachSocket: String?, copilotSessionId: String? = nil,
          launchCopilotExecutable: String? = nil,
          launchCopilotInitialPrompt: String? = nil,
+         launchCopilotModel: RemoteModelSelection? = nil,
+         launchCopilotAutopilot: Bool = false,
          remoteHost: RemoteHostInfo? = nil,
          remoteWrapperExecutable: String? = Paths.remoteCopilotWrapperExecutable,
          kittyImageDiskStore: RemoteKittyImageDiskStore = .shared,
@@ -209,6 +219,22 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         // ever reach `consumeProcessOutput` before restoration begins buffering it
         // (see `ProjectsTerminalView.configureImagePersistence`).
         terminalView.configureImagePersistence(sessionId: sessionId, diskStore: kittyImageDiskStore)
+        // dtach replays nothing into a reattached view. By convention a full-screen program sets up
+        // its terminal again when continued, and Copilot does. dtach's master copies output only to
+        // a client that asked to attach, which this one does after its clear. That clear is waited
+        // for: input written before the client sets raw mode is echoed ahead of it. What it writes
+        // later came through the master or says it is ending, so the first of it continues Copilot.
+        var cleared = false
+        terminalView.onProcessOutput = { [weak self] output in
+            guard let self, self.reattachedToExistingShell else { return true }
+            if !cleared {
+                guard let clear = output.firstRange(of: "\u{1b}[H\u{1b}[J".utf8) else { return false }
+                cleared = true
+                guard clear.upperBound < output.endIndex else { return false }
+            }
+            self.continueCopilot(self.sessionId)
+            return true
+        }
         launch = { [weak self] in
             guard let self else { return }
             // Before `start`: `dtach -A` makes a fresh master when none accepts.
@@ -223,6 +249,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                        copilotSessionId: copilotSessionId,
                        launchCopilotExecutable: launchCopilotExecutable,
                        launchCopilotInitialPrompt: launchCopilotInitialPrompt,
+                       launchCopilotModel: launchCopilotModel,
+                       launchCopilotAutopilot: launchCopilotAutopilot,
                        remoteHost: remoteHost,
                        remoteWrapperExecutable: remoteWrapperExecutable)
         }
@@ -267,6 +295,8 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                        copilotSessionId: String? = nil,
                        launchCopilotExecutable: String? = nil,
                        launchCopilotInitialPrompt: String? = nil,
+                       launchCopilotModel: RemoteModelSelection? = nil,
+                       launchCopilotAutopilot: Bool = false,
                        remoteHost: RemoteHostInfo? = nil,
                        remoteWrapperExecutable: String? = Paths.remoteCopilotWrapperExecutable) {
         let processEnv = ProcessInfo.processInfo.environment
@@ -317,13 +347,13 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
             let retry = "run() { while ! \"$@\"; do printf '\\n[Copilot Projects] remote session failed; press Return to retry.\\n'; read -r _ || exit 1; done; }; "
             let script: String
             if let wrapper = remoteWrapper {
-                var arguments: [String] = []
-                if let cid = validCopilotSessionId {
-                    arguments = ["--resume=\(cid)"]
-                } else if launchCopilotExecutable != nil,
-                          let prompt = launchCopilotInitialPrompt, !prompt.isEmpty {
-                    arguments = ["--interactive", prompt]
-                }
+                let arguments = Self.remoteWrapperArguments(
+                    resumeSessionId: validCopilotSessionId,
+                    launchesCopilot: launchCopilotExecutable != nil,
+                    initialPrompt: launchCopilotInitialPrompt,
+                    model: launchCopilotModel,
+                    autopilot: launchCopilotAutopilot
+                )
                 let command = Self.profiledCopilotCommand(wrapper, arguments: arguments)
                 let postExit = (launchCopilotExecutable != nil || validCopilotSessionId != nil)
                     ? "; run \(sshShell)" : ""
@@ -340,7 +370,9 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
                 copilotSessionId: copilotSessionId,
                 resumeCopilotExecutable: launchCopilotExecutable ?? Paths.copilotExecutable,
                 launchCopilotExecutable: launchCopilotExecutable,
-                launchCopilotInitialPrompt: launchCopilotInitialPrompt
+                launchCopilotInitialPrompt: launchCopilotInitialPrompt,
+                launchCopilotModel: launchCopilotModel,
+                launchCopilotAutopilot: launchCopilotAutopilot
             )
         }
 
@@ -409,6 +441,7 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         launchRetired = true
         launchRetry?.cancel()
         launchRetry = nil
+        terminalView.onProcessOutput = nil // dtach's client prints a last line when it is ended.
     }
 
     private var canRetryLaunch: Bool {
@@ -521,7 +554,9 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
         copilotSessionId: String?,
         resumeCopilotExecutable: String? = nil,
         launchCopilotExecutable: String?,
-        launchCopilotInitialPrompt: String? = nil
+        launchCopilotInitialPrompt: String? = nil,
+        launchCopilotModel: RemoteModelSelection? = nil,
+        launchCopilotAutopilot: Bool = false
     ) -> [String] {
         if let cid = copilotSessionId, isSafeSessionId(cid) {
             // Quote the shell path (spaces/apostrophes) and warn — without blocking
@@ -537,10 +572,43 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
             return [shell, "-l", "-c", launchCommand(
                 executable: executable,
                 shell: shell,
-                initialPrompt: launchCopilotInitialPrompt
+                initialPrompt: launchCopilotInitialPrompt,
+                model: launchCopilotModel,
+                autopilot: launchCopilotAutopilot
             )]
         }
         return [shell, "-l"]
+    }
+
+    /// Copilot's own launch flags for a model chosen when the session is created. Each
+    /// is one argument, so a model id is never read as an option of its own.
+    nonisolated static func modelArguments(_ model: RemoteModelSelection?) -> [String] {
+        guard let model else { return [] }
+        return ["--model=\(model.modelId)"]
+            + (model.reasoningEffort.map { ["--reasoning-effort=\($0)"] } ?? [])
+            + (model.contextTier.map { ["--context=\($0)"] } ?? [])
+    }
+
+    /// What the remote wrapper is run with: the recorded session to resume, or for a
+    /// first launch of Copilot, its launch flags and its prompt. A plain terminal's
+    /// wrapper gets nothing, and opens a shell.
+    nonisolated static func remoteWrapperArguments(
+        resumeSessionId: String?, launchesCopilot: Bool, initialPrompt: String?, model: RemoteModelSelection?,
+        autopilot: Bool = false
+    ) -> [String] {
+        if let resumeSessionId { return ["--resume=\(resumeSessionId)"] }
+        guard launchesCopilot else { return [] }
+        return launchArguments(initialPrompt: initialPrompt, model: model, autopilot: autopilot)
+    }
+
+    /// What Copilot is first launched with: the model's flags, `--autopilot` when the
+    /// session starts in autopilot, then the prompt if it has one.
+    nonisolated static func launchArguments(
+        initialPrompt: String?, model: RemoteModelSelection?, autopilot: Bool = false
+    ) -> [String] {
+        let flags = modelArguments(model) + (autopilot ? ["--autopilot"] : [])
+        guard let initialPrompt, !initialPrompt.isEmpty else { return flags }
+        return flags + ["--interactive", initialPrompt]
     }
 
     /// One-shot launch of the absolute Copilot executable, then drop to a login
@@ -550,13 +618,12 @@ final class TerminalController: NSObject, ProcessTerminalViewDelegate {
     nonisolated static func launchCommand(
         executable: String,
         shell: String,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: RemoteModelSelection? = nil,
+        autopilot: Bool = false
     ) -> String {
-        var arguments: [String] = []
-        if let initialPrompt, !initialPrompt.isEmpty {
-            arguments.append(contentsOf: ["--interactive", initialPrompt])
-        }
-        return profiledCopilotCommand(executable, arguments: arguments)
+        profiledCopilotCommand(
+            executable, arguments: launchArguments(initialPrompt: initialPrompt, model: model, autopilot: autopilot))
             + " || printf '\\n[Copilot Projects] could not launch Copilot\\n';"
             + " exec \(shellSingleQuote(shell)) -l"
     }

@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import CopilotProjectsCore
 import CopilotProjectsProtocol
+import CopilotProjectsPullRequests
 
 struct RootView: View {
     @ObservedObject var model: AppModel
@@ -34,7 +35,7 @@ struct RootView: View {
                 .accessibilityHidden(!showsProjects)
             } content: {
                 HSplitView {
-                    SessionBrowser(model: model, showsProjects: $showsProjects)
+                    SessionBrowser(model: model, menu: model.menuState, showsProjects: $showsProjects)
                         .frame(minWidth: 200, idealWidth: 224, maxWidth: 280)
                         .background(SplitViewAutosaver(name: "copilot-projects.sessions"))
                     VStack(spacing: 0) {
@@ -254,11 +255,9 @@ struct WindowConfigurator: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Roll-up of what every agent is doing, drawn as a trailing title-bar accessory:
-/// the running count (green), background-work sessions (purple), queued schedules
-/// (indigo), then the waiting (orange), failed (red), and ready (blue) counts;
-/// "all idle" when nothing is active. Clicking any active count jumps to the next
-/// session in that state across all projects.
+/// Roll-up of what every agent is doing, drawn as a trailing title-bar accessory: a count
+/// for each state that has sessions, and "all idle" when nothing is active. Clicking any
+/// active count jumps to the next session in that state across all projects.
 struct FleetStatusBar: View {
     @ObservedObject var model: AppModel
 
@@ -268,6 +267,7 @@ struct FleetStatusBar: View {
         let scheduled = model.totalScheduled
         let waiting = model.totalWaiting
         let failed = model.totalFailed
+        let asks = model.totalAsks
         let ready = model.totalReady
         HStack(spacing: 10) {
             if running > 0 {
@@ -315,6 +315,11 @@ struct FleetStatusBar: View {
                     fleetCount(failed, "exclamationmark.triangle.fill", .red)
                 }
             }
+            if asks > 0 {
+                pill(.asks, help: "Jump to next session that asks you (⇧⌘A)", accessibilityLabel: "\(asks) asking") {
+                    fleetCount(asks, "person.fill.questionmark", .orange)
+                }
+            }
             if ready > 0 {
                 pill(
                     .ready,
@@ -324,7 +329,7 @@ struct FleetStatusBar: View {
                     fleetCount(ready, "checkmark.circle.fill", .blue)
                 }
             }
-            if running == 0, background == 0, scheduled == 0, waiting == 0, failed == 0, ready == 0 {
+            if running == 0, background == 0, scheduled == 0, waiting == 0, failed == 0, asks == 0, ready == 0 {
                 Text("all idle")
                     .foregroundStyle(StudioStyle.secondaryText)
                     .allowsHitTesting(false)
@@ -339,7 +344,7 @@ struct FleetStatusBar: View {
         .fixedSize()
         .background(
             Group {
-                if running > 0 || background > 0 || scheduled > 0 || waiting > 0 || failed > 0 || ready > 0 || !model.hostHealth.isEmpty {
+                if running > 0 || background > 0 || scheduled > 0 || waiting > 0 || failed > 0 || asks > 0 || ready > 0 || !model.hostHealth.isEmpty {
                     FleetStatusBarHitArea()
                 }
             }
@@ -703,6 +708,8 @@ struct ProjectRow: View, Equatable {
             && lhs.project.scheduledCount == rhs.project.scheduledCount
             && lhs.project.waitingCount == rhs.project.waitingCount
             && lhs.project.failedCount == rhs.project.failedCount
+            && lhs.project.askingCount == rhs.project.askingCount
+            && lhs.project.parkedCount == rhs.project.parkedCount
     }
 
     var body: some View {
@@ -768,30 +775,21 @@ struct ProjectRow: View, Equatable {
     static func activityDescriptions(for project: Project) -> [String] {
         [
             (project.waitingCount, "waiting for input"), (project.failedCount, "failed"),
+            (project.askingCount, "asking"),
             (project.runningCount, "running"), (project.backgroundWorkCount, "background"),
-            (project.scheduledCount, "scheduled"),
+            (project.scheduledCount, "scheduled"), (project.parkedCount, "parked"),
         ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
     }
 
     // Keep one compact status line so changing activity does not move projects.
     @ViewBuilder private var statusLine: some View {
-        let running = project.runningCount
-        let background = project.backgroundWorkCount
-        let scheduled = project.scheduledCount
-        let waiting = project.waitingCount
-        let failed = project.failedCount
+        let parked = project.parkedCount
         let descriptions = Self.activityDescriptions(for: project)
         if !descriptions.isEmpty {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 7) {
-                    if running > 0 { activityCount(running, "waveform", .green) }
-                    if background > 0 { activityCount(background, "sparkles", .purple) }
-                    if scheduled > 0 { activityCount(scheduled, "clock.arrow.circlepath", .indigo) }
-                    if waiting > 0 { activityCount(waiting, "questionmark.bubble.fill", .orange) }
-                    // Same symbol as the session row's failure indicator.
-                    if failed > 0 { activityCount(failed, "exclamationmark.triangle.fill", .red) }
-                }
-                .fixedSize()
+                activityMarks(parked: parked)
+                // Parked is the least urgent, so its mark goes first when the marks do not fit.
+                if parked > 0, descriptions.count > 1 { activityMarks(parked: 0) }
                 Text(descriptions[0]).lineLimit(1)
             }
             .help(descriptions.joined(separator: ", "))
@@ -800,6 +798,26 @@ struct ProjectRow: View, Equatable {
         } else {
             Text("idle")
         }
+    }
+
+    private func activityMarks(parked: Int) -> some View {
+        let running = project.runningCount
+        let background = project.backgroundWorkCount
+        let scheduled = project.scheduledCount
+        let waiting = project.waitingCount
+        let failed = project.failedCount
+        let asks = project.askingCount
+        return HStack(spacing: 7) {
+            if running > 0 { activityCount(running, "waveform", .green) }
+            if background > 0 { activityCount(background, "sparkles", .purple) }
+            if scheduled > 0 { activityCount(scheduled, "clock.arrow.circlepath", .indigo) }
+            if waiting > 0 { activityCount(waiting, "questionmark.bubble.fill", .orange) }
+            // Same symbol as the session row's failure indicator.
+            if failed > 0 { activityCount(failed, "exclamationmark.triangle.fill", .red) }
+            if asks > 0 { activityCount(asks, "person.fill.questionmark", .orange) }
+            if parked > 0 { activityCount(parked, "moon.zzz.fill", StudioStyle.secondaryText.opacity(0.8)) }
+        }
+        .fixedSize()
     }
 
     private func activityCount(_ count: Int, _ symbol: String, _ color: Color) -> some View {
@@ -965,6 +983,22 @@ struct ScheduleBadge: View, Equatable {
     }
 }
 
+/// Marks a session whose Copilot is in autopilot.
+struct AutopilotBadge: View {
+    var body: some View {
+        Image(systemName: "airplane")
+            .font(.system(size: 8.5, weight: .semibold))
+            .foregroundStyle(.teal)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Capsule(style: .continuous).fill(Color.teal.opacity(0.16)))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.teal.opacity(0.38), lineWidth: 0.5))
+            .help("autopilot")
+            .accessibilityIdentifier("session-autopilot-badge")
+    }
+}
+
 struct UnreadBadge: View, Equatable {
     var isMarkedUnread: Bool = false
 
@@ -1069,7 +1103,7 @@ struct DetailView: View {
                     workingModelProvider: { model.sessionWorkingModel(sessionId: sessionId) },
                     promptComposer: composer,
                     onAction: { action in
-                        await model.performLocalSessionAction(
+                        await model.performComposerAction(
                             sessionId: sessionId,
                             action: action,
                             expectedConversationEpoch: (action.kind == .send && action.attachmentIds?.isEmpty == false)
@@ -1141,6 +1175,7 @@ private struct ParkedSessionPlaceholder: View {
 
 struct SessionBrowser: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var menu: WorkspaceMenuState
     @Binding var showsProjects: Bool
 
     var body: some View {
@@ -1166,7 +1201,15 @@ struct SessionBrowser: View {
                 }
                 Spacer(minLength: 0)
                 if let project = model.selectedProject {
-                    SessionCreationButtons(model: model, project: project)
+                    SessionCreationButtons(model: model, shown: .init(
+                        projectId: project.id,
+                        defaultHostId: project.defaultHostId,
+                        hosts: model.availableHosts,
+                        closedItems: model.recentlyClosedSessionItems(forProjectId: project.id),
+                        autoDiscoverSSHHosts: menu.snapshot.autoDiscoverSSHHosts,
+                        manualSSHHosts: menu.snapshot.manualSSHHosts
+                    ))
+                    .equatable()
                 }
             }
             .padding(.horizontal, 10)
@@ -1177,7 +1220,8 @@ struct SessionBrowser: View {
                     model: model,
                     project: project,
                     showTabNumbers: model.numberHint == .tabs,
-                    expandedParentIds: model.expandedParentSessionIds
+                    expandedParentIds: model.expandedParentSessionIds,
+                    pullRequestStates: model.pullRequestStates
                 )
                     .id(project.id)
             } else {
@@ -1218,6 +1262,7 @@ private struct SessionList: View {
     let project: Project
     let showTabNumbers: Bool
     let expandedParentIds: Set<String>
+    let pullRequestStates: [String: LinkedPullRequestState]
     @AppStorage(SessionParking.settingKey) private var parkIdleSessions = SessionParking.off
     @State private var draggedSession: Session?
     @State private var dropTarget: SessionDropTarget?
@@ -1251,6 +1296,7 @@ private struct SessionList: View {
                             childSummary: item.childSummary,
                             isExpanded: item.isExpanded,
                             isDropTarget: dropTarget == .group(session.id),
+                            pullRequestStates: session.pullRequestStates(in: pullRequestStates),
                             onToggleExpand: item.childSummary != nil ? {
                                 model.toggleParentSessionExpanded(session.id)
                             } : nil,
@@ -1369,13 +1415,27 @@ private struct SessionList: View {
     }
 }
 
-private struct SessionCreationButtons: View {
-    @ObservedObject var model: AppModel
-    let project: Project
+private struct SessionCreationButtons: View, Equatable {
+    /// What the options menu is built from. SwiftUI rewrites an open menu's items each time the
+    /// body that holds the menu runs, and AppKit then closes the submenu that is open, so the
+    /// body runs only when one of these changes.
+    struct Shown: Equatable {
+        let projectId: String
+        let defaultHostId: String?
+        let hosts: [RemoteHostInfo]
+        let closedItems: [RemoteRecentlyClosedSession]
+        let autoDiscoverSSHHosts: Bool
+        let manualSSHHosts: [RemoteHostInfo]
+    }
+
+    let model: AppModel
+    let shown: Shown
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.shown == rhs.shown }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { model.addCopilotSessionInteractive(toProjectId: project.id) } label: {
+            Button { model.addCopilotSessionInteractive(toProjectId: shown.projectId) } label: {
                 Image(systemName: "plus")
                     .font(.caption)
                     .frame(width: 24, height: 22)
@@ -1388,47 +1448,46 @@ private struct SessionCreationButtons: View {
 
             Menu {
                 Button("Start with Prompt…") {
-                    model.addCopilotSessionInteractive(toProjectId: project.id, withPrompt: true)
+                    model.addCopilotSessionInteractive(toProjectId: shown.projectId, withPrompt: true)
                 }
-                Button("New Terminal") { model.addSession(toProjectId: project.id) }
+                Button("New Terminal") { model.addSession(toProjectId: shown.projectId) }
                 Button("Review Pull Request…", systemImage: "checkmark.shield") {
-                    model.addAdversarialReviewSessionInteractive(toProjectId: project.id)
+                    model.addAdversarialReviewSessionInteractive(toProjectId: shown.projectId)
                 }
-                let projectClosedItems = model.recentlyClosedSessionItems(forProjectId: project.id)
-                if !projectClosedItems.isEmpty {
+                if !shown.closedItems.isEmpty {
                     Divider()
                     Menu("Recently Closed Sessions") {
                         Button("Reopen Last Closed Session") {
-                            _ = model.reopenClosedSession(inProjectId: project.id)
+                            _ = model.reopenClosedSession(inProjectId: shown.projectId)
                         }
                         Divider()
-                        ForEach(projectClosedItems) { item in
+                        ForEach(shown.closedItems) { item in
                             Button(item.title) {
                                 _ = model.reopenClosedSession(id: item.id)
                             }
                         }
                     }
                 }
-                if model.availableHosts.count > 1 || project.defaultHostId != nil {
+                if shown.hosts.count > 1 || shown.defaultHostId != nil {
                     Divider()
-                    ForEach(model.availableHosts) { host in
+                    ForEach(shown.hosts) { host in
                         Menu("Run on \(host.displayName)") {
                             Button("New Copilot Session") {
-                                model.addCopilotSessionInteractive(toProjectId: project.id, hostId: host.id)
+                                model.addCopilotSessionInteractive(toProjectId: shown.projectId, hostId: host.id)
                             }
                             Button("Start with Prompt…") {
                                 model.addCopilotSessionInteractive(
-                                    toProjectId: project.id,
+                                    toProjectId: shown.projectId,
                                     withPrompt: true,
                                     hostId: host.id
                                 )
                             }
                             Button("New Terminal") {
-                                model.addSession(toProjectId: project.id, hostId: host.id)
+                                model.addSession(toProjectId: shown.projectId, hostId: host.id)
                             }
                             Button("Review Pull Request…") {
                                 model.addAdversarialReviewSessionInteractive(
-                                    toProjectId: project.id,
+                                    toProjectId: shown.projectId,
                                     hostId: host.id
                                 )
                             }
@@ -1436,10 +1495,10 @@ private struct SessionCreationButtons: View {
                     }
                     Divider()
                     Menu("Default Host") {
-                        let currentHostId = model.effectiveHostId(forProjectId: project.id)
-                        ForEach(model.availableHosts) { host in
+                        let currentHostId = model.effectiveHostId(forProjectId: shown.projectId)
+                        ForEach(shown.hosts) { host in
                             Button {
-                                model.setProjectDefaultHost(project.id, hostId: host.id)
+                                model.setProjectDefaultHost(shown.projectId, hostId: host.id)
                             } label: {
                                 if currentHostId.caseInsensitiveCompare(host.id) == .orderedSame {
                                     Label(host.displayName, systemImage: "checkmark")
@@ -1453,14 +1512,16 @@ private struct SessionCreationButtons: View {
                 Divider()
                 Menu("Fleet Actions") {
                     Button("Restart Idle Sessions") {
-                        model.restartIdleSessions(inProjectId: project.id)
+                        model.restartIdleSessions(inProjectId: shown.projectId)
                     }
                     Button("Mark All Sessions as Read") {
-                        model.markAllSessionsRead(inProjectId: project.id)
+                        model.markAllSessionsRead(inProjectId: shown.projectId)
                     }
                 }
                 Divider()
-                SSHHostsSettingsMenu(model: model)
+                SSHHostsSettingsMenu(
+                    model: model, autoDiscover: shown.autoDiscoverSSHHosts, manualHosts: shown.manualSSHHosts
+                )
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.caption2)
@@ -1736,8 +1797,58 @@ struct RunningElapsedLabel: View, Equatable {
     }
 }
 
+/// How long ago a question was asked, kept current: "3h" on the row of a session that waits on it, and
+/// "Asked 3h ago" on the question's card.
+struct QuestionAgeLabel: View {
+    let askedAtMilliseconds: Int64
+    var onCard = false
+
+    /// As a turn's elapsed time is said, but in whole hours alone after the first: "45m", "3h", "27h".
+    static func age(fromMilliseconds askedMs: Int64, nowMilliseconds nowMs: Int64) -> String? {
+        RemotePullRequestsContract.formattedElapsedDuration(fromMilliseconds: askedMs, nowMilliseconds: nowMs)
+            .map { String($0.prefix { $0 != " " }) }
+    }
+
+    /// What the label says at `nowMs`: nothing of a question stamped by a clock ahead of this Mac's.
+    func text(nowMilliseconds nowMs: Int64) -> String? {
+        Self.age(fromMilliseconds: askedAtMilliseconds, nowMilliseconds: nowMs).map { onCard ? "Asked \($0) ago" : $0 }
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            if let text = text(nowMilliseconds: Int64(context.date.timeIntervalSince1970 * 1_000)) {
+                Text(text)
+                    .font(onCard ? .caption2 : .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(StudioStyle.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+extension QuestionAgeLabel {
+    /// The label of a question's card.
+    init(cardAskedAt asked: Date) {
+        self.init(askedAtMilliseconds: Int64(asked.timeIntervalSince1970 * 1_000), onCard: true)
+    }
+}
+
 struct PullRequestBadge: View, Equatable {
     let key: String
+    /// What GitHub last said of it: nil while the app does not know.
+    var state: LinkedPullRequestState? = nil
+
+    /// A merged one and a closed one each have a symbol of their own. An open one keeps the symbol of one whose
+    /// state the app does not know. At this size a merge arrow is not told from the pull request's own symbol.
+    var symbolName: String {
+        switch state {
+        case .merged: return "checkmark.circle"
+        case .closed: return "xmark.circle"
+        case .open, nil: return "arrow.triangle.pull"
+        }
+    }
 
     var body: some View {
         let shortLabel = RemotePullRequestsContract.shortDisplayLabel(for: key)
@@ -1748,7 +1859,7 @@ struct PullRequestBadge: View, Equatable {
             }
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.pull")
+                Image(systemName: symbolName)
                     .font(.system(size: 9, weight: .medium))
                 Text(shortLabel)
                     .font(.system(size: 10, weight: .medium))
@@ -1774,6 +1885,59 @@ struct PullRequestBadge: View, Equatable {
     }
 }
 
+/// A line of a session row's marks or of its pills. A stack could not make them narrower than they are
+/// together, so a row that held more than its list had room for was laid out wider than the list and cut at
+/// both ends: its state at the left and its close button at the right. Here an item that does not fit beside
+/// the ones before it starts another line. One that is alone wider than the line is offered the line's width,
+/// which cuts a host's long name short and does nothing for an item of a fixed width.
+struct WrappingLine: Layout {
+    /// Between one item and the next on a line.
+    var spacing: CGFloat
+    /// Between one line and the next: what a row leaves between its own lines.
+    private static let lineSpacing: CGFloat = 5
+
+    private typealias Line = (items: [(subview: LayoutSubview, size: CGSize)], size: CGSize)
+
+    private func lines(of subviews: Subviews, in width: CGFloat?) -> [Line] {
+        var lines: [Line] = []
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if let last = lines.indices.last, lines[last].size.width + spacing + size.width <= width ?? .infinity {
+                lines[last].items.append((subview, size))
+                lines[last].size.width += spacing + size.width
+                lines[last].size.height = max(lines[last].size.height, size.height)
+            } else {
+                lines.append(([(subview, size)], size))
+            }
+        }
+        return lines
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let laid = lines(of: subviews, in: proposal.width)
+        return CGSize(
+            width: laid.map(\.size.width).max() ?? 0,
+            height: laid.map(\.size.height).reduce(0, +) + Self.lineSpacing * CGFloat(max(laid.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        // The lines that were measured: an item of fixed width that is wider than the line makes the bounds
+        // wider than the width it was offered, and breaking at them puts later items on lines not measured.
+        for line in lines(of: subviews, in: proposal.width) {
+            var x = bounds.minX
+            for item in line.items {
+                // In the middle of its line's height, as a stack places it.
+                item.subview.place(
+                    at: CGPoint(x: x, y: y + (line.size.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += line.size.height + Self.lineSpacing
+        }
+    }
+}
+
 struct SessionRow: View, Equatable {
     let session: Session
     var hostDisplayName: String? = nil
@@ -1784,6 +1948,8 @@ struct SessionRow: View, Equatable {
     var childSummary: SessionChildSummary? = nil
     var isExpanded: Bool = false
     var isDropTarget: Bool = false
+    /// The states the app knows of this session's pull requests, by key.
+    var pullRequestStates: [String: LinkedPullRequestState] = [:]
     var onToggleExpand: (() -> Void)? = nil
     let onSelect: () -> Void
     let onClose: () -> Void
@@ -1804,13 +1970,18 @@ struct SessionRow: View, Equatable {
             && lhs.session.parked == rhs.session.parked
             && lhs.session.status == rhs.session.status
             && lhs.session.effectiveRunningStartedAtMilliseconds == rhs.session.effectiveRunningStartedAtMilliseconds
+            && lhs.session.questionAskedAtMilliseconds == rhs.session.questionAskedAtMilliseconds
             && lhs.session.effectivePullRequestKeys == rhs.session.effectivePullRequestKeys
+            && lhs.pullRequestStates == rhs.pullRequestStates
             && lhs.session.failedRequest == rhs.session.failedRequest
             && lhs.session.finishedUnseen == rhs.session.finishedUnseen
             && lhs.session.isUnread == rhs.session.isUnread
             && lhs.session.markedUnread == rhs.session.markedUnread
             && lhs.session.hasBackgroundWork == rhs.session.hasBackgroundWork
             && lhs.session.schedules == rhs.session.schedules
+            && lhs.session.inAutopilot == rhs.session.inAutopilot
+            && lhs.session.enqueuedPromptCount == rhs.session.enqueuedPromptCount
+            && lhs.session.ask == rhs.session.ask
     }
 
     var showsUnreadIndicator: Bool {
@@ -1822,16 +1993,28 @@ struct SessionRow: View, Equatable {
             || !session.finishedUnseen || session.failedRequest != nil || session.markedUnread)
     }
 
+    /// The line the row draws under the name while prompts are queued for the session.
+    var queuedLine: String? {
+        session.enqueuedPromptCount > 0 ? "\(session.enqueuedPromptCount) queued" : nil
+    }
+
+    /// The pull requests the row draws a pill for.
+    var drawnPullRequestKeys: [String] { Array(session.effectivePullRequestKeys.prefix(2)) }
+
     var accessibilityStatus: String { accessibilityStatus() }
 
     func accessibilityStatus(nowMilliseconds: Int64 = SessionArtifacts.currentStatusTimestamp()) -> String {
         var states: [String] = []
         if isActive { states.append("Selected") }
         if isChild { states.append("Child session") }
+        // A turn's time while it runs, or a question's age while the session waits on one.
         let elapsed = session.effectiveRunningStartedAtMilliseconds.flatMap {
             RemotePullRequestsContract.formattedElapsedDuration(fromMilliseconds: $0, nowMilliseconds: nowMilliseconds)
+        } ?? session.questionAskedAtMilliseconds.flatMap {
+            QuestionAgeLabel.age(fromMilliseconds: $0, nowMilliseconds: nowMilliseconds)
         }
         states.append(elapsed.map { "\(stateLabel) \($0)" } ?? stateLabel)
+        if let ask = session.ask { states.append("Ask: \(ask)") }
         if let hostLabel = hostDisplayName ?? session.hostId, !hostLabel.isEmpty {
             states.append("Running on \(hostLabel)")
         }
@@ -1845,7 +2028,19 @@ struct SessionRow: View, Equatable {
         if session.isUnread || showsUnreadIndicator { states.append("Unread") }
         if session.hasBackgroundWork { states.append("Background work active") }
         if !session.schedules.isEmpty { states.append("Scheduled work") }
+        if session.inAutopilot { states.append("Autopilot") }
+        let queued = session.enqueuedPromptCount
+        if queued > 0 { states.append("\(queued) prompt\(queued == 1 ? "" : "s") queued") }
+        // Only of the pull requests the row draws.
+        for key in drawnPullRequestKeys {
+            if let state = pullRequestStates[key] { states.append("Pull request \(key) \(state.rawValue)") }
+        }
         return states.joined(separator: ", ")
+    }
+
+    /// What VoiceOver hears of the row holds a turn's time or a question's age, so it is said again as time passes.
+    var accessibilityStatusChangesWithTime: Bool {
+        session.effectiveRunningStartedAtMilliseconds != nil || session.questionAskedAtMilliseconds != nil
     }
 
     var stateLabel: String { session.attentionLabel }
@@ -1884,10 +2079,30 @@ struct SessionRow: View, Equatable {
                     }
                     .frame(width: 18, height: 18)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(session.title)
-                            .font(.body.weight(.medium))
-                            .lineLimit(2)
-                            .help(session.title)
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(session.title)
+                                .font(.body.weight(.medium))
+                                .lineLimit(2)
+                                .help(session.title)
+                            // The name gives the age its room, so the age makes no row wider. In the line of
+                            // marks it would take room from the marks and wrap them sooner.
+                            if let questionAskedAt = session.questionAskedAtMilliseconds {
+                                Spacer(minLength: 6)
+                                QuestionAgeLabel(askedAtMilliseconds: questionAskedAt)
+                            }
+                        }
+                        if let ask = session.ask {
+                            // Orange is the mark's alone: as text it could not be read on the light sidebar.
+                            Label { Text(ask) } icon: { Image(systemName: "person.fill.questionmark").foregroundStyle(.orange) }
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .help("Asks you: \(ask)")
+                        }
+                        if let queuedLine {
+                            Label(queuedLine, systemImage: "tray.full")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(StudioStyle.secondaryText)
+                        }
                         let showsRunningElapsed = session.status == .running
                             && session.effectiveRunningStartedAtMilliseconds != nil
                         let showsBackgroundBadge = session.hasBackgroundWork
@@ -1896,8 +2111,9 @@ struct SessionRow: View, Equatable {
                             || (session.memoryUsageBytes ?? 0) > 0
                             || showsBackgroundBadge
                             || !session.schedules.isEmpty
+                            || session.inAutopilot
                             || showsUnreadIndicator {
-                            HStack(spacing: 6) {
+                            WrappingLine(spacing: 6) {
                                 if showsRunningElapsed,
                                    let startedAt = session.effectiveRunningStartedAtMilliseconds {
                                     RunningElapsedLabel(startedAtMilliseconds: startedAt)
@@ -1907,6 +2123,7 @@ struct SessionRow: View, Equatable {
                                 }
                                 if showsBackgroundBadge { BackgroundWorkBadge() }
                                 if !session.schedules.isEmpty { ScheduleBadge(schedules: session.schedules) }
+                                if session.inAutopilot { AutopilotBadge() }
                                 if showsUnreadIndicator {
                                     UnreadBadge(isMarkedUnread: session.markedUnread)
                                 }
@@ -1931,15 +2148,15 @@ struct SessionRow: View, Equatable {
                                 .help("\(isExpanded ? "Collapse" : "Expand") (\(childSummary.label))")
                                 .accessibilityIdentifier("session-child-summary")
                         }
-                        let prKeys = Array(session.effectivePullRequestKeys.prefix(2))
+                        let prKeys = drawnPullRequestKeys
                         let hostLabel = (hostDisplayName ?? session.hostId).flatMap { $0.isEmpty ? nil : $0 }
                         if hostLabel != nil || !prKeys.isEmpty {
-                            HStack(spacing: 5) {
+                            WrappingLine(spacing: 5) {
                                 if let hostLabel {
                                     HostBadge(name: hostLabel)
                                 }
                                 ForEach(prKeys, id: \.self) { key in
-                                    PullRequestBadge(key: key)
+                                    PullRequestBadge(key: key, state: pullRequestStates[key])
                                 }
                             }
                         }
@@ -1987,7 +2204,7 @@ struct SessionRow: View, Equatable {
                         action: onToggleExpand
                     )
                 }
-                if session.effectiveRunningStartedAtMilliseconds != nil {
+                if accessibilityStatusChangesWithTime {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         Button(session.title, action: onSelect)
                             .accessibilityValue(accessibilityStatus(nowMilliseconds: Int64(context.date.timeIntervalSince1970 * 1_000)))
@@ -1998,7 +2215,7 @@ struct SessionRow: View, Equatable {
                         .accessibilityValue(accessibilityStatus)
                         .accessibilityAddTraits(isActive ? .isSelected : [])
                 }
-                ForEach(Array(session.effectivePullRequestKeys.prefix(2)), id: \.self) { key in
+                ForEach(drawnPullRequestKeys, id: \.self) { key in
                     if let urlString = RemotePullRequestsContract.pullRequestURL(for: key),
                        let url = URL(string: urlString) {
                         Button("Open \(key) on GitHub") {

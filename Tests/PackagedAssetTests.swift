@@ -5,7 +5,7 @@ import CopilotProjectsCore
 extension CopilotExtension {
     /// The tracker's SDK import, which tests replace with a fake session.
     static let sdkImport =
-        #"const { joinSession } = await import("@microsoft/copilot-sdk/extension").catch(() => import("@github/copilot-sdk/extension"));"#
+        #"import { joinSession } from "@microsoft/copilot-sdk/extension";"#
 }
 
 /// The standalone tracker must load from packaged resources and install

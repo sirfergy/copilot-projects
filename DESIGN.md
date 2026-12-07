@@ -221,10 +221,18 @@ capsules, window buttons, menus, and drag indicators keep their own geometry.
 ## Components
 
 **Session browser:** vertically stacked, two-line names with explicit Running,
-Waiting for input, Request failed, Finished, or Idle states. A failed latest
+Waiting for input, Request failed, Asks you, Finished, or Idle states. A session that
+waits on a question shows the question's age ("45m", "3h") at the trailing end of its
+name's line, in caption secondary ink; the name gives it the room, so the row is no
+wider, and its question card says "Asked 3h ago" in caption2 on the trailing side of its header, before the
+"Subagent question" mark when it has one. The row's marks sit on one line and its host
+and pull request pills on another; a mark or pill that does not fit beside the ones before it
+starts another line 5pt below, so the row grows taller instead of wider; a pill of fixed width that is
+alone wider than its line is not narrowed. A failed latest
 request shows a native red exclamation in the state slot (its help names the
 CLI's message), and the transcript drawer marks that turn with a red **Failed**
-capsule and a closing **Request failed** note. Selected rows use steel fill and
+capsule and a closing **Request failed** note in a red-tinted box, whose menu
+copies the CLI's message. Selected rows use steel fill and
 edge; raised hover applies only when inactive. Titles retain native primary ink.
 Single-click selects; double-click on the selector ends that session through
 the existing active-work confirmation. The dedicated End control and separate
@@ -234,7 +242,8 @@ and session-ending safeguards remain.
 
 **Project navigation and creation:** native sidebar List with a stable compact
 activity line. `ViewThatFits` shows activity symbols and counts when they fit,
-otherwise the first active status in waiting/failed/running/background/scheduled
+then the same without the parked symbol and its count,
+otherwise the first active status in waiting/failed/asking/running/background/scheduled/parked
 priority order. Sessions whose latest request failed count behind the session
 row's red exclamation. Tooltips and accessibility labels retain all active counts;
 project names have full-name tooltips. Names, counts, and idle labels inherit
@@ -243,7 +252,9 @@ drop requires Projects to be shown. New Project remains a borderless native
 button; session creation stays in the Sessions header's trailing split control.
 
 **Transcript and details:** user text receives the message fill; assistant text
-uses the drawer surface. Turns are separated rather than enclosed in nested
+uses the drawer surface. A prompt that a schedule sent is collapsed behind a
+**Scheduled prompt** line and opens on the raised fill. Turns are separated
+rather than enclosed in nested
 cards. Native Markdown selection, tool disclosure, and workflow controls remain.
 Retained terminal images follow their associated turn, fit the drawer width
 without changing aspect ratio, and cap inline height at 280pt. Loading reserves

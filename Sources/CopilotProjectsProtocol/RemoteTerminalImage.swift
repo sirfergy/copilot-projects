@@ -1,14 +1,15 @@
 import Foundation
 
-/// Wire contract for fetching a captured Kitty inline image's PNG bytes. Mirrors
+/// Wire contract for fetching the bytes of a captured Kitty inline image (a PNG)
+/// or of an image from a session's event log (a PNG or a JPEG). Mirrors
 /// `RemoteSessionContract`'s style: a path constant shared by the host and the
 /// client, plus the query parameters (`s`ession, `i`mage id, `v`ersion) the host
 /// requires. Additive and backward compatible: an older host simply doesn't route
 /// this path and a client gets a 404, so it can treat images as unsupported.
 public enum RemoteTerminalImageContract {
     /// Path (relative to the gateway base, no leading slash) a client GETs with
-    /// `?s=<sessionId>&i=<imageId>&v=<contentVersion>` to fetch a captured image's
-    /// exact PNG bytes.
+    /// `?s=<sessionId>&i=<imageId>&v=<contentVersion>` to fetch an image's exact
+    /// bytes.
     public static let path = "terminal-image"
 }
 
@@ -25,7 +26,7 @@ public struct RemoteTerminalImagePlacement: Codable, Equatable, Sendable {
     /// Decimal representation of `contentVersion` for clients whose native
     /// number type cannot exactly represent every UInt64 (notably JavaScript).
     /// Additive/backward-compatible: native clients continue using the numeric
-    /// field, while web clients use this exact string for cache keys and URLs.
+    /// field, while those clients use this exact string for cache keys and URLs.
     public let contentVersionText: String?
     public let line: Int
     public let column: Int

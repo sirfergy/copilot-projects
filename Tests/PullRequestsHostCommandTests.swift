@@ -90,6 +90,32 @@ final class PullRequestsHostCommandTests: XCTestCase {
         ]
     }
 
+    /// What the tracker of a Copilot that takes a prompt now publishes.
+    private func sendReadySnapshot(at now: Date, copilotId: String) -> AgentActivitySnapshot {
+        AgentActivitySnapshot(
+            schemaVersion: 1,
+            updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
+            foregroundTurnActive: false,
+            scheduledTurnActive: false,
+            activeSubagents: [],
+            schedules: [],
+            idleGeneration: 0,
+            lastIdleAborted: false,
+            lastIdleTurnKind: nil,
+            error: nil,
+            copilotSessionId: copilotId,
+            conversationEpoch: "epoch-1",
+            operationReceiptVersion: 1,
+            operationReceipts: [],
+            workflow: RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
+                capabilities: [RemoteSessionActionKind.send.rawValue],
+                sendReady: true,
+                limitsKnown: true
+            )
+        )
+    }
+
     nonisolated private func request(_ command: String, project: String? = nil, session: String? = nil,
                          requestId: String? = nil, prompt: String? = nil, copilot: String? = nil) -> ControlRequest {
         var request = ControlRequest(command: command)
@@ -390,6 +416,68 @@ final class PullRequestsHostCommandTests: XCTestCase {
         }
     }
 
+    func testTheComposersResumeOpensAnEndedSessionInANewTabOfTheProjectItWasTypedIn() throws {
+        try withHost(projects: twoProjects) { host in
+            let model = host.model
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            let folder = host.root.appendingPathComponent("worktree")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copilotId = try home.addSession(cwd: folder.path, name: "Fix the build", transcript: "")
+            // Typed in a session of project B, while project A is the one shown.
+            let resume = model.sessionPromptComposer(sessionId: "b1").resume
+
+            // The id is taken in either case. The tab opens in B, in the folder the session
+            // worked in and under the name Copilot's history has for it, and is the one shown.
+            XCTAssertNil(resume(copilotId.uppercased()))
+            let tab = try XCTUnwrap(host.launches().last?.id)
+            XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(model.capturedResumeLaunches, [tab: copilotId])
+            let opened = try XCTUnwrap(model.project("B")?.sessions.last)
+            XCTAssertEqual(opened.id, tab)
+            XCTAssertEqual(opened.title, "Fix the build")
+            XCTAssertEqual(opened.cwd, folder.path)
+            XCTAssertEqual(model.selectedProjectId, "B")
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+
+            // A session that a tab already has is shown, and nothing more is opened. The app
+            // saves what it shows, so it shows the tab again after a restart.
+            model.show(projectId: "A", sessionId: "a1")
+            XCTAssertNil(resume(copilotId))
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+            XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(host.restart().globalSelectedSessionId, tab)
+
+            // A session this Mac's Copilot has no record of opens nothing, and the composer is told why.
+            XCTAssertEqual(resume(UUID().uuidString), "That Copilot session no longer exists.")
+            XCTAssertEqual(host.launches().count, 1)
+            XCTAssertEqual(model.project("B")?.sessions.map(\.id), ["b1", tab])
+        }
+    }
+
+    func testTheComposersResumeLeavesTheTabItWasTypedInOnScreenWhenTheNewTabCannotBeSaved() throws {
+        try withHost(projects: twoProjects) { host in
+            let model = host.model
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            let copilotId = try home.addSession(cwd: host.root.path, transcript: "")
+            try Data(#"{"records":[]}"#.utf8).write(to: host.root.appendingPathComponent("ledger.json"))
+            let resume = model.sessionPromptComposer(sessionId: "a1").resume
+
+            // The tab opens, but the app cannot save it. The composer is told so, and the tab
+            // it was typed in, where it says so, is still the one shown.
+            XCTAssertEqual(chmod(host.root.path, 0o500), 0)
+            let unsaved = resume(copilotId)
+            XCTAssertEqual(chmod(host.root.path, 0o700), 0)
+            XCTAssertEqual(unsaved, "Copilot Projects couldn’t save the session. Try again; it won’t open twice.")
+            let tab = try XCTUnwrap(host.launches().last?.id)
+            XCTAssertEqual(model.globalSelectedSessionId, "a1")
+
+            // Run again once it can be saved, the tab is shown and nothing more is opened.
+            XCTAssertNil(resume(copilotId))
+            XCTAssertEqual(model.globalSelectedSessionId, tab)
+            XCTAssertEqual(host.launches().count, 1)
+        }
+    }
+
     func testOnlyTheCommandThatResumesASessionCountsAsBringingItBack() {
         let id = "0f1e2d3c-4b5a-4000-8000-0000000000aa"
         let resume = TerminalController.startupProgram(
@@ -499,6 +587,42 @@ final class PullRequestsHostCommandTests: XCTestCase {
             XCTAssertEqual(response.code, "existing")
             XCTAssertEqual(response.text, "b1")
             XCTAssertTrue(host.launches().isEmpty)
+        }
+    }
+
+    func testAResumeAskedToKeepTheSelectionTakesItOnlyInAProjectWithNoTabs() throws {
+        try withHost(projects: { root in
+            let shown = Session(id: "a1", title: "shell", cwd: root.path)
+            return [
+                Project(id: "A", name: "A", cwd: root.path, sessions: [shown], selectedSessionId: "a1"),
+                Project(id: "C", name: "Empty", cwd: root.path),
+                Project(id: "D", name: "Unselected", cwd: root.path),
+            ]
+        }) { host in
+            let home = try CopilotHomeFixture(root: host.root.appendingPathComponent("copilot"))
+            var resume = request("resume-copilot-session", project: "A", requestId: UUID().uuidString)
+            resume.copilotSessionId = try home.addSession(cwd: host.root.path, transcript: "")
+            resume.keepSelection = true
+            XCTAssertEqual(host.model.handle(resume).code, "created")
+            XCTAssertEqual(host.model.project("A")?.selectedSessionId, "a1", "the tab on screen stays")
+
+            resume.projectId = "C"
+            resume.requestId = UUID().uuidString
+            resume.copilotSessionId = try home.addSession(cwd: host.root.path, transcript: "")
+            let adopted = host.model.handle(resume)
+            XCTAssertEqual(adopted.code, "created")
+            XCTAssertEqual(host.model.project("C")?.selectedSessionId, adopted.text)
+
+            // A tab opened without selecting it leaves its project with a tab and no recorded selection.
+            let unselected = try home.addSession(cwd: host.root.path, transcript: "")
+            XCTAssertEqual(host.model.resumePullRequestsSession(
+                requestId: UUID(), projectId: "D", copilotSessionId: unselected, selectOnMac: false
+            ).code, "created")
+            resume.projectId = "D"
+            resume.requestId = UUID().uuidString
+            resume.copilotSessionId = try home.addSession(cwd: host.root.path, transcript: "")
+            XCTAssertEqual(host.model.handle(resume).code, "created")
+            XCTAssertNil(host.model.project("D")?.selectedSessionId, "a project that has a tab keeps its selection")
         }
     }
 
@@ -651,29 +775,8 @@ final class PullRequestsHostCommandTests: XCTestCase {
             let copilotId = "0f1e2d3c-4b5a-4000-8000-000000000077"
             try Data("\(copilotId)\n".utf8).write(to: host.root.appendingPathComponent("a1.copilot-session"))
             let snapshotURL = host.root.appendingPathComponent("a1.agent-activity.json")
-            var snapshot = AgentActivitySnapshot(
-                schemaVersion: 1,
-                updatedAt: now.ISO8601Format(.init(includingFractionalSeconds: true)),
-                foregroundTurnActive: false,
-                scheduledTurnActive: false,
-                activeSubagents: [],
-                schedules: [],
-                idleGeneration: 0,
-                lastIdleAborted: false,
-                lastIdleTurnKind: nil,
-                error: nil,
-                pendingPermissionRequestIds: ["pending-perm"],
-                copilotSessionId: copilotId,
-                conversationEpoch: "epoch-1",
-                operationReceiptVersion: 1,
-                operationReceipts: [],
-                workflow: RemoteSessionWorkflow(
-                    observedAtMilliseconds: Int64(now.timeIntervalSince1970 * 1_000),
-                    capabilities: [RemoteSessionActionKind.send.rawValue],
-                    sendReady: true,
-                    limitsKnown: true
-                )
-            )
+            var snapshot = sendReadySnapshot(at: now, copilotId: copilotId)
+            snapshot.pendingPermissionRequestIds = ["pending-perm"]
             try JSONEncoder().encode(snapshot).write(to: snapshotURL)
             XCTAssertEqual(send(UUID().uuidString, project: "A", session: "a1").code, "busy")
 
@@ -834,6 +937,200 @@ final class PullRequestsHostCommandTests: XCTestCase {
             XCTAssertEqual(steered.code, "queued", steered.error ?? "")
             XCTAssertEqual(try handedOffMode(), .immediate)
             XCTAssertEqual(send(steerId, project: nil, session: "a1", prompt: "Rebase first").code, "conflict")
+        }
+    }
+
+    /// What the app reads of a send whose tracker takes the handoff right after the app has read the
+    /// session's snapshot and before it looks for the handoff: the tracker publishes its receipt in `state`,
+    /// or none, and then removes the handoff. `reads` is how often the app read the snapshot.
+    private func lookWhileTheTrackerTakesTheHandoff(
+        publishing state: RemoteOperationState?
+    ) throws -> (outcome: CLISubmittedOperationOutcome, reads: Int) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copilotId = "0f1e2d3c-4b5a-4000-8000-000000000077"
+        try Data("\(copilotId)\n".utf8).write(to: root.appendingPathComponent("a1.copilot-session"))
+        let snapshotURL = root.appendingPathComponent("a1.agent-activity.json")
+        let handoffURL = root.appendingPathComponent("a1.session-send.json")
+        let kind = CLISDKOperationKind.sessionSend
+        let operation = CLIOperationRequest(operationId: UUID().uuidString, conversationEpoch: "epoch-1")
+        let fingerprint = String(repeating: "f", count: 64)
+        let now = Date()
+        var snapshot = sendReadySnapshot(at: now, copilotId: copilotId)
+        try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic)
+        try JSONEncoder().encode([
+            "operationId": operation.operationId, "conversationEpoch": operation.conversationEpoch,
+            "kind": kind.rawValue, "payloadFingerprint": fingerprint,
+        ]).write(to: handoffURL)
+        func publishReceipt(_ state: RemoteOperationState) {
+            snapshot.operationReceipts = [TrackedOperationReceipt(
+                operationId: operation.operationId, conversationEpoch: operation.conversationEpoch,
+                kind: kind.rawValue, state: state, updatedAtMilliseconds: 10, errorCode: nil,
+                payloadFingerprint: fingerprint
+            )]
+            try? JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic)
+        }
+        var reads = 0
+        let outcome = CLIOperationAdapter(activityDirectory: root, resumeMarkerDirectory: root)
+            .submittedOperationOutcome(
+                sessionId: "a1", kind: kind, operation: operation, payloadFingerprint: fingerprint,
+                handoffSuffix: "\(kind.rawValue).json",
+                // The app takes the time right after it has read the snapshot.
+                now: {
+                    reads += 1
+                    if reads == 1 {
+                        if let state { publishReceipt(state) }
+                        try? FileManager.default.removeItem(at: handoffURL)
+                    }
+                    // A look that began again at every miss would never end: this ends it, as a failure.
+                    if reads == 3 { publishReceipt(.applied) }
+                    return now.addingTimeInterval(1)
+                }
+            )
+        return (outcome, reads)
+    }
+
+    func testASendWhoseHandoffTheTrackerTookDuringTheLookAnswersWithItsReceipt() throws {
+        XCTAssertEqual(try lookWhileTheTrackerTakesTheHandoff(publishing: .applied).outcome, .applied)
+    }
+
+    func testASendTheTrackerRefusedDuringTheLookAnswersRejectedAndNotUnconfirmed() throws {
+        XCTAssertEqual(try lookWhileTheTrackerTakesTheHandoff(publishing: .rejected).outcome, .rejected)
+    }
+
+    func testAHandoffThatIsGoneWithNoReceiptStaysUnconfirmedAfterOneMoreLook() throws {
+        // A tracker removes a handoff of another conversation, and one that starts removes every handoff,
+        // with no receipt: the prompt may not have arrived, so the handoff's being gone confirms nothing.
+        let look = try lookWhileTheTrackerTakesTheHandoff(publishing: nil)
+        XCTAssertEqual(look.outcome, .notFound)
+        XCTAssertEqual(look.reads, 2)
+    }
+
+    func testAPromptSentFromInsideASessionIsHandedOverUnderOneLineNamingItsSenderAndTheTime() throws {
+        let long = String(repeating: "a", count: 78)
+        try withHost(projects: { root in
+            let cwd = root.path
+            return [
+                Project(id: "A", name: "Features", cwd: cwd, sessions: [
+                    Session(id: "parent", title: "Ship it - GitHub Copilot", cwd: cwd),
+                    Session(id: "child", title: "Fix\tthe \u{1B}[31mbuild\r\n now\u{2028}", cwd: cwd,
+                            parentSessionId: "parent"),
+                    Session(id: "exact", title: long + "é", cwd: cwd),
+                    Session(id: "over", title: long + "éa", cwd: cwd),
+                ], selectedSessionId: "parent"),
+                Project(id: "B", name: "Ops", cwd: cwd, sessions: [Session(id: "far", title: "\n", cwd: cwd)],
+                        selectedSessionId: "far"),
+            ]
+        }) { host in
+            struct Handoff: Decodable { let action: RemoteSessionAction }
+            @MainActor func slot(_ receiver: String) -> URL {
+                host.root.appendingPathComponent("\(receiver).session-send.json")
+            }
+            /// Sends as the control socket does, to a receiver whose tracker takes a prompt now.
+            @MainActor func send(
+                _ prompt: String, to receiver: String, from sender: String?,
+                mode: RemotePromptMode? = nil, id: String = UUID().uuidString
+            ) throws -> ControlResponse {
+                let now = Date()
+                try Data("0f1e2d3c-4b5a-4000-8000-000000000077\n".utf8)
+                    .write(to: host.root.appendingPathComponent("\(receiver).copilot-session"))
+                try JSONEncoder().encode(sendReadySnapshot(at: now, copilotId: "0f1e2d3c-4b5a-4000-8000-000000000077"))
+                    .write(to: host.root.appendingPathComponent("\(receiver).agent-activity.json"))
+                var request = request("send-session-prompt", session: receiver, requestId: id, prompt: prompt)
+                request.senderSessionId = sender
+                request.promptMode = mode
+                return host.model.handle(request)
+            }
+            /// The prompt a send hands the receiver's tracker. The slot is freed after, as the tracker frees it.
+            @MainActor func handed(
+                _ prompt: String, to receiver: String, from sender: String?, mode: RemotePromptMode? = nil
+            ) throws -> String {
+                let response = try send(prompt, to: receiver, from: sender, mode: mode)
+                XCTAssertEqual(response.code, "queued", response.error ?? "")
+                defer { try? FileManager.default.removeItem(at: slot(receiver)) }
+                let action = try JSONDecoder().decode(Handoff.self, from: Data(contentsOf: slot(receiver))).action
+                XCTAssertEqual(action.mode, mode ?? .enqueue)
+                return try XCTUnwrap(action.prompt)
+            }
+            /// The line for each second from `start` to now: the app's clock, local time with its offset.
+            func lines(_ who: String, _ title: String, since start: Date) -> [String] {
+                func two(_ number: Int?) -> String { String(String(100 + number!).suffix(2)) }
+                return (Int(start.timeIntervalSince1970)...Int(Date().timeIntervalSince1970)).map { second in
+                    let date = Date(timeIntervalSince1970: TimeInterval(second))
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = .current
+                    let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+                    let offset = TimeZone.current.secondsFromGMT(for: date)
+                    let zone = offset == 0 ? "Z"
+                        : (offset < 0 ? "-" : "+") + two(abs(offset) / 3_600) + ":" + two(abs(offset) % 3_600 / 60)
+                    let time = "\(c.year!)-\(two(c.month))-\(two(c.day))T\(two(c.hour)):\(two(c.minute)):\(two(c.second))"
+                    return "[from \(who) at \(time)\(zone): \(title)]"
+                }
+            }
+            @MainActor func assertHanded(
+                _ prompt: String, to receiver: String, from sender: String, mode: RemotePromptMode? = nil,
+                as who: String, _ title: String, line: UInt = #line
+            ) throws {
+                let start = Date()
+                let got = try handed(prompt, to: receiver, from: sender, mode: mode)
+                XCTAssertTrue(
+                    lines(who, title, since: start).contains { got == $0 + "\n" + prompt }, got, line: line)
+            }
+
+            // A child to its parent and a parent to its child, queued and steered. The title is as the app
+            // holds it, with what would break the line made spaces.
+            try assertHanded(
+                "Round 1 is clean.\nNo reply needed.", to: "parent", from: "child",
+                as: "your child, session child", "Fix the [31mbuild now")
+            try assertHanded(
+                "Rebase first", to: "child", from: "parent", mode: .immediate,
+                as: "your parent, session parent", "Ship it - GitHub Copilot")
+            // Any other two sessions, in one project or two, get the plain form, and so does a session that
+            // sends itself a prompt.
+            try assertHanded("Hello", to: "child", from: "exact", as: "session exact", long + "é")
+            try assertHanded("Hello", to: "parent", from: "far", as: "session far", "")
+            try assertHanded("Wake up", to: "parent", from: "parent", as: "session parent", "Ship it - GitHub Copilot")
+            // A title of 80 bytes is kept whole, as above. One of 81 is left out, not cut.
+            try assertHanded("Hello", to: "parent", from: "over", as: "session over", "")
+
+            // A prompt from outside any session, and one that names a session the app does not have, go bare.
+            XCTAssertEqual(try handed("Wake up", to: "parent", from: nil), "Wake up")
+            XCTAssertEqual(try handed("Wake up", to: "parent", from: "nobody"), "Wake up")
+
+            // The line and the prompt share the 8,192 bytes of a prompt. A prompt that leaves no room goes bare.
+            let line = try XCTUnwrap(try handed("x", to: "parent", from: "child").split(separator: "\n").first)
+            let room = SessionInputValidation.maximumPromptBytes - line.utf8.count - 1
+            let fits = try handed(String(repeating: "x", count: room), to: "parent", from: "child")
+            XCTAssertEqual(fits.utf8.count, SessionInputValidation.maximumPromptBytes)
+            XCTAssertTrue(fits.hasPrefix("[from your child, session child at "), String(fits.prefix(80)))
+            for size in [room + 1, SessionInputValidation.maximumPromptBytes] {
+                let prompt = String(repeating: "x", count: size)
+                XCTAssertEqual(try handed(prompt, to: "parent", from: "child"), prompt, "\(size) bytes")
+            }
+
+            // A send that is refused hands nothing over, and the same request sent again is handed over once.
+            // A replay at a later time answers how the first ended and leaves what was handed over as it is.
+            let id = UUID()
+            host.model.setStatus(.waiting, sessionId: "parent")
+            XCTAssertEqual(try send("Go on", to: "parent", from: "child", id: id.uuidString).code, "busy")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: slot("parent").path))
+            host.model.setStatus(.idle, sessionId: "parent")
+            let start = Date()
+            XCTAssertEqual(try send("Go on", to: "parent", from: "child", id: id.uuidString).code, "queued")
+            let first = try Data(contentsOf: slot("parent"))
+            let once = try XCTUnwrap(JSONDecoder().decode(Handoff.self, from: first).action.prompt)
+            XCTAssertTrue(lines("your child, session child", "Fix the [31mbuild now", since: start)
+                .contains { once == $0 + "\nGo on" }, once)
+            for model in [host.model, host.restart()] {
+                let replay = model.sendPullRequestsSessionPrompt(
+                    requestId: id, projectId: nil, sessionId: "parent", prompt: "Go on",
+                    senderSessionId: "child", now: Date().addingTimeInterval(3))
+                XCTAssertEqual(replay.code, "queued", replay.error ?? "")
+                XCTAssertEqual(try Data(contentsOf: slot("parent")), first)
+            }
+            // The request id is bound to the sender's own prompt, whoever sends it.
+            XCTAssertEqual(try send("Go on", to: "parent", from: nil, id: id.uuidString).code, "queued")
         }
     }
 }

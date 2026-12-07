@@ -2,7 +2,7 @@ import XCTest
 @testable import CopilotProjectsHost
 import CopilotProjectsCore
 import CopilotProjectsProtocol
-import CopilotProjectsUI
+@testable import CopilotProjectsUI
 import AppKit
 import SwiftUI
 import SwiftTerm
@@ -1140,7 +1140,7 @@ final class AppLogicTests: XCTestCase {
         XCTAssertTrue(model.projects[0].sessions[0].hasUnread)
         XCTAssertTrue(model.projects[0].sessions[0].finishedUnseen)
 
-        // A remote read (e.g. the iOS session screen appearing) clears the flags…
+        // A remote read (e.g. a remote client's session screen appearing) clears the flags…
         model.markSessionRead(sessionId: target.id)
         XCTAssertFalse(model.projects[0].sessions[0].hasUnread)
         XCTAssertFalse(model.projects[0].sessions[0].finishedUnseen)
@@ -2989,7 +2989,9 @@ final class AppLogicTests: XCTestCase {
         let responseURL = directory
             .appendingPathComponent("\(session.id).elicitation-response.json")
         var snapshotWrite = 0
-        let now = Date()
+        // A whole second. ISO8601DateFormatter rounds .9995 s and more up to the next second, and a snapshot
+        // dated after `now` is not fresh. On Dec 3 five assertions failed in a CI run that got here at a second's end.
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         var hasTarget = true
         var hasLiveAgent = true
         var isAtLiveBottom = true
@@ -3676,7 +3678,7 @@ final class AppLogicTests: XCTestCase {
     /// different conversation than the transcript on disk: nothing, until the two
     /// agree. The tracker replaces the marker before the new conversation's
     /// transcript lands, so the file still holds the conversation the tab left.
-    func testRemoteSnapshotShowsNothingUntilTheTranscriptMatchesItsOwner() throws {
+    func testRemoteSnapshotShowsNothingUntilTheTranscriptMatchesItsOwner() async throws {
         let sessionId = UUID().uuidString
         defer { SessionArtifacts.removeFiles(sessionId: sessionId) }
         Paths.ensureStateDir()
@@ -3723,12 +3725,10 @@ final class AppLogicTests: XCTestCase {
         // The same answer through the `/transcript` endpoint the bridge serves.
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let served = try decoder.decode(
-            TranscriptSnapshot.self,
-            from: try XCTUnwrap(TranscriptResponse.encodedResponse(
-                sessionId: sessionId, images: [], limit: nil, after: nil
-            ))
+        let response = await TranscriptResponse.encodedResponse(
+            sessionId: sessionId, images: [], logImages: RemoteLogImages(), limit: nil, after: nil
         )
+        let served = try decoder.decode(TranscriptSnapshot.self, from: try XCTUnwrap(response))
         XCTAssertEqual(served.copilotSessionId, "")
         XCTAssertTrue(served.turns.isEmpty)
 
@@ -5788,6 +5788,32 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(restarted.handle(request()).code, "gone")
         XCTAssertEqual(restarted.handle(request(prompt: "a different prompt")).code, "conflict")
         XCTAssertEqual(launches.count, 2)
+
+        // A named directory starts the session there and is bound to the request id.
+        let worktree = root.appendingPathComponent("work tree")
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        var inWorktree = request(id: UUID())
+        inWorktree.cwd = worktree.path
+        XCTAssertEqual(restarted.handle(inWorktree).code, "created")
+        XCTAssertEqual(restarted.project("p1")?.sessions.last?.cwd, worktree.path)
+        XCTAssertEqual(restarted.handle(inWorktree).code, "existing")
+        var moved = inWorktree
+        moved.cwd = repos.path
+        XCTAssertEqual(restarted.handle(moved).code, "conflict")
+        moved.cwd = nil
+        XCTAssertEqual(restarted.handle(moved).code, "conflict")
+        // A directory this Mac cannot enter fails instead of starting elsewhere.
+        let closed = root.appendingPathComponent("closed")
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
+        let launched = launches.count
+        for bad in [root.appendingPathComponent("missing").path, closed.path, "relative/path"] {
+            var invalid = request(id: UUID())
+            invalid.cwd = bad
+            XCTAssertEqual(restarted.handle(invalid).code, "invalid", bad)
+        }
+        XCTAssertEqual(launches.count, launched)
     }
 
     @MainActor
@@ -5923,6 +5949,17 @@ final class AppLogicTests: XCTestCase {
         for file in [backend, copilot] {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         }
+        // The backend's redirection makes the file before writing it, so wait for its contents.
+        func launchedProgram() async throws -> [String] {
+            for _ in 0 ..< 200 {
+                if let data = try? Data(contentsOf: capturedArguments), !data.isEmpty {
+                    try FileManager.default.removeItem(at: capturedArguments)
+                    return data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return []
+        }
         let overrides = [
             "SHELL": "/bin/sh",
             "COPILOT_PROJECTS_STATE_DIR": root.path,
@@ -5961,16 +5998,10 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(model.createRemoteConfiguredSession(request), .created(RemoteCreateSessionResponse(
             requestId: request.requestId, projectId: "p1", sessionId: request.requestId.uuidString)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staleMarker.path))
-        for _ in 0 ..< 200 {
-            if FileManager.default.fileExists(atPath: capturedArguments.path) { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let arguments = try Data(contentsOf: capturedArguments).split(separator: 0)
-            .map { String(decoding: $0, as: UTF8.self) }
+        let arguments = try await launchedProgram()
         XCTAssertEqual(arguments, ["/bin/sh", "-l"])
         XCTAssertNil(model.startingPrompt(for: request.requestId.uuidString))
 
-        try FileManager.default.removeItem(at: capturedArguments)
         let restoredId = UUID().uuidString
         let recordedCopilot = UUID().uuidString
         try recordedCopilot.write(
@@ -5982,50 +6013,57 @@ final class AppLogicTests: XCTestCase {
         let restoredModel = AppModel(
             stateRepository: repository, isAppActive: { false },
             agentActivityDirectory: root, resumeMarkerDirectory: root,
-            remoteCopilotExecutable: { copilot.path }, remoteReposDirectory: { root.path },
+            remoteCopilotExecutable: { copilot.path },
+            savedCopilotModel: { RemoteModelSelection(modelId: "fixture-model", reasoningEffort: "high") },
+            remoteReposDirectory: { root.path },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("restored-images"))
         )
         defer { restoredModel.detachAllClients() }
         XCTAssertNotNil(restoredModel.controller(for: request.requestId.uuidString))
-        for _ in 0 ..< 200 {
-            if FileManager.default.fileExists(atPath: capturedArguments.path) { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let terminalAfterRestart = try Data(contentsOf: capturedArguments).split(separator: 0)
-            .map { String(decoding: $0, as: UTF8.self) }
+        let terminalAfterRestart = try await launchedProgram()
         XCTAssertEqual(terminalAfterRestart, ["/bin/sh", "-l"])
-        try FileManager.default.removeItem(at: capturedArguments)
         XCTAssertNotNil(restoredModel.controller(for: restoredId))
-        for _ in 0 ..< 200 {
-            if FileManager.default.fileExists(atPath: capturedArguments.path) { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let restoredArguments = try Data(contentsOf: capturedArguments).split(separator: 0)
-            .map { String(decoding: $0, as: UTF8.self) }
+        let restoredArguments = try await launchedProgram()
         XCTAssertEqual(restoredArguments, TerminalController.startupProgram(
             shell: "/bin/sh", copilotSessionId: recordedCopilot,
             resumeCopilotExecutable: copilot.path,
             launchCopilotExecutable: nil))
 
-        try FileManager.default.removeItem(at: capturedArguments)
         let legacyRequest = RemoteCreateSessionRequest(requestId: UUID(), projectId: "p1")
         let legacyCopilot = UUID().uuidString
         let legacyMarker = root.appendingPathComponent("\(legacyRequest.requestId.uuidString).copilot-session")
         try legacyCopilot.write(to: legacyMarker, atomically: true, encoding: .utf8)
         XCTAssertEqual(restoredModel.createRemoteSession(legacyRequest), .created(RemoteCreateSessionResponse(
             requestId: legacyRequest.requestId, projectId: "p1", sessionId: legacyRequest.requestId.uuidString)))
-        for _ in 0 ..< 200 {
-            if FileManager.default.fileExists(atPath: capturedArguments.path) { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let legacyArguments = try Data(contentsOf: capturedArguments).split(separator: 0)
-            .map { String(decoding: $0, as: UTF8.self) }
+        let legacyArguments = try await launchedProgram()
         XCTAssertEqual(legacyArguments, TerminalController.startupProgram(
             shell: "/bin/sh", copilotSessionId: legacyCopilot,
             resumeCopilotExecutable: copilot.path,
             launchCopilotExecutable: copilot.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyMarker.path))
+
+        // The resumes above kept their own model. A new Copilot session that names none is
+        // started on the saved one, and one that names a model on that.
+        let newRequest = RemoteCreateSessionRequest(
+            requestId: UUID(), projectId: "p1", kind: .copilot, initialPrompt: "Check the build")
+        XCTAssertEqual(restoredModel.createRemoteConfiguredSession(newRequest), .created(RemoteCreateSessionResponse(
+            requestId: newRequest.requestId, projectId: "p1", sessionId: newRequest.requestId.uuidString)))
+        let newArguments = try await launchedProgram()
+        XCTAssertEqual(newArguments, TerminalController.startupProgram(
+            shell: "/bin/sh", copilotSessionId: nil,
+            launchCopilotExecutable: copilot.path,
+            launchCopilotInitialPrompt: "Check the build",
+            launchCopilotModel: RemoteModelSelection(modelId: "fixture-model", reasoningEffort: "high")))
+        let namedId = UUID().uuidString
+        restoredModel.projects[0].sessions.append(Session(id: namedId, title: "Copilot", cwd: root.path))
+        let named = RemoteModelSelection(modelId: "named-model")
+        XCTAssertNotNil(restoredModel.controller(
+            for: namedId, copilotExecutable: copilot.path, launchCopilotModel: named))
+        let namedArguments = try await launchedProgram()
+        XCTAssertEqual(namedArguments, TerminalController.startupProgram(
+            shell: "/bin/sh", copilotSessionId: nil,
+            launchCopilotExecutable: copilot.path, launchCopilotModel: named))
     }
 
     @MainActor
@@ -6442,7 +6480,7 @@ final class AppLogicTests: XCTestCase {
     func testRemoteScrollMessageRoundTrips() throws {
         let message = RemoteClientMessage(
             type: "scroll",
-            clientId: "phone",
+            clientId: "client",
             sessionId: "session",
             delta: -4
         )
@@ -7279,8 +7317,8 @@ final class AppLogicTests: XCTestCase {
                 .font(.caption.weight(.semibold))
             MarkdownText(
                 text: """
-                Opened [sirfergy/copilot-projects-ios#177](https://github.com/sirfergy/copilot-projects-ios/pull/177):
-                - **Worktree**: `/Users/obvioussean/Repos/copilot-projects-ios-shared-markdown`
+                Opened [sirfergy/copilot-projects#177](https://github.com/sirfergy/copilot-projects/pull/177):
+                - **Worktree**: `/Users/obvioussean/Repos/copilot-projects-shared-markdown`
                 - **Diff**: 7 files changed
 
                 ```swift
@@ -7930,8 +7968,6 @@ final class AppLogicTests: XCTestCase {
         XCTAssertNil(hugeFallbackView.headerDividerY())
     }
 
-    // MARK: - Remote web terminal image rendering
-
     func testCLISendsTheSessionEndHooksReportAsAControlRequest() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -7998,6 +8034,9 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(received.last?.title, "Review o/r#1")
         XCTAssertNil(received.last?.sessionId)
         XCTAssertEqual(received.last?.parentSessionId, "calling-session")
+        XCTAssertNil(received.last?.cwd)
+        XCTAssertEqual(CLIMain.run(valid + ["--cwd", "/work tree"], environment: environment), 0)
+        XCTAssertEqual(received.last?.cwd, "/work tree")
 
         XCTAssertEqual(
             CLIMain.run(valid + ["--parent-session", "  explicit-parent  "], environment: environment),
@@ -8035,7 +8074,7 @@ final class AppLogicTests: XCTestCase {
         try Data([0xff, 0xfe, 0x41]).write(to: notUTF8)
         let rejected: [[String]] = [
             valid + ["--help"],
-            valid + ["--cwd", "/tmp"],
+            valid + ["--cwd="],
             valid + ["positional"],
             valid + ["--no-parent", "--parent-session", "p"],
             valid + ["--no-parent", "unexpected"],
@@ -8057,6 +8096,73 @@ final class AppLogicTests: XCTestCase {
             XCTAssertEqual(CLIMain.run(args, environment: environment), 2, args.joined(separator: " "))
         }
         XCTAssertEqual(received.count, sent)
+    }
+
+    func testCLIResumeCopilotSessionSendsItsRequestAndMapsResponseCodes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let socketPath = root.appendingPathComponent("control.sock").path
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var received: [ControlRequest] = []
+        var nextResponse = ControlResponse.success("tab-1", code: "created")
+        let server = ControlServer(socketPath: socketPath) { request in
+            received.append(request)
+            return nextResponse
+        }
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["COPILOT_PROJECTS_SOCKET"] = socketPath
+        environment["COPILOT_PROJECTS_SESSION"] = "calling-session"
+        environment["COPILOT_PROJECTS_PROJECT"] = "calling-project"
+        let requestId = UUID().uuidString
+        let copilotId = UUID().uuidString.lowercased()
+        let valid = [
+            "resume-copilot-session", "--project", "p1", "--request-id", requestId,
+            "--copilot-session", copilotId,
+        ]
+
+        XCTAssertTrue(CLIMain.isCommand("resume-copilot-session"))
+        XCTAssertEqual(CLIMain.run(valid, environment: environment), 0)
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.last?.command, "resume-copilot-session")
+        XCTAssertEqual(received.last?.projectId, "p1")
+        XCTAssertEqual(received.last?.requestId, requestId)
+        XCTAssertEqual(received.last?.copilotSessionId, copilotId)
+        XCTAssertEqual(received.last?.keepSelection, true)
+        XCTAssertNil(received.last?.sessionId, "the calling session is not its target")
+
+        let expectedExits: [(String?, Int32)] = [
+            ("bad-request", 2), ("conflict", 3), ("gone", 4), ("unavailable", 5),
+            ("persistence-unavailable", 5), ("unknown-project", 6), ("invalid", 7), ("busy", 8),
+            ("in-use", 10), (nil, 1),
+        ]
+        for (code, status) in expectedExits {
+            nextResponse = .failure("failed", code: code)
+            XCTAssertEqual(CLIMain.run(valid, environment: environment), status, code ?? "no code")
+        }
+        nextResponse = .success("tab-1", code: "existing")
+        XCTAssertEqual(CLIMain.run(valid, environment: environment), 0)
+        let sent = received.count
+
+        let rejected: [[String]] = [
+            ["resume-copilot-session", "--request-id", requestId, "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project=", "--request-id", requestId, "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", "nope", "--copilot-session", copilotId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", requestId],
+            ["resume-copilot-session", "--project", "p1", "--request-id", requestId,
+             "--copilot-session", "not-a-uuid"],
+            valid + ["positional"],
+            valid + ["--session", "s1"],
+        ]
+        for args in rejected {
+            XCTAssertEqual(CLIMain.run(args, environment: environment), 2, args.joined(separator: " "))
+        }
+        XCTAssertEqual(received.count, sent, "a call with a missing, malformed or extra value is never sent")
     }
 
     func testCLICloseSessionRequiresExplicitTargetAndMapsResponseCodes() throws {
@@ -13265,6 +13371,20 @@ final class AppLogicTests: XCTestCase {
         XCTAssertTrue(waitingPeekItems[1].isChild)
         XCTAssertEqual(waitingPeekItems[0].childSummary?.label, "2 children · 1 running, 1 waiting")
 
+        // Parked children are counted last. One that is parking, resuming or couldn't resume is not.
+        var parkedChild = Session(title: "Parked", cwd: repos.path)
+        parkedChild.parked = ParkedSession(state: .parked, sinceMilliseconds: 1)
+        var runningChild = Session(title: "Running", cwd: repos.path)
+        runningChild.status = .running
+        XCTAssertEqual(
+            SessionChildSummary(children: [parkedChild, runningChild]).label,
+            "2 children · 1 running, 1 parked"
+        )
+        for state in [ParkedSession.State.parking, .resuming, .failed] {
+            parkedChild.parked?.state = state
+            XCTAssertEqual(SessionChildSummary(children: [parkedChild]).label, "1 child")
+        }
+
         // Auto-peek when a child is selected even if not waiting.
         model.setStatus(.idle, sessionId: child2Id.uuidString)
         model.selectSession(projectId: "p1", sessionId: child1Id.uuidString)
@@ -16105,7 +16225,7 @@ final class AppLogicTests: XCTestCase {
         settingsModel.beginEditing(at: 0)
         XCTAssertEqual(settingsModel.editingIndex, 0)
 
-        let clientMigrationItems = [QuickReplyItem(label: "Phone", prompt: "From phone")]
+        let clientMigrationItems = [QuickReplyItem(label: "Client", prompt: "From client")]
         XCTAssertEqual(
             bridge.updateQuickReplies(
                 RemoteQuickRepliesUpdateRequest(items: clientMigrationItems, onlyIfUnset: true)
@@ -16132,7 +16252,7 @@ final class AppLogicTests: XCTestCase {
         //    stores its custom list and updates Desktop settings live.
         let migratedData = try JSONEncoder().encode(
             RemoteQuickRepliesUpdateRequest(
-                items: [QuickReplyItem(label: "  Phone  ", prompt: "  From phone\n")],
+                items: [QuickReplyItem(label: "  Client  ", prompt: "  From client\n")],
                 onlyIfUnset: true
             )
         )
@@ -16435,6 +16555,58 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(composer.pendingOperationId, "op-pending")
         XCTAssertFalse(composer.canSend(workflow: workflow, operation: operation, now: now))
         XCTAssertTrue(makeView().isDeliveryModeDisabled)
+    }
+
+    @MainActor
+    func testSlashSuggestionsTakeTwoColumnsAtTheDrawersWidthAndOneRowWhereItFits() async throws {
+        _ = NSApplication.shared
+        let activationPolicy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.prohibited)
+        defer { NSApp.setActivationPolicy(activationPolicy) }
+        let workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: ["session-send"], sendReady: true
+        )
+        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
+
+        /// The draft left by a click on the first suggestion of the row above the message field,
+        /// in a composer of that width whose draft is "/".
+        func completion(atWidth width: CGFloat) async throws -> String {
+            let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
+            composer.prompt = "/"
+            let view = TranscriptPromptComposerView(
+                composer: composer, workflow: workflow, operation: operation,
+                workflowProvider: { workflow }, operationProvider: { operation },
+                onAction: { _ in RemoteWorkflowActionResult(state: .applied) }, onPreview: { _ in }
+            )
+            let window = NSWindow(
+                contentRect: NSRect(x: -20000, y: -20000, width: width, height: 260),
+                styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            let host = NSHostingView(
+                rootView: view.frame(maxHeight: .infinity, alignment: .bottom).environment(\.controlActiveState, .key)
+            )
+            window.contentView = host
+            window.orderBack(nil)
+            defer {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            try sendClick(in: window, point: NSPoint(x: 60, y: 60))
+            try await Task.sleep(for: .milliseconds(50))
+            return composer.prompt
+        }
+
+        // At the drawer's width the four suggestions take two columns, so the row above the
+        // field starts with the third of them.
+        let inTheDrawer = try await completion(atWidth: 420)
+        XCTAssertEqual(inTheDrawer, "/autopilot")
+        // Where one row fits, as in a full-width transcript, it starts with the first.
+        let atFullWidth = try await completion(atWidth: 900)
+        XCTAssertEqual(atFullWidth, "/restart")
     }
 
     @MainActor

@@ -16,6 +16,7 @@ let package = Package(
         .executable(name: "copilot-pull-requests", targets: ["copilot-pull-requests"]),
         .executable(name: "copilot-notifications", targets: ["copilot-notifications"]),
         .library(name: "CopilotProjectsUI", targets: ["CopilotProjectsUI"]),
+        .library(name: "CopilotProjectsStyle", targets: ["CopilotProjectsStyle"]),
         .library(
             name: "CopilotProjectsProtocol",
             targets: ["CopilotProjectsProtocol"]
@@ -28,13 +29,13 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/migueldeicaza/SwiftTerm",
-            revision: "1a5fa2b5a3a6d1ebd3ce94a000a8f690ef77f251"
+            revision: "ec2cb009ad72ff56ef7046c5977278ea674f4f85"
         ),
     ],
     targets: [
         .target(
             name: "CopilotProjectsUI",
-            dependencies: ["CopilotProjectsProtocol"],
+            dependencies: ["CopilotProjectsProtocol", "CopilotProjectsStyle"],
             path: "Sources/CopilotProjectsUI"
         ),
         .target(
@@ -76,8 +77,8 @@ let package = Package(
             ],
             path: "Sources/CopilotProjectsHost"
         ),
-        // Shared PR and notifications engines and the helper apps' UI. The host
-        // uses only the read-only PR provider.
+        // Shared PR and notifications engines and the helper apps' UI, of which
+        // the host uses none.
         .target(
             name: "CopilotProjectsPullRequests",
             dependencies: [

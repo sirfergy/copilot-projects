@@ -10,6 +10,7 @@ public enum ProcessTree {
         public var childrenOf: [pid_t: [pid_t]] = [:]
         public var parentOf: [pid_t: pid_t] = [:]
         public var nameOf: [pid_t: String] = [:]
+        public var stopped: Set<pid_t> = []
 
         public init() {}
     }
@@ -93,6 +94,7 @@ public enum ProcessTree {
             snap.childrenOf[ppid, default: []].append(pid)
             snap.parentOf[pid] = ppid
             snap.nameOf[pid] = name
+            if info.pbsi_status == UInt32(SSTOP) { snap.stopped.insert(pid) }
         }
         return snap
     }
@@ -201,25 +203,34 @@ public enum ProcessTree {
     /// process. A real dtach ancestor is authoritative over inherited environment
     /// because nested or long-lived shells can carry another tab's stale session id.
     public static func agentSessions(agentNames: Set<String>, in snap: Snapshot) -> Set<String> {
+        Set(agentProcesses(agentNames: agentNames, in: snap, includingStopped: true).keys)
+    }
+
+    /// The live agent processes of each session that hosts one, with or without the stopped ones.
+    public static func agentProcesses(agentNames: Set<String>, in snap: Snapshot,
+                                      includingStopped: Bool) -> [String: [pid_t]] {
         let dtach = dtachProcesses(in: snap)
-        return agentSessions(
+        return agentProcesses(
             agentNames: agentNames,
             in: snap,
+            includingStopped: includingStopped,
             environmentOf: { inspect($0).env },
             dtachProcesses: dtach,
             sessionsDirectory: Paths.sessionsDir
         )
     }
 
-    static func agentSessions(
+    static func agentProcesses(
         agentNames: Set<String>,
         in snap: Snapshot,
+        includingStopped: Bool,
         environmentOf: (pid_t) -> [String: String],
         dtachProcesses: [DtachProcess],
         sessionsDirectory: URL
-    ) -> Set<String> {
-        var sessions = Set<String>()
+    ) -> [String: [pid_t]] {
+        var processes: [String: [pid_t]] = [:]
         for (pid, name) in snap.nameOf where agentNames.contains(name) {
+            guard includingStopped || !snap.stopped.contains(pid) else { continue }
             let environment = environmentOf(pid)
             if let sid = managedSessionId(
                 for: pid,
@@ -228,10 +239,10 @@ public enum ProcessTree {
                 in: snap,
                 dtachProcesses: dtachProcesses
             ) {
-                sessions.insert(sid)
+                processes[sid, default: []].append(pid)
             }
         }
-        return sessions
+        return processes
     }
 
     /// Tabs still bringing back Copilot session `copilotSessionId`: the command

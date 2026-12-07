@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import CopilotProjectsCore
 @testable import CopilotProjectsHost
@@ -72,11 +73,13 @@ final class WorkspaceInputControllerTests: XCTestCase {
         )
     }
 
-    private func key(_ text: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+    private func key(
+        _ text: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow? = nil
+    ) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-            windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
-            isARepeat: false, keyCode: code
+            windowNumber: window?.windowNumber ?? 0, context: nil,
+            characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
         ))
     }
 
@@ -194,6 +197,14 @@ final class WorkspaceInputControllerTests: XCTestCase {
             XCTAssertNil(input.handleKeyDown(try key("\r", code: 36)))
             XCTAssertNil(input.sessionFinder)
             assertWorkspaceUntouched(selected: sessions[1].id)
+        }
+    }
+
+    func testTheComposersResumeOnItsOwnOpensFindSession() throws {
+        try withWorkspace { model, input, sessions in
+            XCTAssertNil(input.sessionFinder)
+            model.sessionPromptComposer(sessionId: sessions[0].id).findSession()
+            XCTAssertNotNil(input.sessionFinder)
         }
     }
 
@@ -657,6 +668,166 @@ final class WorkspaceInputControllerTests: XCTestCase {
                 XCTAssertNotNil(input.handleKeyDown(shiftReturn), shellLine)
                 XCTAssertEqual(process.sendCount, acceptedSends, shellLine)
             }
+        }
+    }
+
+    func testAReattachedTerminalContinuesItsCopilotOnceAtTheFirstOutputBeyondDtachsClear() throws {
+        let others = ["third", "fourth", "fifth"].map { Session(title: $0, cwd: "/tmp") }
+        try withWorkspace(otherSessions: others) { model, _, sessions in
+            var continued: [String] = []
+            let clear = Array("\u{1b}[H\u{1b}[J".utf8)
+            // As long as the clear, and not the clear.
+            let more = Array("prompt".utf8)
+            // Input written before dtach's client sets raw mode is echoed ahead of its clear.
+            let echo = Array("typed\r\n".utf8)
+
+            let reattached = try XCTUnwrap(model.controller(for: sessions[0].id))
+            reattached.continueCopilot = { continued.append($0) }
+            reattached.markReattachedForTesting()
+            reattached.terminalView.consumeProcessOutput(clear[...])
+            XCTAssertEqual(continued, [])
+            reattached.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id])
+            reattached.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id])
+
+            let oneBatch = try XCTUnwrap(model.controller(for: sessions[1].id))
+            oneBatch.continueCopilot = { continued.append($0) }
+            oneBatch.markReattachedForTesting()
+            oneBatch.terminalView.consumeProcessOutput((echo + clear + more)[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            let started = try XCTUnwrap(model.controller(for: others[0].id))
+            started.continueCopilot = { continued.append($0) }
+            started.terminalView.consumeProcessOutput(clear[...])
+            started.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            // Quit ends dtach's client, which then prints a last line.
+            let lastLine = Array("\u{1b}[999H\r\n[got signal 15 - dying]\r\n".utf8)
+            let ended = try XCTUnwrap(model.controller(for: others[1].id))
+            ended.continueCopilot = { continued.append($0) }
+            ended.markReattachedForTesting()
+            ended.terminalView.consumeProcessOutput(clear[...])
+            ended.beginTerminationDrain()
+            ended.terminalView.consumeProcessOutput(lastLine[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+
+            let echoed = try XCTUnwrap(model.controller(for: others[2].id))
+            echoed.continueCopilot = { continued.append($0) }
+            echoed.markReattachedForTesting()
+            echoed.terminalView.consumeProcessOutput(echo[...])
+            echoed.terminalView.consumeProcessOutput(clear[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id])
+            echoed.terminalView.consumeProcessOutput(more[...])
+            XCTAssertEqual(continued, [sessions[0].id, sessions[1].id, others[2].id])
+        }
+    }
+
+    func testShiftReturnAddsALineInATextFieldThatWraps() throws {
+        try withWorkspace { _, input, sessions in
+            let workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+                capabilities: RemoteSessionActionKind.allCases.map(\.rawValue), sendReady: true
+            )
+            let operation = AgentOperationProjection(conversationEpoch: "epoch", support: .receipts, receipts: [])
+            let composer = DesktopSessionPromptComposer(sessionId: sessions[0].id)
+            let form = TrackedElicitation(
+                requestId: "form", message: "Configure",
+                schema: .object([
+                    "type": .string("object"),
+                    "required": .array([.string("summary"), .string("count")]),
+                    RemoteElicitationForm.propertyOrderKey: .array([.string("summary"), .string("count")]),
+                    "properties": .object([
+                        "summary": .object(["type": .string("string"), "title": .string("Summary")]),
+                        "count": .object(["type": .string("integer"), "title": .string("Count")]),
+                    ]),
+                ]),
+                requestedAt: Date().ISO8601Format()
+            )
+            var sent: [RemoteSessionAction] = []
+            var answers = 0
+            let host = NSHostingView(rootView: TranscriptDrawer(
+                turns: [], imageCapture: nil, workflow: workflow, operation: operation,
+                pendingElicitations: [form.remoteRequest()],
+                workflowProvider: { workflow }, operationProvider: { operation },
+                promptComposer: composer, onClose: {},
+                onAction: { action in
+                    sent.append(action)
+                    return RemoteWorkflowActionResult(state: .applied)
+                },
+                onAnswerElicitation: { _ in
+                    answers += 1
+                    return RemoteWorkflowActionResult(state: .applied)
+                },
+                onPreview: { _ in }
+            ))
+            host.frame = NSRect(x: 0, y: 0, width: 420, height: 520)
+            let window = NSWindow(
+                contentRect: NSRect(x: -16_000, y: -16_000, width: 420, height: 520),
+                styleMask: [.titled], backing: .buffered, defer: false
+            )
+            window.contentView = host
+            defer {
+                window.makeFirstResponder(nil)
+                window.contentView = nil
+            }
+            func settle() {
+                for _ in 0..<8 {
+                    CFRunLoopRunInMode(.defaultMode, 0, false)
+                    host.layoutSubtreeIfNeeded()
+                }
+            }
+            func editableFields(in view: NSView) -> [NSTextField] {
+                ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? [])
+                    + view.subviews.flatMap(editableFields)
+            }
+            func type(_ text: String, into field: NSTextField) throws -> NSTextView {
+                XCTAssertTrue(window.makeFirstResponder(field))
+                let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                settle()
+                return editor
+            }
+            /// Delivers Return as the app's key monitor does: the handler first, then
+            /// the window. True when the handler consumed the key.
+            @MainActor func pressReturn(_ modifiers: NSEvent.ModifierFlags = [], code: UInt16 = 36) throws -> Bool {
+                let passed = input.handleKeyDown(try key("\r", code: code, modifiers: modifiers, in: window))
+                if let passed { window.sendEvent(passed) }
+                settle()
+                return passed == nil
+            }
+            settle()
+            let fields = editableFields(in: host)
+            XCTAssertEqual(fields.count, 3)
+            let summary = fields[0], count = fields[1], message = fields[2]
+
+            // The message: the line lands at the insertion point and nothing is sent.
+            let editor = try type("onetwo", into: message)
+            editor.setSelectedRange(NSRange(location: 3, length: 0))
+            XCTAssertTrue(try pressReturn(.shift))
+            XCTAssertEqual(composer.prompt, "one\ntwo")
+            XCTAssertTrue(sent.isEmpty)
+            XCTAssertNotNil(message.currentEditor())
+            XCTAssertFalse(try pressReturn())
+            XCTAssertEqual(sent, [RemoteSessionAction(kind: .send, prompt: "one\ntwo", mode: .immediate)])
+
+            // The input method keeps Return while it is composing.
+            editor.setMarkedText(
+                "\u{304b}", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange()
+            )
+            XCTAssertNotNil(input.handleKeyDown(try key("\r", code: 36, modifiers: .shift, in: window)))
+
+            // A form: its text field takes the line, and its one-line number field still submits.
+            _ = try type("4", into: count)
+            _ = try type("alpha", into: summary)
+            XCTAssertTrue(try pressReturn(.shift))
+            XCTAssertTrue(try pressReturn(.shift, code: 76))
+            XCTAssertEqual(summary.stringValue, "alpha\n\n")
+            XCTAssertEqual(answers, 0)
+            XCTAssertTrue(window.makeFirstResponder(count))
+            XCTAssertFalse(try pressReturn(.shift))
+            XCTAssertEqual(answers, 1)
         }
     }
 

@@ -930,8 +930,7 @@ private final class MinimalSessionHost: SessionHost {
     func transcript(sessionId: String, limit: Int?) async -> Data? {
         Data("legacy \(sessionId) \(limit.map(String.init) ?? "all")".utf8)
     }
-    func terminalImageData(sessionId: String, imageId: UInt32, version: UInt64) -> Data? { nil }
-    func isRestoringImages(sessionId: String) -> Bool { false }
+    func terminalImageData(sessionId: String, imageId: UInt32, version: UInt64) async -> TerminalImageData { .absent }
     func performControl(_ message: RemoteClientMessage, perform: () -> RemoteControlResult) -> RemoteControlResult {
         perform()
     }

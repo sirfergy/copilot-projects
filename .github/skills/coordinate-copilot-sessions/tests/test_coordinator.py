@@ -103,7 +103,8 @@ class CoordinatorTests(unittest.TestCase):
         s1_dir.mkdir(parents=True)
         s2_dir.mkdir(parents=True)
         sock1 = s1_dir / "control.sock"
-        sock2 = s2_dir / "control.sock"
+        sock2 = s2_dir / "c"  # no .sock suffix: the lookup goes by file type, not by name
+        (s2_dir / "auto-close-capable").touch()  # a session directory holds more than its socket
         srv1 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         orig_default = coordinator.DEFAULT_SOCKET_PATH
@@ -116,6 +117,8 @@ class CoordinatorTests(unittest.TestCase):
             _os.utime(sock2, (2000, 2000))
             coordinator.DEFAULT_SOCKET_PATH = str(sock_dir / "control.sock")
             self.assertEqual(coordinator.control_socket_path({}), str(sock2))
+            _os.utime(sock1, (3000, 3000))
+            self.assertEqual(coordinator.control_socket_path({}), str(sock1))
         finally:
             coordinator.DEFAULT_SOCKET_PATH = orig_default
             srv1.close()
@@ -171,6 +174,26 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaises(coordinator.CoordinatorError):
             coordinator.filter_status(entries, "Automations", dup_projects)
 
+    def test_parse_status_reads_a_session_that_asks_the_user(self) -> None:
+        # What `list-status` prints for sessions that left the user a line with `ask-user`.
+        entries = coordinator.parse_status(
+            "Alpha/Asking  idle — Asks you: Pick the rollout: a flag or a ramp  01A944E8-3ADB-587C-B96C-2A3D3B75E5B2\n"
+            "Alpha/Unread and asking  idle [unread] — Asks you: Merge now or after the release  87CEFCB8-0B63-5803-A339-34D751C5DCC2\n"
+            "Alpha/Parked and asking  idle — Parked; asks you: Which name  99999999-9999-9999-9999-999999999999\n"
+            "Alpha/Parked  idle — Parked  11111111-1111-1111-1111-111111111111\n"
+            "Alpha/Quiet  idle  22222222-2222-2222-2222-222222222222\n"
+        )
+        self.assertEqual(
+            [(e.title, e.status, e.unread, e.status_text, e.id[:8]) for e in entries],
+            [
+                ("Asking", "idle", False, "Asks you: Pick the rollout: a flag or a ramp", "01A944E8"),
+                ("Unread and asking", "idle", True, "Asks you: Merge now or after the release", "87CEFCB8"),
+                ("Parked and asking", "idle", False, "Parked; asks you: Which name", "99999999"),
+                ("Parked", "idle", False, "Parked", "11111111"),
+                ("Quiet", "idle", False, None, "22222222"),
+            ],
+        )
+
     def test_launch_batch_staggers_until_each_session_is_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p1 = Path(tmp) / "p1.md"
@@ -223,6 +246,37 @@ class CoordinatorTests(unittest.TestCase):
                 ],
             )
 
+    def test_launch_batch_rejects_invalid_worktrees_before_launching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt_path = Path(tmp) / "p.md"
+            prompt_path.write_text("Child task prompt", encoding="utf-8")
+            seen_cmds: list[list[str]] = []
+
+            def fake_cli(args: list[str]) -> str:
+                seen_cmds.append(args)
+                return "S-CHILD"
+
+            for worktree in ("", "  ", "../relative-worktree"):
+                with self.subTest(worktree=worktree):
+                    with self.assertRaises(coordinator.CoordinatorError):
+                        coordinator.launch_batch(
+                            project_id="P1",
+                            items=[
+                                {
+                                    "title": "Valid",
+                                    "prompt_file": str(prompt_path),
+                                    "worktree": "/work/valid",
+                                },
+                                {
+                                    "title": "Invalid",
+                                    "prompt_file": str(prompt_path),
+                                    "worktree": worktree,
+                                },
+                            ],
+                            cli_runner=fake_cli,
+                        )
+                    self.assertEqual(seen_cmds, [])
+
     def test_send_session_prompt_over_unix_socket(self) -> None:
         received: list[dict[str, object]] = []
         sock_file = Path("/tmp") / f"cp-test-{uuid.uuid4().hex[:8]}.sock"
@@ -241,6 +295,10 @@ class CoordinatorTests(unittest.TestCase):
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
 
+            # The first send runs in a session's terminal, the second outside any session.
+            session = mock.patch.dict(coordinator.os.environ, {"COPILOT_PROJECTS_SESSION": "TAB-1"})
+            session.start()
+            self.addCleanup(session.stop)
             res = coordinator.send_session_prompt(
                 session_id="S1",
                 project_id="P1",
@@ -249,6 +307,7 @@ class CoordinatorTests(unittest.TestCase):
             )
             t.join(timeout=2)
 
+            del coordinator.os.environ["COPILOT_PROJECTS_SESSION"]
             t = threading.Thread(target=handle_one, daemon=True)
             t.start()
             with contextlib.redirect_stdout(io.StringIO()):
@@ -268,6 +327,8 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotIn("promptMode", received[0])
             self.assertEqual(rc, 0)
             self.assertEqual(received[1].get("promptMode"), "immediate")
+            self.assertEqual(received[0].get("senderSessionId"), "TAB-1")
+            self.assertNotIn("senderSessionId", received[1])
         finally:
             if sock_file.exists():
                 sock_file.unlink()
@@ -377,6 +438,42 @@ class CoordinatorTests(unittest.TestCase):
             self.assertEqual(len(seen_cmds), 1)
             self.assertNotIn("--parent-session", seen_cmds[0])
             self.assertNotIn("--no-parent", seen_cmds[0])
+
+    def test_launch_session_passes_worktree_as_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt_path = Path(tmp) / "p.md"
+            prompt_path.write_text("Child task prompt", encoding="utf-8")
+            seen_cmds: list[list[str]] = []
+
+            def fake_cli(args: list[str]) -> str:
+                seen_cmds.append(args)
+                return "S-CHILD"
+
+            res = coordinator.launch_session_and_wait(
+                project_id="P1", title="Child", prompt_file=prompt_path, wait_running=False,
+                env={}, cli_runner=fake_cli, worktree="/work/repo-track-1",
+            )
+            self.assertEqual(res["worktree"], "/work/repo-track-1")
+            self.assertEqual(seen_cmds[0][-2:], ["--cwd", "/work/repo-track-1"])
+            coordinator.launch_session_and_wait(
+                project_id="P1", title="Child", prompt_file=prompt_path, wait_running=False,
+                env={}, cli_runner=fake_cli,
+            )
+            self.assertNotIn("--cwd", seen_cmds[1])
+
+            for worktree in ("", "  ", "relative-worktree"):
+                with self.subTest(worktree=worktree):
+                    with self.assertRaises(coordinator.CoordinatorError):
+                        coordinator.launch_session_and_wait(
+                            project_id="P1",
+                            title="Child",
+                            prompt_file=prompt_path,
+                            wait_running=False,
+                            env={},
+                            cli_runner=fake_cli,
+                            worktree=worktree,
+                        )
+            self.assertEqual(len(seen_cmds), 2)
 
     def test_launch_session_explicit_parent_and_legacy_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

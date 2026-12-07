@@ -8,8 +8,7 @@ import {
     existsSync as fileExistsSync, fstatSync, lstatSync, mkdirSync, openSync,
     readFileSync, renameSync, rmSync, watch, writeFileSync
 } from "node:fs";
-// Copilot CLI 1.0.113 renamed the SDK package; earlier versions resolve only the old name.
-const { joinSession } = await import("@microsoft/copilot-sdk/extension").catch(() => import("@github/copilot-sdk/extension"));
+import { joinSession } from "@microsoft/copilot-sdk/extension";
 
 // Digest of this tracker's file on disk, rehashed only when the file's size or
 // modification time changes. The value at load identifies the source this
@@ -313,11 +312,13 @@ if (validSessionId && socketPath) {
     // The host asks it and "session-reload-mcp" itself and offers neither to clients.
     const workflowKinds = [
         "session-send", "session-abort", "session-restart", "set-session-budget", "answer-session-budget",
-        "session-queue-send-now", "session-queue-remove", "session-rename",
+        "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
         "session-park-check", "session-reload-mcp",
     ];
     // The kinds that queue one of Copilot's own slash commands for an idle session.
     const queuedCommands = new Map([["session-restart", "/restart"], ["session-reload-mcp", "/mcp reload"]]);
+    // The kinds that need an idle session: those commands and the park check.
+    const idleKinds = new Set([...queuedCommands.keys(), "session-park-check"]);
     const workflowPaths = new Map(workflowKinds.map((kind) => [
         kind, join(sessionsDir, `${appSessionId}.${kind}.json`),
     ]));
@@ -326,6 +327,10 @@ if (validSessionId && socketPath) {
     );
     const closeSessionRequestName = `${appSessionId}.close-session-request`;
     const activeSubagents = new Map();
+    // Listed agents whose latest turn has ended, with the event that ended it;
+    // see dropStoppedSubagents.
+    const subagentsBetweenTurns = new Map();
+    let subagentTasksReadGeneration = null;
     // All outstanding structured questions (root and subagent), keyed by
     // requestId. Rebuilt from live events and the runtime's question event
     // log, never resurrected from disk.
@@ -363,6 +368,8 @@ if (validSessionId && socketPath) {
     let runtimeActivityUnsupported = false;
     let runtimeMetadataSeq = 0;
     let lastSettledMetadataSeq = 0;
+    // The last metadata read sent before the session's last mode event.
+    let modeEventMetadataSeq = 0;
     let runtimeMetadataError = null;
     let workflowRefreshNeedsRetry = false;
     let runtimeActivityRevision = 0;
@@ -380,6 +387,8 @@ if (validSessionId && socketPath) {
     let lastIdleAborted = false;
     let lastIdleTurnKind = null;
     let currentModel = null;
+    // Copilot's agent mode: interactive, plan or autopilot.
+    let currentMode = null;
     // Compact, host-facing catalog of switchable models, refreshed from
     // `session.rpc.model.list()`. Null until the first successful fetch so the
     // client shows the read-only model line rather than an empty picker.
@@ -435,6 +444,12 @@ if (validSessionId && socketPath) {
     // classified `user.message` (a remote command, a notification wake).
     // Replay ends the previous request there, as the unpersisted idle did.
     const liveRequestOpeners = new Set();
+    // The event that last started a request live without a typed message (a
+    // remote command, or a turn start after an idle), while the transcript has
+    // not read it. The turn open before it ends only when the transcript reads
+    // that event, which from the journal is a re-read later, so until then a
+    // live reply is not shown in that turn.
+    let liveRequestStartId = null;
     let latestResumeTranscriptTurnId = null;
     let synthesizedTaskCompletionContent = null;
     let transcriptInitialized = false;
@@ -478,7 +493,7 @@ if (validSessionId && socketPath) {
     let conversationGeneration = 0;
     const trackerInstanceId = randomUUID();
     let conversationEpoch = `${trackerInstanceId}:${conversationGeneration}`;
-    // The runtime's SDK protocol version once it is known to be supported, or false.
+    // Whether the runtime is supported; null until it is known.
     let workflowRuntime = null;
     let restartRequested = false;
     let nativeSendRevision = 0;
@@ -552,6 +567,17 @@ if (validSessionId && socketPath) {
         "tool.execution_complete",
     ]);
     const MAX_DURABLE_EVENT_BYTES = 4 * 1_024 * 1_024;
+    // Every type that the readers of the history's end test, in
+    // bootstrapConversation and the functions it hands the history to, but
+    // session.idle, which Copilot's log never holds.
+    const HISTORY_TAIL_EVENT_TYPES = [
+        "user.message", "assistant.turn_start", "assistant.turn_end", "assistant.message",
+        "tool.execution_start", "tool.execution_complete", "hook.start",
+        "session.start", "session.resume", "session.shutdown", "session.error",
+        "session.task_complete", "session.model_change", "subagent.started",
+        "permission.requested", "permission.completed",
+    ];
+    const HISTORY_TAIL_PAGE_SIZE = 200;
     const HISTORY_REPLAY_TIMEOUT_MS = 5_000;
     const PENDING_QUESTIONS_TIMEOUT_MS = 2_000;
     const QUESTION_EVENT_TYPES = [
@@ -1800,6 +1826,7 @@ if (validSessionId && socketPath) {
         }
         const recoveredFromNegative = runtimeMetadataError !== null;
         runtimeMetadataError = null;
+        if (seq > modeEventMetadataSeq) applyMode(metadata.currentMode);
         if (refreshWorkflowOnRecovery && workflowRuntime !== false
             && (recoveredFromNegative || (workflowObservation && workflowObservation.capabilities.length === 0))) {
             requestWorkflowRefresh();
@@ -2128,17 +2155,19 @@ if (validSessionId && socketPath) {
         return sessionIsIdle() && (!parkCheck || schedules.length === 0);
     }
 
-    // A refused restart or MCP reload answers `target-unavailable` whichever
-    // check failed. On Nov 13 an idle session (F7F48511) refused a restart and
-    // nothing recorded which, so the log carries what the checks read.
+    // A refused restart, MCP reload or park check answers `target-unavailable`
+    // whichever check failed. On Nov 13 an idle session (F7F48511) refused a restart,
+    // and on Dec 1 idle sessions of one host refused 416 park checks, and nothing
+    // recorded which check, so the log carries what the checks read.
     function logRefusal(context, checks) {
-        if (!queuedCommands.has(context.kind)) return;
+        if (!idleKinds.has(context.kind)) return;
         console.error(`[copilot-projects] refused ${context.kind} ${context.operationId}:`, JSON.stringify({
             ...checks, authority: operationAuthorityCurrent(context), operations: activeOperationKeys.size,
             questionsCaughtUp: questionEventStream?.sessionId === copilotSessionId && questionEventStream.caughtUp === true,
             restartRequested, processing: runtimeActivity?.processing ?? null,
             foregroundTurnActive, scheduledTurnActive, subagents: activeSubagents.size,
             questionEvents: pendingQuestionRequestIds.size, pendingInput: workflowHasPendingInput(),
+            ...(context.kind === "session-park-check" && { schedules: schedules.length, pendingMessages: pendingMessages.length }),
         }));
     }
 
@@ -2281,10 +2310,8 @@ if (validSessionId && socketPath) {
             if (workflowRuntime === null) {
                 const status = await workflowRead("status.get", {}, context);
                 const version = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(status?.version || "");
-                workflowRuntime = [3, 4].includes(status?.protocolVersion) && version !== null
-                    && Number(version[1]) === 1
-                    && (Number(version[2]) > 0 || Number(version[3]) >= 84)
-                    && status.protocolVersion;
+                workflowRuntime = status?.protocolVersion === 4 && version !== null
+                    && Number(version[1]) === 1;
             }
             if (!workflowRuntime) throw new Error("unsupported-runtime");
             const workflowMetadataSeq = ++runtimeMetadataSeq;
@@ -2389,7 +2416,7 @@ if (validSessionId && socketPath) {
                 metadataSeq: newerHeartbeat ? newerHeartbeat.metadataSeq : workflowMetadataSeq,
                 capabilities: [
                     "session-send", "session-abort", "answer-session-budget",
-                    "session-queue-send-now", "session-queue-remove", "session-rename",
+                    "session-queue-send-now", "session-queue-remove", "session-rename", "session-autopilot",
                     "image-attachments-v1", "file-attachments-v1", "pending-messages-v1",
                     "session-park-check", "session-restart", "session-reload-mcp",
                     ...(effectiveLimitsKnown ? ["set-session-budget"] : []),
@@ -2458,6 +2485,9 @@ if (validSessionId && socketPath) {
         const name = typeof action.name === "string" ? action.name.trim() : "";
         const namesSession = name.length > 0 && name.length <= 100 && !/[\u0000-\u001f\u007f"]/.test(name);
         if (kind === "session-rename" ? !namesSession : action.name != null) return false;
+        // Only the autopilot action says which way to switch; when it says neither, Copilot toggles.
+        const switches = action.autopilot == null || typeof action.autopilot === "boolean";
+        if (kind === "session-autopilot" ? !switches : action.autopilot != null) return false;
         const absent = (...keys) => keys.every((key) => action[key] == null);
         switch (kind) {
         case "session-send":
@@ -2472,6 +2502,7 @@ if (validSessionId && socketPath) {
         case "session-queue-send-now":
         case "session-queue-remove":
         case "session-rename":
+        case "session-autopilot":
             return absent("prompt", "mode", "maxAiCredits", "requestId", "additionalAiCredits");
         case "set-session-budget":
             return absent("prompt", "mode", "requestId", "additionalAiCredits")
@@ -2704,11 +2735,18 @@ if (validSessionId && socketPath) {
             return result?.queued === true
                 ? { state: "applied" } : { state: "indeterminate", errorCode: "rpc-indeterminate" };
         }
+        case "session-autopilot": {
+            // Copilot's own command, queued behind a running turn and anything queued before it.
+            const setting = action.autopilot == null ? "" : action.autopilot ? " on" : " off";
+            const result = await workflowRPC("session.commands.enqueue", { command: `/autopilot${setting}` }, context);
+            if (result?.queued === false) return { state: "rejected" };
+            return result?.queued === true
+                ? { state: "applied" } : { state: "indeterminate", errorCode: "rpc-indeterminate" };
+        }
         case "set-session-budget": {
             const limits = action.maxAiCredits == null ? null : { maxAiCredits: action.maxAiCredits };
-            // SDK protocol 4 takes the limits under execution and rejects the flat field.
-            await workflowRPC("session.options.update",
-                workflowRuntime === 4 ? { execution: { limits } } : { sessionLimits: limits }, context);
+            // The runtime takes the limits under execution and reports them in the flat field.
+            await workflowRPC("session.options.update", { execution: { limits } }, context);
             if (!operationAuthorityCurrent(context)) return { state: "indeterminate" };
             const metadata = await workflowRead("session.metadata.snapshot", {}, context);
             return Object.hasOwn(metadata, "sessionLimits")
@@ -2757,7 +2795,7 @@ if (validSessionId && socketPath) {
         // plus no waiting schedule and an empty message queue. An MCP reload asks
         // it too: restarting the servers would cut off a running turn's MCP calls.
         const parkCheck = kind === "session-park-check";
-        const needsIdle = queuedCommands.has(kind) || parkCheck;
+        const needsIdle = idleKinds.has(kind);
         const valid = request.schemaVersion === 1 && validWorkflowAction(action, kind)
             && workflow.capabilities.includes(kind)
             && ((kind !== "session-send" && kind !== "session-queue-send-now") || workflow.sendReady)
@@ -2781,19 +2819,19 @@ if (validSessionId && socketPath) {
             const preparingKey = operationExecutionKey(context.conversationEpoch, context.operationId);
             activeOperationKeys.add(preparingKey);
             let ready = false;
-            let processing, activity;
+            let processing, activity, scheduled, queue;
+            // A read that gave no list counts as null, so it never reads as empty.
+            const count = (list) => Array.isArray(list) ? list.length : null;
             try {
-                const scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
+                scheduled = parkCheck ? await workflowRead("session.schedule.list", {}, context) : null;
                 processing = await workflowRead("session.metadata.isProcessing", {}, context);
                 activity = await workflowRead("session.metadata.activity", {}, context);
                 // The published list leaves out what it can't show, so read the queue itself.
-                const queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
+                queue = parkCheck ? await workflowRead("session.queue.pendingItems", {}, context) : null;
                 await recoverQuestionsBounded();
                 ready = processing?.processing === false && activity?.hasActiveWork === false
-                    && (!parkCheck || (Array.isArray(scheduled?.entries) && scheduled.entries.length === 0
-                        && Array.isArray(queue?.items) && queue.items.length === 0
-                        && Array.isArray(queue.steeringMessages) && queue.steeringMessages.length === 0
-                        && queue.inFlightSteeringCount === 0));
+                    && (!parkCheck || (count(scheduled?.entries) === 0 && count(queue?.items) === 0
+                        && count(queue?.steeringMessages) === 0 && queue.inFlightSteeringCount === 0));
             } catch (error) {
                 console.error("[copilot-projects] idle preflight failed:", error);
             } finally {
@@ -2804,12 +2842,18 @@ if (validSessionId && socketPath) {
                     // A turn that came and went during the reads may have left work behind.
                     || (parkCheck && (pendingMessages.length !== 0
                         || runtimeActivityRevision !== activityRevision))) {
-                // Copilot's answers to the two reads above, null when one gave no boolean.
-                // The line's plain `processing` is the tracker's reading from before them.
+                // Copilot's answers to `isProcessing` and `activity` above, null when one gave no boolean.
+                // The line's plain `processing` is the tracker's own reading when the line is written.
                 logRefusal(context, {
                     freshProcessing: typeof processing?.processing === "boolean" ? processing.processing : null,
                     freshActiveWork: typeof activity?.hasActiveWork === "boolean" ? activity.hasActiveWork : null,
                     sendStarted: nativeSendRevision !== sendRevision,
+                    ...(parkCheck && {
+                        scheduleEntries: count(scheduled?.entries), queueItems: count(queue?.items),
+                        steeringMessages: count(queue?.steeringMessages),
+                        inFlightSteeringCount: queue?.inFlightSteeringCount ?? null,
+                        activityMoved: runtimeActivityRevision !== activityRevision,
+                    }),
                 });
                 publishRejectedPreflight(context, "target-unavailable", path, encoded);
                 return;
@@ -2894,6 +2938,9 @@ if (validSessionId && socketPath) {
             workflowLiveTurnId = event.id;
             liveMessageStreams.clear();
             refreshPendingMessages();
+        } else if (root && event.type === "user.message" && isRemoteCommandMessage(event)) {
+            // A typed request's turn ends at a remote command, so its reply is not that turn's.
+            workflowLiveTurnId = null;
         }
         if (root && event.type === "tool.execution_complete"
                 && askUserAnswer(event.data) !== null) {
@@ -2905,19 +2952,27 @@ if (validSessionId && socketPath) {
         if (root && ["assistant.message_delta", "assistant.message"].includes(event.type)
                 && typeof event.data.messageId === "string") {
             const id = boundedMetadataText(event.data.messageId);
-            const turnId = workflowLiveTurnId || pendingTranscriptTurn?.id;
+            // The open turn is this request's own once the transcript has read the
+            // request's start. With no journal it reads live events at once. While a
+            // journal is lost it reads no start from before the loss, so text that
+            // arrives then is shown in the open turn. Text kept before the loss is
+            // shown only with its message's next piece.
+            const startRead = liveRequestStartId === null || !durableTranscriptAuthoritative;
+            const turnId = workflowLiveTurnId || (startRead ? pendingTranscriptTurn?.id : null);
+            // Text that has no turn yet is kept, unshown, so that a message still
+            // streaming when its turn is known is shown whole, with its next piece.
+            const previous = liveMessageStreams.get(id);
+            const content = event.type === "assistant.message"
+                ? event.data.content
+                : (previous?.content || "") + (event.data.deltaContent || "");
+            liveMessageStreams.set(id, {
+                id, turnId, content: boundedText(content),
+                timestamp: normalizedTimestamp(event.timestamp),
+            });
+            while (liveMessageStreams.size > 8) {
+                liveMessageStreams.delete(liveMessageStreams.keys().next().value);
+            }
             if (turnId) {
-                const previous = liveMessageStreams.get(id);
-                const content = event.type === "assistant.message"
-                    ? event.data.content
-                    : (previous?.content || "") + (event.data.deltaContent || "");
-                liveMessageStreams.set(id, {
-                    id, turnId, content: boundedText(content),
-                    timestamp: normalizedTimestamp(event.timestamp),
-                });
-                while (liveMessageStreams.size > 8) {
-                    liveMessageStreams.delete(liveMessageStreams.keys().next().value);
-                }
                 if (event.type === "assistant.message_delta") {
                     if (!transcriptDeltaPublishTimer) {
                         transcriptDeltaPublishTimer = setTimeout(() => {
@@ -3012,6 +3067,7 @@ if (validSessionId && socketPath) {
             // extension from an older build that cannot validate prompts.
             pendingPermissionRequestIds: [...pendingPermissionRequests],
             ...(currentModel ? { model: currentModel } : {}),
+            ...(currentMode && !terminalDisconnectError ? { mode: currentMode } : {}),
             ...(availableModels && !restartRequested ? { availableModels } : {}),
             copilotSessionId,
             conversationEpoch,
@@ -3042,9 +3098,33 @@ if (validSessionId && socketPath) {
         return typeof value === "string" ? Buffer.byteLength(value) : Infinity;
     }
 
-    // Build a bounded, verbatim question record or return null to reject remote
-    // exposure entirely — never truncating a selectable choice, so the terminal
-    // fallback stays exact.
+    // A question's text over its limit is listed with the end of it, under a
+    // first line that says its start is left out. The end, because the form
+    // this was seen with asked its question below a draft, 17,560 bytes in
+    // all: dropped for its text, it had no card and no notification, and its
+    // session did not show as waiting. The cut is never inside a character,
+    // and is at the start of a line where one starts near it.
+    const QUESTION_START_LEFT_OUT =
+        "(The start of this message is left out here. See the session for all of it.)\n\n";
+    const QUESTION_LINE_START_WITHIN_BYTES = 1_024;
+
+    function questionTextWithinLimit(text, maximumBytes) {
+        const bytes = Buffer.from(text);
+        if (bytes.length <= maximumBytes) return text;
+        let start = bytes.length - maximumBytes + Buffer.byteLength(QUESTION_START_LEFT_OUT);
+        // A byte 10xxxxxx continues a character.
+        while ((bytes[start] & 0xC0) === 0x80) start += 1;
+        // From the byte before the cut, so that a cut where a line starts stays there.
+        const lineEnd = bytes.indexOf(0x0A, start - 1);
+        if (lineEnd !== -1 && lineEnd - start < QUESTION_LINE_START_WITHIN_BYTES) {
+            start = lineEnd + 1;
+        }
+        return QUESTION_START_LEFT_OUT + bytes.toString("utf8", start);
+    }
+
+    // Build a bounded question record, or return null to reject remote exposure
+    // entirely. Only the question's text is ever shortened, never a selectable
+    // choice, so the terminal fallback and an answer stay exact.
     function userInputEntry(event) {
         const data = event?.data;
         if (!data || typeof data !== "object") return null;
@@ -3052,10 +3132,9 @@ if (validSessionId && socketPath) {
         if (typeof requestId !== "string" || !requestId
                 || requestId.length > 200) return null;
         if (requestId.startsWith(DURABLE_ASK_USER_PREFIX)) return null;
-        const question = data.question;
-        if (typeof question !== "string") return null;
+        if (typeof data.question !== "string") return null;
+        const question = questionTextWithinLimit(data.question, MAX_USER_INPUT_QUESTION_BYTES);
         let totalBytes = userInputByteLength(question);
-        if (totalBytes > MAX_USER_INPUT_QUESTION_BYTES) return null;
         const choices = [];
         if (data.choices != null) {
             if (!Array.isArray(data.choices)) return null;
@@ -3167,9 +3246,8 @@ if (validSessionId && socketPath) {
         if (typeof requestId !== "string" || !requestId
                 || requestId.length > 200) return null;
         if (requestId.startsWith(DURABLE_ASK_USER_PREFIX)) return null;
-        const message = data.message;
-        if (typeof message !== "string") return null;
-        if (userInputByteLength(message) > MAX_ELICITATION_MESSAGE_BYTES) return null;
+        if (typeof data.message !== "string") return null;
+        const message = questionTextWithinLimit(data.message, MAX_ELICITATION_MESSAGE_BYTES);
         const mode = typeof data.mode === "string" ? data.mode : null;
         if (mode === "terminal-default") return null;
         let url = null;
@@ -3215,6 +3293,9 @@ if (validSessionId && socketPath) {
             schema,
             elicitationSource: typeof data.elicitationSource === "string"
                 ? boundedMetadataText(data.elicitationSource)
+                : null,
+            toolCallId: typeof data.toolCallId === "string"
+                ? boundedMetadataText(data.toolCallId)
                 : null,
             requestedAt: normalizedTimestamp(event.timestamp),
             agentId,
@@ -3514,8 +3595,6 @@ if (validSessionId && socketPath) {
         const message = durableAskUserMessage(event);
         const toolCallId = event.data?.toolCallId;
         if (message === null
-                || userInputByteLength(message)
-                    > MAX_ELICITATION_MESSAGE_BYTES
                 || typeof toolCallId !== "string" || !toolCallId
                 || toolCallId.length > 200
                 || recoveredQuestionToolCallIds.has(toolCallId)) {
@@ -3525,10 +3604,13 @@ if (validSessionId && socketPath) {
         if (lastLiveQuestionAt && requestedAt <= lastLiveQuestionAt) {
             return null;
         }
-        const schema = durableAskUserBooleanSchema(event);
+        const listed = questionTextWithinLimit(message, MAX_ELICITATION_MESSAGE_BYTES);
+        // The app sends the terminal's default only while the terminal shows
+        // the listed message, and it never shows a shortened one's first line.
+        const schema = listed === message ? durableAskUserBooleanSchema(event) : null;
         return {
             requestId: DURABLE_ASK_USER_PREFIX + toolCallId,
-            message,
+            message: listed,
             mode: schema ? "terminal-default" : "terminal",
             ...(schema ? { schema } : {}),
             elicitationSource: "durable-ask-user",
@@ -4401,6 +4483,8 @@ if (validSessionId && socketPath) {
         if (typeof id !== "string" || id.length === 0) return true;
         if (transcriptEventIds.has(id)) return false;
         transcriptEventIds.add(id);
+        // Read once is read for good, whatever a replaced journal forgets.
+        if (id === liveRequestStartId) liveRequestStartId = null;
         while (transcriptEventIds.size > MAX_TRANSCRIPT_EVENT_IDS) {
             transcriptEventIds.delete(transcriptEventIds.values().next().value);
         }
@@ -4409,6 +4493,9 @@ if (validSessionId && socketPath) {
 
     function clearTranscriptEventIds() {
         transcriptEventIds.clear();
+        // A start that is still unread may never be read again, and waiting for
+        // it would withhold live text for the rest of that request.
+        liveRequestStartId = null;
     }
 
     function transcriptErrorFromEvent(event) {
@@ -4466,7 +4553,13 @@ if (validSessionId && socketPath) {
                 while (liveRequestOpeners.size > MAX_LIVE_ERROR_SCOPES) {
                     liveRequestOpeners.delete(liveRequestOpeners.values().next().value);
                 }
+                liveRequestStartId = event.id;
+            } else if (isRemoteCommandMessage(event)
+                    && typeof event.id === "string" && event.id.length > 0) {
+                liveRequestStartId = event.id;
             }
+            // The journal can be read before the live event arrives.
+            if (transcriptEventIds.has(liveRequestStartId)) liveRequestStartId = null;
             liveRequestOpen = true;
         } else if (event.type === "session.idle" || event.type === "session.shutdown") {
             liveRequestOpen = false;
@@ -4862,9 +4955,9 @@ if (validSessionId && socketPath) {
         }
     }
 
-    async function sdkHistoryWithTimeout() {
+    async function sdkHistoryWithTimeout(read = () => session.getEvents()) {
         let timeout;
-        const historyPromise = Promise.resolve().then(() => session.getEvents());
+        const historyPromise = Promise.resolve().then(read);
         historyPromise.catch(() => {});
         try {
             return await Promise.race([
@@ -4879,6 +4972,30 @@ if (validSessionId && socketPath) {
         } finally {
             clearTimeout(timeout);
         }
+    }
+
+    // With a journal on disk the transcript is read from the journal, and the
+    // history adds only what Copilot has not written there yet: the end of its
+    // log. This reads the newest page of that log. The page is that end when
+    // the log begins on it, or when it holds a root turn start or an event
+    // that ended the root's turn: no reader of the history's end looks behind
+    // those for the open turn, the idle time or an unwritten resume, and older
+    // model and permission events are in the journal once Copilot has written
+    // them. For any other answer, and where Copilot offers no such read, it
+    // answers null.
+    async function sdkHistoryTail() {
+        let result;
+        try {
+            result = await session.connection.sendRequest("session.eventLog.read", {
+                sessionId: copilotSessionId, types: HISTORY_TAIL_EVENT_TYPES,
+                direction: "backward", max: HISTORY_TAIL_PAGE_SIZE,
+            });
+        } catch {}
+        const events = result?.events;
+        return Array.isArray(events) && (result.hasMore === false || events.some((event) =>
+                (event?.type === "assistant.turn_start" && !event.agentId)
+                || isInterruptingLifecycleBoundary(event)))
+            ? events : null;
     }
 
     function durableEventsPath() {
@@ -5207,8 +5324,22 @@ if (validSessionId && socketPath) {
             ? reconcileDurableHistory()
             : null;
         let historyLoaded = false;
+        let unappliedModelEvents = [];
         try {
-            history = await sdkHistoryWithTimeout();
+            // With a journal the history's end is enough. All of it is read
+            // where the newest page is not that end, and where the journal
+            // was lost meanwhile: the transcript is then rebuilt from it below.
+            let tail = null;
+            try {
+                if (durableTranscriptAuthoritative) {
+                    tail = await sdkHistoryWithTimeout(sdkHistoryTail);
+                }
+            } catch (error) {
+                if (durableTranscriptAuthoritative) throw error;
+            }
+            if (stale()) return;
+            history = tail !== null && durableTranscriptAuthoritative
+                ? tail : await sdkHistoryWithTimeout();
             if (stale()) return;
             if (durableTranscriptAuthoritative) {
                 for (const event of history) {
@@ -5218,9 +5349,9 @@ if (validSessionId && socketPath) {
                     }
                     try {
                         applyPermissionEvent(event, false);
-                        applyModelFromEvent(event);
                     } catch {}
                 }
+                unappliedModelEvents = history;
                 for (const event of trailingRootLifecycleEvents(history)) {
                     stagePendingDurableLifecycleEvent(event);
                 }
@@ -5284,6 +5415,13 @@ if (validSessionId && socketPath) {
             } catch {}
             if (stale()) return;
         }
+        // The journal's replay applies its own, older model events as it reads
+        // them, so the history's go after the journal's first read.
+        for (const event of unappliedModelEvents) {
+            try {
+                applyModelFromEvent(event);
+            } catch {}
+        }
         transcriptInitialized = true;
         for (const event of queuedTranscriptEvents) {
             // These were delivered live while history loaded, and history can
@@ -5343,6 +5481,7 @@ if (validSessionId && socketPath) {
         runtimeActivityUnsupported = false;
         runtimeMetadataSeq = 0;
         lastSettledMetadataSeq = 0;
+        modeEventMetadataSeq = 0;
         runtimeMetadataError = null;
         workflowRefreshNeedsRetry = false;
         runtimeActivity = null;
@@ -5367,6 +5506,7 @@ if (validSessionId && socketPath) {
         // the new conversation's first idle look like no idle at all.
 
         currentModel = null;
+        currentMode = null;
         availableModels = null;
         schedules = [];
         lastLiveQuestionAt = null;
@@ -5689,6 +5829,7 @@ if (validSessionId && socketPath) {
     session.on("assistant.turn_start", (event) => {
         if (event.agentId) {
             sessionIdleAtMilliseconds = null;
+            subagentsBetweenTurns.delete(event.agentId);
             if (!activeSubagents.has(event.agentId)) {
                 activeSubagents.set(event.agentId, {
                     id: event.agentId,
@@ -5714,6 +5855,10 @@ if (validSessionId && socketPath) {
         publish();
         if (needsRefresh) refreshRuntimeActivity(true);
         processCloseSessionRequest();
+    });
+
+    session.on("assistant.turn_end", (event) => {
+        if (activeSubagents.has(event.agentId)) subagentsBetweenTurns.set(event.agentId, event);
     });
 
     session.on("assistant.intent", (event) => {
@@ -5812,6 +5957,19 @@ if (validSessionId && socketPath) {
     session.on("session.resume", handleSessionLifecycleEvent);
     session.on("session.model_change", applyModelFromEvent);
 
+    // Read from Copilot's metadata at each poll, and from its own event at once.
+    // The mode of a read sent before the event is not applied.
+    function applyMode(mode) {
+        if (typeof mode !== "string" || mode === currentMode) return;
+        currentMode = mode;
+        publish();
+    }
+    session.on("session.mode_changed", (event) => {
+        if (event.agentId) return;
+        modeEventMetadataSeq = runtimeMetadataSeq;
+        applyMode(event.data?.newMode);
+    });
+
     session.on("subagent.started", (event) => {
         sessionIdleAtMilliseconds = null;
         const id = event.agentId || event.data.toolCallId;
@@ -5841,6 +5999,40 @@ if (validSessionId && socketPath) {
     };
     session.on("subagent.completed", finishSubagent);
     session.on("subagent.failed", finishSubagent);
+
+    // A multi-turn agent reports subagent.completed once, when its first run
+    // goes idle. A message can wake it for more turns, and no event reliably
+    // says when those stop: the task list does. On Nov 20 and 23 that left 20
+    // woken agents listed until the root's next session.idle, one for three days.
+    // The list carries every agent's prompt and result, so it is read only
+    // while a listed agent is between turns.
+    async function dropStoppedSubagents() {
+        for (const id of subagentsBetweenTurns.keys()) {
+            if (!activeSubagents.has(id)) subagentsBetweenTurns.delete(id);
+        }
+        const generation = conversationGeneration;
+        if (subagentsBetweenTurns.size === 0 || subagentTasksReadGeneration === generation) return;
+        subagentTasksReadGeneration = generation;
+        const asked = new Map(subagentsBetweenTurns);
+        try {
+            const { tasks } = await session.connection.sendRequest(
+                "session.tasks.list", { sessionId: copilotSessionId }
+            );
+            const status = new Map(tasks.map((task) => [task.id, task.status]));
+            let dropped = false;
+            for (const [id, turnEnd] of asked) {
+                // An answer may be older than a turn that started or ended during the read.
+                if (status.get(id) === "running" || subagentsBetweenTurns.get(id) !== turnEnd) continue;
+                subagentsBetweenTurns.delete(id);
+                // An agent outside this session's task tree is not in the list: it stays.
+                if (status.has(id) && activeSubagents.delete(id)) dropped = true;
+            }
+            if (dropped && !shuttingDown) publish();
+        } catch {
+        } finally {
+            if (subagentTasksReadGeneration === generation) subagentTasksReadGeneration = null;
+        }
+    }
 
     // Clear stale answer state before any new question can be published, and
     // establish the watcher before exposing questions so the first host answer
@@ -6040,6 +6232,7 @@ if (validSessionId && socketPath) {
         const questionRecovery = recoverQuestionsBounded();
         refreshRuntimeActivity(false, { heartbeat: true });
         refreshSchedules();
+        dropStoppedSubagents();
         refreshModels();
         refreshWorkflow();
         processUserInputResponse();
@@ -6047,11 +6240,11 @@ if (validSessionId && socketPath) {
         processSetModelRequest();
         processCloseSessionRequest();
         // Replay receipts immediately, but let recovery settle before a new restart,
-        // MCP reload or tracker reload.
-        for (const kind of workflowKinds) processWorkflowAction(kind, !queuedCommands.has(kind));
+        // MCP reload, park check or tracker reload.
+        for (const kind of workflowKinds) processWorkflowAction(kind, !idleKinds.has(kind));
         questionRecovery.then(() => {
             if (shuttingDown || generation !== conversationGeneration) return;
-            for (const kind of queuedCommands.keys()) processWorkflowAction(kind);
+            for (const kind of idleKinds) processWorkflowAction(kind);
             reloadNewerTracker();
         });
         scheduleDurableReconcile(0);

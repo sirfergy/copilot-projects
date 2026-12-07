@@ -13,7 +13,7 @@ public struct TranscriptSnapshot: Codable, Equatable, Sendable {
     /// How many turns exist in the full transcript when `turns` carries only a
     /// window of it. Absent (`nil`) means `turns` *is* the whole transcript —
     /// the exact legacy response shape, which clients that never send a window
-    /// request (iOS, older web clients) keep receiving. Optional with a `nil`
+    /// request keep receiving. Optional with a `nil`
     /// default so every existing constructor and decoder keeps working, and so
     /// encoding omits the key entirely rather than emitting `null`.
     public let totalTurns: Int?
@@ -232,11 +232,12 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
     public let assistantMessages: [TranscriptAssistantMessage]
     public let tools: [TranscriptTool]
     public let isAborted: Bool
-    /// Inline Kitty images the host associated with this turn (the currently
-    /// retained captures whose display time fell within this turn). Absent in
-    /// the CLI-written snapshot and populated only by the host before serving
-    /// remote clients; optional so older clients (and the CLI writer) ignore it.
-    public let images: [TranscriptImageRef]?
+    /// The images the host associated with this turn: the ones it could read
+    /// from the session's event log for the turn's prompt and its tools, or,
+    /// when it could read none, the currently retained Kitty captures whose
+    /// display time fell within this turn. Absent in the CLI-written snapshot
+    /// and populated only by the host.
+    public private(set) var images: [TranscriptImageRef]?
     /// Why the request failed, when it ended in a request-level
     /// `session.error` the agent did not recover from. Absent for successful,
     /// stopped, and in-progress turns, and from older trackers.
@@ -267,6 +268,12 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         self.images = images
         self.error = error
         self.reasoningSteps = reasoningSteps
+    }
+
+    public func withImages(_ images: [TranscriptImageRef]?) -> TranscriptTurn {
+        var turn = self
+        turn.images = images
+        return turn
     }
 
     public var nonEmptyReasoningSteps: [String] {
@@ -327,22 +334,20 @@ public struct TranscriptTurn: Codable, Equatable, Sendable, Identifiable {
         return base
     }
     /// Assistant messages and inline images interleaved in chronological
-    /// order. Images with a known `displayedAt` precede any assistant message
-    /// whose `timestamp` is strictly later (`displayedAt < message.timestamp`),
-    /// so a user prompt attachment appears before the first reply while a
-    /// tool image emitted during the same second as its triggering message
-    /// appears after that message and before later replies. Images without a
-    /// `displayedAt` (e.g. from an older host) stay at the end in their
-    /// original order.
-    public func timelineItems(
-        includingBlankAssistantMessages: Bool = false
-    ) -> [TranscriptTurnTimelineItem] {
-        let messages = includingBlankAssistantMessages
-            ? assistantMessages
-            : assistantMessages.filter {
-                !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
-        guard let images, !images.isEmpty else {
+    /// order. A blank message is not part of it, nor is an image that belongs
+    /// under the prompt or under a tool row. Images with a known `displayedAt`
+    /// precede any assistant message whose `timestamp` is strictly later
+    /// (`displayedAt < message.timestamp`), so an image the terminal drew with
+    /// the prompt appears before the first reply while one it drew during the
+    /// same second as its triggering message appears after that message and
+    /// before later replies. Images without a `displayedAt` (e.g. from an older
+    /// host) stay at the end in their original order.
+    public func timelineItems() -> [TranscriptTurnTimelineItem] {
+        let messages = assistantMessages.filter {
+            !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard let images = images?.filter({ $0.toolCallId == nil && $0.isPromptAttachment != true }),
+              !images.isEmpty else {
             return messages.map(TranscriptTurnTimelineItem.assistant)
         }
         let datedImages = images.filter { $0.displayedAt != nil }
@@ -411,12 +416,15 @@ public struct TranscriptTurnError: Codable, Equatable, Sendable {
     }
 }
 
-/// A reference to one currently-retained inline Kitty image, as associated with
-/// a transcript turn. Carries the exact `(imageId, contentVersion)` needed to
-/// fetch the bytes via `RemoteTerminalImageContract.path`
+/// A reference to one image associated with a transcript turn: a currently
+/// retained inline Kitty image, or an image the session's event log holds for
+/// the turn's prompt or for one of its tools. Carries the exact
+/// `(imageId, contentVersion)` needed to fetch the bytes, a PNG or a JPEG, via
+/// `RemoteTerminalImageContract.path`
 /// (`/terminal-image?s=&i=&v=`). `contentVersionText` is the decimal string form
 /// of `contentVersion` for JavaScript clients, which cannot represent the full
-/// `UInt64` range exactly (it carries a random 32-bit epoch in its high bits);
+/// `UInt64` range exactly (a capture's carries a random 32-bit epoch in its
+/// high bits, and an event-log image's is a 64-bit hash);
 /// mirrors `RemoteTerminalImagePlacement`'s own JS-safe version handling.
 public struct TranscriptImageRef: Codable, Equatable, Sendable {
     public let imageId: UInt32
@@ -426,6 +434,10 @@ public struct TranscriptImageRef: Codable, Equatable, Sendable {
     public let afterAssistantMessageId: String?
     public let pixelWidth: Int?
     public let pixelHeight: Int?
+    /// Set on an image a tool returned: the id of the tool row it belongs under.
+    public let toolCallId: String?
+    /// True on an image attached to the turn's prompt: it belongs under the prompt.
+    public let isPromptAttachment: Bool?
 
     public init(
         imageId: UInt32,
@@ -433,7 +445,9 @@ public struct TranscriptImageRef: Codable, Equatable, Sendable {
         displayedAt: Date? = nil,
         afterAssistantMessageId: String? = nil,
         pixelWidth: Int? = nil,
-        pixelHeight: Int? = nil
+        pixelHeight: Int? = nil,
+        toolCallId: String? = nil,
+        isPromptAttachment: Bool? = nil
     ) {
         self.imageId = imageId
         self.contentVersion = contentVersion
@@ -442,6 +456,8 @@ public struct TranscriptImageRef: Codable, Equatable, Sendable {
         self.afterAssistantMessageId = afterAssistantMessageId
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.toolCallId = toolCallId
+        self.isPromptAttachment = isPromptAttachment
     }
 }
 

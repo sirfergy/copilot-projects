@@ -39,6 +39,10 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
     public let kind: RemoteSessionKind?
     public let initialPrompt: String?
     public let hostId: String?
+    /// The name of the host's prompt template that `initialPrompt` follows, which
+    /// needs one, and whether Copilot starts in autopilot.
+    public let promptTemplate: String?
+    public let autopilot: Bool?
 
     public init(
         requestId: UUID,
@@ -46,7 +50,9 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
         pullRequestURL: String? = nil,
         kind: RemoteSessionKind? = nil,
         initialPrompt: String? = nil,
-        hostId: String? = nil
+        hostId: String? = nil,
+        promptTemplate: String? = nil,
+        autopilot: Bool? = nil
     ) {
         self.requestId = requestId
         self.projectId = projectId
@@ -54,10 +60,12 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
         self.kind = kind
         self.initialPrompt = initialPrompt
         self.hostId = hostId
+        self.promptTemplate = promptTemplate
+        self.autopilot = autopilot
     }
 }
 
-/// A validated GitHub pull request used by the desktop and native iOS launch
+/// A validated GitHub pull request used by the desktop and remote-client launch
 /// affordances. The normalized URL is reconstructed from bounded path
 /// components so pasted query strings, fragments, or sub-pages never reach the
 /// agent prompt.

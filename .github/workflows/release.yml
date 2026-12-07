@@ -64,6 +64,14 @@ jobs:
               exit 1
             fi
             if ! is_pull_request_merge_to_main "$GITHUB_SHA" <<< "$triggering_pull_requests"; then
+              # On 2026-12-02 GitHub named no pull request for a squash merge, and its release
+              # was skipped by a green run that nobody looked at.
+              if is_merge_missing_its_pull_request "$GITHUB_SHA" "$(git log -1 --format=%s "$GITHUB_SHA")" \
+                <<< "$triggering_pull_requests"; then
+                echo "GitHub named no merged pull request for $GITHUB_SHA, whose subject names a pull request, so nothing was released." >&2
+                echo "Run this job again when no Release run is running or waiting: a later run releases this commit too. If it fails again once GitHub answers normally, the commit was not made by a pull request's merge." >&2
+                exit 1
+              fi
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               echo "Skipped: $GITHUB_SHA was not created by a PR merge to main." \
                 >> "$GITHUB_STEP_SUMMARY"
@@ -172,7 +180,10 @@ jobs:
   release:
     needs: validate
     if: needs.validate.outputs.should_release == 'true'
-    runs-on: [self-hosted, macOS, ARM64]
+    # Its own runner, so the build does not wait behind CI. That runner is registered without
+    # the macOS and ARM64 labels to keep test jobs off it: two test runs on one Mac share the
+    # test host's UserDefaults and fail.
+    runs-on: [self-hosted, release]
     # Build (~10m) plus up to NOTARY_WAIT_MINUTES (40m) for each of two notary submissions.
     timeout-minutes: 100
     environment: release

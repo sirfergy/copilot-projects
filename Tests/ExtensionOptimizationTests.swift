@@ -1064,7 +1064,7 @@ extension ExtensionOptimizationTests {
             async sendRequest(method) {
                 switch (method) {
                 case "status.get":
-                    return { protocolVersion: 3, version: "1.0.107" };
+                    return { protocolVersion: 4, version: "1.0.113" };
                 case "session.metadata.snapshot":
                 case "session.metadata.get":
                     return {
