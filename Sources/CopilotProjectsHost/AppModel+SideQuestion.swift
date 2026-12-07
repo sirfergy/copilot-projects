@@ -27,9 +27,12 @@ extension AppModel {
     ///
     /// `asked` is a remote client's own operation for the question: its id, and the conversation of the
     /// session as the client showed it. The tracker keeps what became of an operation it took up under
-    /// its id, so the same operation asked again is not handed over again: it waits with the first while
-    /// that is being answered, and reads its outcome afterwards. Without one the question is a new
-    /// operation in the conversation the session is in.
+    /// its id, so the same operation asked again with the same question is not handed over again: it
+    /// waits with the first while that is being answered, and reads its outcome afterwards. The session's
+    /// state is looked at before the operation, and the answer file holds the session's last answer only.
+    /// So an answered operation asked again is refused once the session is parked, its tracker is not
+    /// ready, it has left the conversation, or a later side question to it has been answered. Without
+    /// `asked` the question is a new operation in the conversation the session is in.
     func askSessionCommand(
         _ request: ControlRequest, operation asked: CLIOperationRequest? = nil,
         pollInterval: Duration = .milliseconds(500),
@@ -91,8 +94,7 @@ extension AppModel {
         // A client's question names the conversation its row showed, which the session may have left.
         if asked != nil, handed == .epochMismatch {
             return .failure(
-                "the session is no longer in the conversation the question names, so nothing was asked",
-                code: "conversation-changed")
+                "the session is no longer in the conversation the question names", code: "conversation-changed")
         }
         guard handed == .accepted else {
             return .failure(

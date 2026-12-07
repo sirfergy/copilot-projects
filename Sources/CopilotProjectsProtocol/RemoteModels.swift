@@ -444,10 +444,10 @@ public enum RemoteSideQuestionContract {
 public enum RemoteSideQuestionResult: Equatable, Sendable {
     /// What Copilot said.
     case answered(String)
-    /// Copilot was not asked, or did not answer. `code` is the `ask-session` command's, by which
-    /// a client tells one refusal from another, and `conversation-changed` for a session that has
-    /// left the conversation the question names. `reason` is written for someone at the Mac's
-    /// command line, and can name a command a remote client does not have.
+    /// No answer is returned: Copilot was not asked, did not answer, or answered and its answer
+    /// can no longer be read. `code` is the `ask-session` command's, and `conversation-changed`
+    /// for a session that has left the conversation the question names. `reason` is written for
+    /// someone at the Mac's command line, and can name a command a remote client does not have.
     case refused(code: String, reason: String)
 }
 

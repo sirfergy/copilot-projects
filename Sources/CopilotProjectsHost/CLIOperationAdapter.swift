@@ -270,7 +270,9 @@ struct CLIOperationAdapter {
 
     /// Hands the tracker a request that only the host makes: the park check or the
     /// MCP reload, which carry nothing, or a side question, which carries its
-    /// `prompt`. The tracker must offer `kind`.
+    /// `prompt`. The tracker must offer `kind`. A question is part of what tells a
+    /// request asked again from another: an operation that comes again with another
+    /// question is not the request it was.
     func submitHostRequest(
         sessionId: String,
         kind: CLISDKOperationKind,
@@ -287,7 +289,7 @@ struct CLIOperationAdapter {
         action["prompt"] = prompt
         return submit(
             sessionId: sessionId, kind: kind, operation: operation,
-            fingerprintPayload: [kind.rawValue], handoffSuffix: "\(kind.rawValue).json",
+            fingerprintPayload: [kind.rawValue, prompt].compactMap { $0 }, handoffSuffix: "\(kind.rawValue).json",
             now: { Date() },
             validate: { $0.workflow?.capabilities.contains(kind.rawValue) == true && validate($0) },
             makeHandoff: {

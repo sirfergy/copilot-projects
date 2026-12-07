@@ -100,10 +100,15 @@ public protocol SessionHost: AnyObject, Sendable {
     /// Has the session's Copilot answer `question` as `ask-session` does, with the same rules:
     /// from the conversation, which is left as it was, and never as a prompt. `operation` is
     /// the client's own id for this question, which it makes anew for each one, and the
-    /// conversation epoch of the session as the client showed it. Copilot is asked once for an
-    /// operation: asked again, it waits for that answer or reads the one already given, so a
-    /// client whose request ended before the answer came asks again to read it. Returns once
-    /// Copilot has answered, which can take more than two minutes.
+    /// conversation epoch of the session as the client showed it. While the session's tracker
+    /// holds what became of an operation, asking it again with the same question does not put
+    /// it to Copilot again: it waits for that answer, or reads the one already given. So a
+    /// client whose request ended before the answer came asks again to read it. The answer is
+    /// read only while the session is not parked, its tracker is ready, it is in the same
+    /// conversation, and no later side question to it has been answered: otherwise asking
+    /// again is refused, and the question needs a new operation. An operation asked again
+    /// with another question is refused. Returns once Copilot has answered, which can take
+    /// more than two minutes.
     func askSideQuestion(
         sessionId: String, question: String, operation: CLIOperationRequest
     ) async -> RemoteSideQuestionResult
