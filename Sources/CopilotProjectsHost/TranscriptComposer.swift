@@ -146,24 +146,28 @@ struct TranscriptPromptComposerView: View {
         }
     }
 
+    /// A chip sends its prompt. `editing`, which is Option held at the click or the chip's "Edit Before
+    /// Sending" action, puts it in the field instead, focused and unsent. Only over an empty draft either
+    /// way, so no text is replaced.
+    func chooseQuickReply(_ item: QuickReplyItem, editing: Bool) {
+        guard Self.canShowQuickReplies(
+            showQuickReplyChips: showQuickReplyChips, composer: composer, workflow: liveWorkflow,
+            operation: liveOperation, now: Date()
+        ) else { return }
+        composer.prompt = item.prompt
+        if editing { promptFocused = true } else { submitPrompt() }
+    }
+
     @ViewBuilder
     private func quickReplyStrip(replies: [QuickReplyItem]) -> some View {
         QuickReplyFlowLayout {
             ForEach(replies) { item in
-                Button(item.label) {
-                    guard Self.canShowQuickReplies(
-                        showQuickReplyChips: showQuickReplyChips,
-                        composer: composer,
-                        workflow: liveWorkflow,
-                        operation: liveOperation,
-                        now: Date()
-                    ) else { return }
-                    composer.prompt = item.prompt
-                    submitPrompt()
-                }
+                Button(item.label) { chooseQuickReply(item, editing: NSEvent.modifierFlags.contains(.option)) }
                 .lineLimit(1)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("Option-click to edit before sending")
+                .accessibilityAction(named: "Edit Before Sending") { chooseQuickReply(item, editing: true) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

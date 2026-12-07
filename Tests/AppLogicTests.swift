@@ -16430,6 +16430,56 @@ final class AppLogicTests: XCTestCase {
     }
 
     @MainActor
+    func testAChipSendsItsPromptOrWithOptionHeldPutsItInTheFieldAndDoesNeitherOverADraft() async {
+        let key = TranscriptPromptComposerView.showQuickReplyChipsKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        let workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: ["session-send"],
+            sendReady: true
+        )
+        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
+        let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
+        var sent: [RemoteSessionAction] = []
+        let taken = expectation(description: "the session takes the reply")
+        taken.assertForOverFulfill = false
+        let view = TranscriptPromptComposerView(
+            composer: composer, workflow: workflow, operation: operation,
+            workflowProvider: nil, operationProvider: nil,
+            onAction: { action in
+                sent.append(action)
+                taken.fulfill()
+                return RemoteWorkflowActionResult(state: .applied)
+            },
+            onPreview: { _ in }
+        )
+        let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
+
+        // Option held at the click: the prompt is in the field to be edited, and nothing is sent.
+        view.chooseQuickReply(reply, editing: true)
+        XCTAssertEqual(composer.prompt, "Please continue.")
+        // A send is a task of the main actor started before this one, so it would have run by now.
+        await Task { @MainActor in }.value
+        XCTAssertTrue(sent.isEmpty)
+
+        // Over that draft a chip does nothing, held or not, so no text is replaced.
+        let other = QuickReplyItem(label: "Stop", prompt: "Stop here.")
+        view.chooseQuickReply(other, editing: true)
+        view.chooseQuickReply(other, editing: false)
+        await Task { @MainActor in }.value
+        XCTAssertEqual(composer.prompt, "Please continue.")
+        XCTAssertTrue(sent.isEmpty)
+
+        // Not held, over an empty field: it is sent.
+        composer.prompt = ""
+        view.chooseQuickReply(reply, editing: false)
+        await fulfillment(of: [taken], timeout: 5)
+        XCTAssertEqual(sent, [RemoteSessionAction(kind: .send, prompt: "Please continue.", mode: .immediate)])
+    }
+
+    @MainActor
     func testDesktopComposerSplitSendButtonModesDisabledStatesAndClicks() async throws {
         _ = NSApplication.shared
         let activationPolicy = NSApp.activationPolicy()
