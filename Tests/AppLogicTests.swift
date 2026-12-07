@@ -17079,9 +17079,9 @@ final class AppLogicTests: XCTestCase {
         return result
     }
 
-    @MainActor
     /// Clicks at `point`. With `throughTheAppsQueue` the app takes the click from its own queue, as it
     /// takes a person's, so the click's mouse-up is then the last event the app took.
+    @MainActor
     private func sendClick(
         in window: NSWindow, point: NSPoint, modifierFlags: NSEvent.ModifierFlags = [],
         throughTheAppsQueue: Bool = false
