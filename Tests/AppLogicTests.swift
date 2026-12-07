@@ -16429,22 +16429,6 @@ final class AppLogicTests: XCTestCase {
         )
     }
 
-    /// What an accessibility element answers when asked by name: a hosted view's elements do not adopt
-    /// the accessibility protocol.
-    private func accessibilityAnswer(_ element: AnyObject, _ name: String) -> Any? {
-        let selector = NSSelectorFromString(name)
-        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-    }
-
-    /// The first accessibility element under `root` with `label`.
-    private func accessibilityElement(under root: AnyObject, labelled label: String) -> AnyObject? {
-        if accessibilityAnswer(root, "accessibilityLabel") as? String == label { return root }
-        for child in accessibilityAnswer(root, "accessibilityChildren") as? [AnyObject] ?? [] {
-            if let found = accessibilityElement(under: child, labelled: label) { return found }
-        }
-        return nil
-    }
-
     @MainActor
     @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
     func testAChipEditsAtAnOptionClickOrByItsActionAndSendsOtherwiseAndDoesNeitherOverADraft() async throws {
@@ -16521,12 +16505,8 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(composer.prompt, reply.prompt)
         XCTAssertTrue(sent.isEmpty)
 
-        // A hosted view has accessibility elements only once the app is told that an assistive client is
-        // there.
-        let assistiveClient = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
-        let hadAssistiveClient = NSApp.accessibilityAttributeValue(assistiveClient)
-        NSApp.accessibilitySetValue(true, forAttribute: assistiveClient)
-        defer { NSApp.accessibilitySetValue(hadAssistiveClient, forAttribute: assistiveClient) }
+        let restore = assistiveClient()
+        defer { restore() }
         composer.prompt = ""
         await pump(host)
 

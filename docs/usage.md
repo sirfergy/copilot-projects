@@ -304,6 +304,13 @@ words of `ask-session`: type it again to ask again, or take it with **Copy**. Th
 command's costs and limits in the README's
 [Command-line access](../README.md#command-line-access) hold here too.
 
+**Ask Several Sessions…** in the Session menu asks one such question of every session you
+check, all at once, and lists their answers in a **Side Answers** window: a row for each
+session, in the dialog's order, with the session's title over what its composer's panel
+would show. **Copy** in a row copies its answer, and the window can stay open while you
+work. A session that is being asked from its own composer, or with `ask-session`, has that
+command's reason in its row, and the others are still asked.
+
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
 title, description, default, and limits the schema gives. Where the question allows

@@ -146,6 +146,34 @@ extension AppModel {
             code: "rejected")
     }
 
+    /// Asks a session's Copilot a side question as `ask-session` does: the composer's `/ask`, and each
+    /// session of Ask Several Sessions….
+    func askSideQuestion(_ question: String, sessionId: String) async -> ControlResponse {
+        var request = ControlRequest(command: "ask-session")
+        request.sessionId = sessionId
+        request.prompt = question
+        return await askSessionCommand(request)
+    }
+
+    /// Session > Ask Several Sessions…: asks each session checked in the dialog the one side question, all
+    /// at once, and lists them in the dialog's order with their answers as they come. While one of them is
+    /// still being answered the dialog only says so. False when nothing was asked.
+    func askSeveralSessionsInteractive() -> Bool {
+        let editor = severalSessionsEditor(
+            asks: true, refusal: severalAnswers.isAsking ? SeveralAnswers.stillAnswering : nil)
+        guard let (sessions, question) = editor.run(present: runAlert) else { return false }
+        severalAnswers.rows = sessions.map {
+            .init(id: $0.id, title: $0.title, panel: .asking(question: question, since: Date()))
+        }
+        for session in sessions {
+            Task {
+                let response = await askSideQuestion(question, sessionId: session.id)
+                severalAnswers.fill(session.id, with: .init(question: question, response: response))
+            }
+        }
+        return true
+    }
+
     /// The session's last side answer, when it was given in the conversation the session is in now.
     /// The file outlives `/clear`, `/new` and a restart, and names the conversation it was asked in.
     func lastSideAnswer(sessionId: String) -> (question: String, answer: String)? {
@@ -155,5 +183,28 @@ extension AppModel {
               let snapshot = receiptBoundSnapshot(sessionId: sessionId, now: { Date() }),
               filed.copilotSessionId == snapshot.copilotSessionId else { return nil }
         return (filed.question, filed.answer)
+    }
+}
+
+/// The list of Ask Several Sessions…: a row for each session of the question last asked, in the dialog's
+/// order, with what the composer's panel would show of it.
+@MainActor
+final class SeveralAnswers: ObservableObject {
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        var panel: DesktopSessionPromptComposer.SidePanel
+    }
+
+    /// Said by the dialog, whose Ask is off, while a row is still being answered.
+    static let stillAnswering = "The last question is still being answered. Ask the next when every session "
+        + "in the list has its answer, or the reason it has none."
+
+    @Published fileprivate(set) var rows: [Row] = []
+
+    var isAsking: Bool { rows.contains { if case .asking = $0.panel { true } else { false } } }
+
+    fileprivate func fill(_ sessionId: String, with panel: DesktopSessionPromptComposer.SidePanel) {
+        if let row = rows.firstIndex(where: { $0.id == sessionId }) { rows[row].panel = panel }
     }
 }

@@ -1736,11 +1736,8 @@ extension AppModel {
         }
         composer.resume = { [weak self] in self?.resumeCopilotSession($0, typedInSessionId: sessionId) }
         composer.findSession = { [weak self] in self?.presentSessionFinder() }
-        composer.ask = { [weak self] question in
-            var request = ControlRequest(command: "ask-session")
-            request.sessionId = sessionId
-            request.prompt = question
-            return await self?.askSessionCommand(request) ?? .failure("app shutting down")
+        composer.ask = { [weak self] in
+            await self?.askSideQuestion($0, sessionId: sessionId) ?? .failure("app shutting down")
         }
         composer.lastSideAnswer = { [weak self] in self?.lastSideAnswer(sessionId: sessionId) }
         if locateIndex(sessionId) != nil {
@@ -3267,19 +3264,24 @@ extension AppModel {
         )
     }
 
+    /// The dialog of Send to Several Sessions…, or with `asks` of Ask Several Sessions…, over every session.
+    func severalSessionsEditor(asks: Bool = false, refusal: String? = nil) -> SendToSeveralEditor {
+        SendToSeveralEditor(
+            projects: projects.map {
+                (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
+            },
+            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies,
+            asks: asks, refusal: refusal
+        )
+    }
+
     /// Session > Send to Several Sessions…: hands one prompt to each session checked in the dialog, as
     /// `send-session-prompt` hands it to one. A session in any state of parking is passed over: a send to
     /// it is refused, and a send to a parked one still starts its Copilot. One alert names the sessions
     /// that could not be handed the prompt, and those whose answer could not be confirmed, each with the
     /// send's reason. Its title counts the unconfirmed apart: they may have the prompt.
     func sendToSeveralSessionsInteractive() {
-        let editor = SendToSeveralEditor(
-            projects: projects.map {
-                (name: $0.name, sessions: $0.sessionDisplayItems(expandedParentIds: Set($0.sessions.map(\.id))))
-            },
-            quickReplies: QuickReplyConfiguration.load(from: defaults).activeReplies
-        )
-        guard let (sessions, prompt) = editor.run(present: runAlert) else { return }
+        guard let (sessions, prompt) = severalSessionsEditor().run(present: runAlert) else { return }
         var listed: [String] = []
         var unconfirmed = 0
         for session in sessions {

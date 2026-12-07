@@ -517,6 +517,15 @@ final class DesktopSessionPromptComposer: ObservableObject {
         /// `/ask` on its own found no answer given in the conversation the session is in.
         case noAnswer
 
+        /// What the command's answer makes of a question: the answer, or why there is none in its words.
+        init(question: String, response: ControlResponse) {
+            self = if response.ok, let answer = response.text {
+                .answered(question: question, answer: answer)
+            } else {
+                .failed(question: question, reason: response.error ?? "")
+            }
+        }
+
         /// What Copy takes: the answer, or a question that was not answered, to be pasted and asked again.
         var copied: String? {
             if case .answered(_, let answer) = self { answer } else if case .failed = self { title } else { nil }
@@ -1020,11 +1029,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
                 let response = await ask(argument)
                 isAsking = false
                 // Not answered, the panel keeps the question and says why in the command's own words.
-                sidePanel = if response.ok, let answer = response.text {
-                    .answered(question: argument, answer: answer)
-                } else {
-                    .failed(question: argument, reason: response.error ?? "")
-                }
+                sidePanel = SidePanel(question: argument, response: response)
                 return
             }
             // /resume asks no tracker: with a session id it opens that session in a new tab, and
@@ -1636,8 +1641,8 @@ enum PromptTemplateEditor {
     }
 }
 
-/// The dialog of Send to Several Sessions…: a checkbox for every session under its
-/// project's name, the quick replies, and the prompt.
+/// The dialog of Send to Several Sessions… and of Ask Several Sessions…: a checkbox for every session
+/// under its project's name, the quick replies, and the prompt or the question.
 @MainActor
 final class SendToSeveralEditor: NSObject {
     /// Lays out from its top, so the list opens at its first row.
@@ -1648,20 +1653,30 @@ final class SendToSeveralEditor: NSObject {
     private let alert = NSAlert()
     private let textView: NSTextView
     private var boxes: [(session: Session, box: NSButton)] = []
+    private let asks: Bool
 
-    /// `projects` holds each project's name and its sessions as the session list orders them.
-    init(projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem]) {
+    /// `projects` holds each project's name and its sessions as the session list orders them. `asks` makes
+    /// it the dialog of Ask Several Sessions…, and `refusal` is why nothing can be asked now.
+    init(
+        projects: [(name: String, sessions: [SessionDisplayItem])], quickReplies: [QuickReplyItem],
+        asks: Bool = false, refusal: String? = nil
+    ) {
         let (editor, textView) = CopilotPromptComposer.makePromptEditorScrollView(
             initialText: "",
             font: .systemFont(ofSize: NSFont.systemFontSize)
         )
         self.textView = textView
+        self.asks = asks
         super.init()
-        textView.setAccessibilityLabel("Prompt")
-        alert.messageText = "Send to Several Sessions"
-        alert.informativeText = "Each session you check gets the prompt and runs a turn on it. "
-            + "A busy session queues it. Return adds a line; Command-Return sends."
-        alert.addButton(withTitle: "Send")
+        textView.setAccessibilityLabel(asks ? "Question" : "Prompt")
+        alert.messageText = asks ? "Ask Several Sessions" : "Send to Several Sessions"
+        alert.informativeText = refusal ?? (asks
+            ? "Each session you check answers the question from its conversation, which it reads again and "
+                + "leaves as it was: no turn runs. Return adds a line; Command-Return asks."
+            : "Each session you check gets the prompt and runs a turn on it. "
+                + "A busy session queues it. Return adds a line; Command-Return sends.")
+        alert.addButton(withTitle: asks ? "Ask" : "Send")
+        alert.buttons[0].isEnabled = refusal == nil
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].keyEquivalent = "\r"
         alert.buttons[0].keyEquivalentModifierMask = [.command]
@@ -1752,7 +1767,7 @@ final class SendToSeveralEditor: NSObject {
                 : SessionInputValidation.isValidPrompt(textView.string) ? nil
                 : AppModel.CopilotSessionStartError.invalidPrompt.localizedDescription
             guard let problem else { return (checked, textView.string) }
-            alert.informativeText = problem + " Command-Return sends."
+            alert.informativeText = problem + " Command-Return \(asks ? "asks" : "sends")."
         }
     }
 }
