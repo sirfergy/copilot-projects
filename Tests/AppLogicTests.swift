@@ -16429,42 +16429,25 @@ final class AppLogicTests: XCTestCase {
         )
     }
 
-    @MainActor
-    func testAQuickReplyChosenOverADraftLeavesTheDraftAndSendsNothing() async {
-        let key = TranscriptPromptComposerView.showQuickReplyChipsKey
-        let saved = UserDefaults.standard.object(forKey: key)
-        defer { UserDefaults.standard.set(saved, forKey: key) }
-        UserDefaults.standard.set(true, forKey: key)
-        let workflow = RemoteSessionWorkflow(
-            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
-            capabilities: ["session-send"],
-            sendReady: true
-        )
-        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
-        let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
-        var sent: [RemoteSessionAction] = []
-        let view = TranscriptPromptComposerView(
-            composer: composer, workflow: workflow, operation: operation,
-            workflowProvider: nil, operationProvider: nil,
-            onAction: { action in
-                sent.append(action)
-                return RemoteWorkflowActionResult(state: .applied)
-            },
-            onPreview: { _ in }
-        )
-        // The chips are hidden over a draft, so no click reaches one: the check is called as the chip calls it.
-        composer.prompt = "Typed so far"
-        let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
-        view.chooseQuickReply(reply, editing: true)
-        view.chooseQuickReply(reply, editing: false)
-        // A send is a task of the main actor started before this one, so it would have run by now.
-        await Task { @MainActor in }.value
-        XCTAssertEqual(composer.prompt, "Typed so far")
-        XCTAssertTrue(sent.isEmpty)
+    /// What an accessibility element answers when asked by name: a hosted view's elements do not adopt
+    /// the accessibility protocol.
+    private func accessibilityAnswer(_ element: AnyObject, _ name: String) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    }
+
+    /// The first accessibility element under `root` with `label`.
+    private func accessibilityElement(under root: AnyObject, labelled label: String) -> AnyObject? {
+        if accessibilityAnswer(root, "accessibilityLabel") as? String == label { return root }
+        for child in accessibilityAnswer(root, "accessibilityChildren") as? [AnyObject] ?? [] {
+            if let found = accessibilityElement(under: child, labelled: label) { return found }
+        }
+        return nil
     }
 
     @MainActor
-    func testAnOptionClickOnAChipPutsItsPromptInTheFocusedFieldAndAClickWithControlTooOrNoKeySendsIt() async throws {
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testAChipEditsWithOptionOrByItsActionAndSendsOtherwiseAndDoesNeitherOverADraft() async throws {
         _ = NSApplication.shared
         let chipsKey = TranscriptPromptComposerView.showQuickReplyChipsKey
         let listKey = QuickReplyConfiguration.storageKey
@@ -16485,6 +16468,28 @@ final class AppLogicTests: XCTestCase {
         let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
         var sent: [RemoteSessionAction] = []
         var held: NSEvent.ModifierFlags = [.option]
+        let view = TranscriptPromptComposerView(
+            composer: composer, workflow: workflow, operation: operation,
+            workflowProvider: { workflow }, operationProvider: { operation },
+            onAction: { action in
+                sent.append(action)
+                return RemoteWorkflowActionResult(state: .applied)
+            },
+            onPreview: { _ in },
+            modifierFlags: { held }
+        )
+
+        // Over a draft a chip does nothing, editing or not. The chips are hidden then, so no click reaches
+        // one: the check is called as the chip calls it.
+        composer.prompt = "Typed so far"
+        view.chooseQuickReply(reply, editing: true)
+        view.chooseQuickReply(reply, editing: false)
+        // A send is a task of the main actor started before this one, so it would have run by now.
+        await Task { @MainActor in }.value
+        XCTAssertEqual(composer.prompt, "Typed so far")
+        XCTAssertTrue(sent.isEmpty)
+        composer.prompt = ""
+
         let window = NSWindow(
             contentRect: NSRect(x: -16_000, y: -16_000, width: 420, height: 120),
             styleMask: [.titled], backing: .buffered, defer: false
@@ -16496,16 +16501,7 @@ final class AppLogicTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
-        let host = NSHostingView(rootView: TranscriptPromptComposerView(
-            composer: composer, workflow: workflow, operation: operation,
-            workflowProvider: { workflow }, operationProvider: { operation },
-            onAction: { action in
-                sent.append(action)
-                return RemoteWorkflowActionResult(state: .applied)
-            },
-            onPreview: { _ in },
-            modifierFlags: { held }
-        ).environment(\.controlActiveState, .key))
+        let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key))
         window.contentView = host
         window.orderBack(nil)
         await pump(host)
@@ -16529,6 +16525,24 @@ final class AppLogicTests: XCTestCase {
         }
         XCTAssertEqual(
             sent, Array(repeating: RemoteSessionAction(kind: .send, prompt: reply.prompt, mode: .immediate), count: 2))
+
+        // The chip's own action, as VoiceOver offers it, edits. A hosted view has accessibility elements
+        // only once the app is told that an assistive client is there.
+        let assistiveClient = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let hadAssistiveClient = NSApp.accessibilityAttributeValue(assistiveClient)
+        NSApp.accessibilitySetValue(true, forAttribute: assistiveClient)
+        defer { NSApp.accessibilitySetValue(hadAssistiveClient, forAttribute: assistiveClient) }
+        await pump(host)
+        let chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
+        XCTAssertEqual(
+            accessibilityAnswer(chip, "accessibilityHelp") as? String,
+            "Sends this reply. To edit it first, use the Edit Before Sending action.")
+        let actions = accessibilityAnswer(chip, "accessibilityCustomActions") as? [NSAccessibilityCustomAction]
+        let edit = try XCTUnwrap(actions?.first { $0.name == "Edit Before Sending" })
+        XCTAssertEqual(edit.handler?(), true)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, reply.prompt)
+        XCTAssertEqual(sent.count, 2)
     }
 
     @MainActor
