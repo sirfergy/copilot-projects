@@ -29,6 +29,8 @@ struct TranscriptPromptComposerView: View {
     let operationProvider: (() -> AgentOperationProjection)?
     let onAction: @MainActor (RemoteSessionAction) async -> RemoteWorkflowActionResult
     let onPreview: (TranscriptImagePreviewItem) -> Void
+    /// The modifier keys held down, read when a chip is clicked.
+    var modifierFlags: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
     @AppStorage(Self.showQuickReplyChipsKey) private var showQuickReplyChips = true
     @AppStorage(QuickReplyConfiguration.storageKey) private var quickReplyListJSON: String?
     @FocusState private var promptFocused: Bool
@@ -146,9 +148,8 @@ struct TranscriptPromptComposerView: View {
         }
     }
 
-    /// A chip sends its prompt. `editing`, which is Option held at the click or the chip's "Edit Before
-    /// Sending" action, puts it in the field instead, focused and unsent. Only over an empty draft either
-    /// way, so no text is replaced.
+    /// A chip sends its prompt, or when `editing` puts it in the field instead, focused and unsent. Either
+    /// way only over a blank draft.
     func chooseQuickReply(_ item: QuickReplyItem, editing: Bool) {
         guard Self.canShowQuickReplies(
             showQuickReplyChips: showQuickReplyChips, composer: composer, workflow: liveWorkflow,
@@ -162,7 +163,10 @@ struct TranscriptPromptComposerView: View {
     private func quickReplyStrip(replies: [QuickReplyItem]) -> some View {
         QuickReplyFlowLayout {
             ForEach(replies) { item in
-                Button(item.label) { chooseQuickReply(item, editing: NSEvent.modifierFlags.contains(.option)) }
+                Button(item.label) {
+                    // Option without Control: VoiceOver's keys are Control and Option, and its press sends.
+                    chooseQuickReply(item, editing: modifierFlags().intersection([.option, .control]) == .option)
+                }
                 .lineLimit(1)
                 .buttonStyle(.bordered)
                 .controlSize(.small)

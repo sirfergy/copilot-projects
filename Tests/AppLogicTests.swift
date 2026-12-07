@@ -16430,7 +16430,7 @@ final class AppLogicTests: XCTestCase {
     }
 
     @MainActor
-    func testAChipSendsItsPromptOrWithOptionHeldPutsItInTheFieldAndDoesNeitherOverADraft() async {
+    func testChoosingAQuickReplySendsItOrWhenEditingPutsItInTheFieldAndDoesNeitherOverADraft() async {
         let key = TranscriptPromptComposerView.showQuickReplyChipsKey
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
@@ -16457,14 +16457,14 @@ final class AppLogicTests: XCTestCase {
         )
         let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
 
-        // Option held at the click: the prompt is in the field to be edited, and nothing is sent.
+        // Editing: the prompt is in the field to be changed, and nothing is sent.
         view.chooseQuickReply(reply, editing: true)
         XCTAssertEqual(composer.prompt, "Please continue.")
         // A send is a task of the main actor started before this one, so it would have run by now.
         await Task { @MainActor in }.value
         XCTAssertTrue(sent.isEmpty)
 
-        // Over that draft a chip does nothing, held or not, so no text is replaced.
+        // Over that draft a chip does nothing, editing or not, so no text is replaced.
         let other = QuickReplyItem(label: "Stop", prompt: "Stop here.")
         view.chooseQuickReply(other, editing: true)
         view.chooseQuickReply(other, editing: false)
@@ -16472,11 +16472,77 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(composer.prompt, "Please continue.")
         XCTAssertTrue(sent.isEmpty)
 
-        // Not held, over an empty field: it is sent.
+        // Not editing, over an empty field: it is sent.
         composer.prompt = ""
         view.chooseQuickReply(reply, editing: false)
         await fulfillment(of: [taken], timeout: 5)
         XCTAssertEqual(sent, [RemoteSessionAction(kind: .send, prompt: "Please continue.", mode: .immediate)])
+    }
+
+    @MainActor
+    func testAnOptionClickOnAChipPutsItsPromptInTheFocusedFieldAndAClickWithControlTooOrNoKeySendsIt() async throws {
+        _ = NSApplication.shared
+        let chipsKey = TranscriptPromptComposerView.showQuickReplyChipsKey
+        let listKey = QuickReplyConfiguration.storageKey
+        let saved = (UserDefaults.standard.object(forKey: chipsKey), UserDefaults.standard.object(forKey: listKey))
+        defer {
+            UserDefaults.standard.set(saved.0, forKey: chipsKey)
+            UserDefaults.standard.set(saved.1, forKey: listKey)
+        }
+        UserDefaults.standard.set(true, forKey: chipsKey)
+        UserDefaults.standard.removeObject(forKey: listKey)
+        let workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: ["session-send"],
+            sendReady: true
+        )
+        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
+        let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
+        var sent: [RemoteSessionAction] = []
+        var held: NSEvent.ModifierFlags = [.option]
+        let window = NSWindow(
+            contentRect: NSRect(x: -16_000, y: -16_000, width: 420, height: 120),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer {
+            window.makeFirstResponder(nil)
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        let host = NSHostingView(rootView: TranscriptPromptComposerView(
+            composer: composer, workflow: workflow, operation: operation,
+            workflowProvider: { workflow }, operationProvider: { operation },
+            onAction: { action in
+                sent.append(action)
+                return RemoteWorkflowActionResult(state: .applied)
+            },
+            onPreview: { _ in },
+            modifierFlags: { held }
+        ).environment(\.controlActiveState, .key))
+        window.contentView = host
+        window.orderBack(nil)
+        await pump(host)
+        let firstChip = NSPoint(x: 40, y: host.bounds.maxY - 24)
+
+        // Option held at the click: the chip's prompt is in the field, which has the focus, and nothing is sent.
+        try sendClick(in: window, point: firstChip)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, "Approve")
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertTrue(composer.isPromptFieldFocused)
+
+        // Control with Option, which are VoiceOver's keys, or no key: the click sends.
+        for keys: NSEvent.ModifierFlags in [[.option, .control], []] {
+            composer.prompt = ""
+            held = keys
+            await pump(host)
+            try sendClick(in: window, point: firstChip)
+            await pump(host)
+        }
+        XCTAssertEqual(
+            sent, Array(repeating: RemoteSessionAction(kind: .send, prompt: "Approve", mode: .immediate), count: 2))
     }
 
     @MainActor
