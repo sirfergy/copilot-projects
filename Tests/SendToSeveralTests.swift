@@ -478,7 +478,7 @@ final class SendToSeveralTests: XCTestCase {
             XCTAssertEqual(alert.buttons.map(\.title), ["Ask", "Cancel"])
             XCTAssertEqual(textView(alert).accessibilityLabel(), "Question")
             tick("Docs", "Ship it", in: alert)
-            textView(alert).string = "Are we done?"
+            textView(alert).string = "\nAre we done? "
             return .alertFirstButtonReturn
         }]
         XCTAssertFalse(model.showsSeveralAnswers)
@@ -652,12 +652,13 @@ final class SendToSeveralTests: XCTestCase {
             }
         }
         // The question once with the column's Close, then each session's title over its answer, drawn as
-        // Copilot's replies are, over the seconds it has been asked for, or over the command's reason. Copy
-        // where there is something to take, and no Close in a row.
+        // Copilot's replies are, over the seconds it has been asked for, or over the command's reason. Copy,
+        // named with its row, where there is something to take, and no Close in a row.
         var texts = await drawn()
         XCTAssertEqual(texts, [
-            "/ask Are we done?", "Close", "Ship it — Features", "Copy", "Not yet. Two tests fail.",
-            "Review — Features", "Copilot is answering...", "Docs — Website", "Copy", noTracker,
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy, Ship it — Features",
+            "Not yet. Two tests fail.", "Review — Features", "Copilot is answering...", "Docs — Website",
+            "Copy, Docs — Website", noTracker,
         ])
         // A row answered while the column is shown changes in it.
         try answer("review", "Yes.")
@@ -667,8 +668,9 @@ final class SendToSeveralTests: XCTestCase {
         ])
         texts = await drawn()
         XCTAssertEqual(texts, [
-            "/ask Are we done?", "Close", "Ship it — Features", "Copy", "Not yet. Two tests fail.",
-            "Review — Features", "Copy", "Yes.", "Docs — Website", "Copy", noTracker,
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy, Ship it — Features",
+            "Not yet. Two tests fail.", "Review — Features", "Copy, Review — Features", "Yes.", "Docs — Website",
+            "Copy, Docs — Website", noTracker,
         ])
         let close = try XCTUnwrap(accessibilityElement(under: host, labelled: "Close"))
         _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))

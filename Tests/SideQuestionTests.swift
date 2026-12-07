@@ -1112,6 +1112,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         let restore = assistiveClient()
         defer { restore() }
         await pump()
+        XCTAssertNotNil(accessibilityElement(under: host, labelled: "Copy"), "the composer's Copy is named plainly")
         let close = try XCTUnwrap(accessibilityElement(under: host, labelled: "Close"))
         _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
         await pump()

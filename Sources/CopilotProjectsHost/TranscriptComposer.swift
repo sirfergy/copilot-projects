@@ -442,7 +442,7 @@ struct SideAnswerView: View {
 
 /// What is shown of a side question under `title`: Copy, and the answer, the seconds it has been asked
 /// for, or why there is none. The composer's panel has the question as its title and Close; a row of Ask
-/// Several Sessions… has its session's title.
+/// Several Sessions… has its session's title, which an assistive client is given with its Copy.
 struct SidePanelView: View {
     let title: String
     let panel: DesktopSessionPromptComposer.SidePanel
@@ -457,6 +457,7 @@ struct SidePanelView: View {
                 Spacer(minLength: 0)
                 if let copied = panel.copied {
                     Button("Copy") { SideAnswerView.copy(copied) }
+                        .accessibilityLabel(close == nil ? "Copy, \(title)" : "Copy")
                 }
                 if let close { Button("Close", action: close) }
             }

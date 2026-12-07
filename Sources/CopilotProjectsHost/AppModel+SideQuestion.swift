@@ -185,8 +185,9 @@ extension AppModel {
                 message: "Ask the next when every session in the list has its answer, or the reason it has none.")
         }
         guard let (sessions, typed) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
-        // With plain line ends, as the dialog measured it and as Send to Several… sends its prompt.
+        // Plain line ends, as the dialog measured it and as Send to Several… sends its prompt; trimmed, as `/ask` is.
         let question = typed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         severalAnswers.rows = sessions.map { session in
             let project = locateIndex(session.id).map { projects[$0.p].name }
             return .init(
@@ -226,8 +227,11 @@ final class SeveralAnswers: ObservableObject {
     }
 
     @Published fileprivate(set) var rows: [Row] = []
-    /// Says to VoiceOver that a row has its answer, or why it has none. A test replaces it.
-    var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    /// Says to VoiceOver, after what it is saying, that a row has its answer or why it has none. A test replaces it.
+    var announce: (String) -> Void = {
+        let queued = AttributeContainer().accessibilitySpeechAnnouncementPriority(.low)
+        AccessibilityNotification.Announcement(AttributedString($0, attributes: queued)).post()
+    }
 
     var isAsking: Bool { rows.contains { if case .asking = $0.panel { true } else { false } } }
 
