@@ -1211,14 +1211,30 @@ in 1.0.121) keeps the answer to the question asked here as the answer to the box
 own question, and `/ask` typed alone shows it. A box that already shows its answer is left
 as it is.
 
+A question that the session's tracker has not taken up within 15 seconds is taken back (exit
+1), and so is one whose wait ends without the tracker's last word. Left where it was, it would
+be asked whenever a tracker found it, with nobody waiting for the answer, and until then the
+next question would be refused.
+
+A session on another host is asked the same way. Its tracker runs on that host, and the
+question and the answer travel with what mirrors that session's files to and from this Mac.
+Where that does not carry side questions the question stays on this Mac, and is taken back
+after those 15 seconds. Taking a question back removes this Mac's copy: one that had already
+reached the host is not recalled, and its tracker there may still ask it and file the answer.
+The answer can reach this Mac after the word that Copilot has answered, so for such a session
+the command looks for it again every half second, for up to 2.5 seconds, before it says that
+the answer could not be confirmed. The answer may still arrive in the session's answer file a
+moment later, where it can be read, so a caller need not pay for the same question twice. The
+answer file is on that host too.
+
 The command exits 0 with the answer. Otherwise it says why, and prints nothing on standard
 output:
 
 | Exit | When |
 | --- | --- |
-| 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question, or its Copilot turned out not to offer side questions (the next question exits 7, or 8 while the app does not find the session idle) |
+| 1 | Copilot did not answer: it gave no answer or a newer question replaced this one (one message for both), no answer came in 120 seconds, the answer could not be confirmed, the session's tracker refused the question or did not take it up in 15 seconds, or its Copilot turned out not to offer side questions (the next question exits 7, or 8 while the app does not find the session idle) |
 | 2 | The question is empty, or longer than 8,192 bytes |
-| 7 | The session runs on another host and cannot be asked; or its Copilot started before side questions were available (run `/restart` in it), or its version does not offer them (update it) |
+| 7 | The session's Copilot started before side questions were available (run `/restart` in it), or its version does not offer them (update it). Or the session runs on another host and its tracker there does not offer them: update the tracker on that host, then run `/restart` in the session |
 | 8 | Another side question to the session is within its 120 seconds, or its tracker is not ready: try again (a Copilot that takes no requests from the app at all gets this answer every time). Or the app does not find the session idle and its tracker does not offer side questions, as after an update until the session is next idle, when its tracker reloads by itself: ask again then, and do not restart it |
 | 9 | The session is parked. It stays parked: run `unpark-session` first |
 
