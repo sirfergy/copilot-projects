@@ -483,6 +483,7 @@ copilot-projects ask-user "<one line>"            # leave the user a line on thi
 copilot-projects watch-pull-requests <url>…       # have this session told when a pull request is merged or closed; --off ends it
 copilot-projects list-status
 copilot-projects list-status --json               # every session's facts as one line of JSON, for a script
+copilot-projects list-status --json | jq -r --arg pr 'owner/repo#12' '.sessions[] | select(.id != env.COPILOT_PROJECTS_SESSION and (.pullRequests | index($pr))) | .id'   # the other sessions that hold a pull request
 copilot-projects new-project myapp                # name only; --cwd and --default-host optional
 copilot-projects set-default-host woodhaven --project <id>
 copilot-projects new-session --project <id> --cwd /tmp --host woodhaven
@@ -511,6 +512,13 @@ session and none for what it does not know, and beside `sessions` it prints
 measured it, with the time of that measurement, and how many sessions it carries.
 [The README](../README.md#command-line-access)
 lists the keys of both and when each is absent; keys may be added later, and none is removed.
+
+The `jq` line above prints the id of each session that holds the pull request it names, in
+lower case as `owner/repo#N`, and leaves out the session it is run in. When `list-status`
+fails it prints nothing, which is not none. Holding is not owning, and several sessions can
+hold the same one, so send a prompt to a session found this way only when the line prints
+exactly one id, and read that session's title first: one holder is still only a holder.
+When the line prints none or several, stop and list them: never pick one.
 
 `copilot-projects install-cli [--dir DIRECTORY]` installs a launcher pointing to the real
 running executable (default: `~/.local/bin`). It is safe to repeat through that launcher;
