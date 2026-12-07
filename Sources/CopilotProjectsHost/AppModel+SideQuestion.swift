@@ -16,13 +16,17 @@ extension AppModel {
             "No answer in 120 seconds. A long session answers slowly, and a question that times out still costs.",
     ]
 
+    /// How a failure ends for a session on another host, whose answer may still arrive.
+    private static let lookInAnswerFile = " Look in the session's answer file, which /ask on its own in the "
+        + "composer shows, before asking again."
+
     /// `ask-session`: has a session's Copilot answer a side question, which reads the conversation and
-    /// leaves it as it was, and answers with what Copilot said. `wait` is how long the tracker's receipt
-    /// is waited for: 5 seconds less than the command's client waits, and 5 more than the tracker gives Copilot.
-    /// `takeUp` is how long the tracker has to say that it took the question up.
+    /// leaves it as it was, and answers with what Copilot said. `takeUp` is how long the tracker has to say
+    /// that it took the question up, and `wait` how long it then has for its last word: 5 seconds more than
+    /// it gives Copilot. `ControlClient.askSessionTimeout` covers both.
     func askSessionCommand(
         _ request: ControlRequest, pollInterval: Duration = .milliseconds(500),
-        wait: Duration = .seconds(ControlClient.askSessionTimeout - 5), takeUp: Duration = .seconds(15)
+        wait: Duration = .seconds(125), takeUp: Duration = .seconds(15)
     ) async -> ControlResponse {
         let sessionId = request.sessionId ?? ""
         if let refusal = automationRefusal(sessionId: sessionId, projectId: request.projectId) { return refusal }
@@ -85,7 +89,6 @@ extension AppModel {
         // The tracker says that it has taken a question up before it asks Copilot. One that it has not taken
         // up in `takeUp` is taken back: left there it would be asked whenever a tracker found it, with nobody
         // waiting for the answer, and until then the next question would be refused.
-        let ends = ContinuousClock.now.advanced(by: wait)
         var receipt = await terminalReceipt(
             sessionId: sessionId, operation: operation, kind: kind.rawValue,
             pollInterval: pollInterval, adapter: adapter, wait: takeUp, orTakenUp: true
@@ -97,57 +100,50 @@ extension AppModel {
                 elsewhere
                     ? "The session's tracker did not take the question in time, so it was taken back on this Mac. "
                         + "What mirrors the session's files may not carry side questions yet. If it had carried "
-                        + "this one, the session's host may still answer it: look in the session's answer file "
-                        + "before asking again."
-                    : "The session's tracker did not take the question, so it was taken back. Ask again; for a "
-                        + "session on another host, what mirrors its files may not carry side questions yet.",
+                        + "this one, the session's host may still answer it." + Self.lookInAnswerFile
+                    : "The session's tracker did not take the question, so it was taken back. Ask again.",
                 code: "rejected")
         }
         if receipt?.state.isTerminal != true {
-            // The clock counts on while this Mac sleeps, so the time left can be less than none.
+            // The tracker counts Copilot's time from when it took the question up, and so is this wait.
             receipt = await terminalReceipt(
                 sessionId: sessionId, operation: operation, kind: kind.rawValue, pollInterval: pollInterval,
-                adapter: adapter, wait: max(.zero, ContinuousClock.now.duration(to: ends))
+                adapter: adapter, wait: wait
             )
         }
         guard receipt?.state == .applied else {
             // Without the tracker's last word its handoff may still be there.
             if receipt == nil { adapter.takeBack(sessionId: sessionId, kind: kind, operation: operation) }
+            // The last word of a session on another host may only be late, and its host may still answer.
+            if receipt == nil, elsewhere {
+                return .failure("Couldn't confirm an answer: the session's tracker took the question, and then its "
+                    + "word stopped reaching this Mac from the session's host, or its conversation changed. Copilot "
+                    + "may still answer there." + Self.lookInAnswerFile, code: "indeterminate")
+            }
             return .failure(
                 Self.unansweredSideQuestions[receipt?.errorCode ?? ""]
                     ?? "Couldn't confirm an answer: the session's tracker stopped answering, or its conversation changed.",
                 code: (receipt?.state ?? .indeterminate).rawValue
             )
         }
-        // The file holds the session's last answer, which is this request's only when it names it.
+        // The file holds the session's last answer, which is this request's only when it names it. On this
+        // Mac the tracker files the answer before the receipt, so a file that does not name the request was
+        // replaced. The files of a session on another host come one after another, and the answer can come
+        // after the receipt that speaks of it: it is looked for again.
         struct Filed: Decodable { let operationId, answer: String }
         let file = agentActivityDirectory.appendingPathComponent("\(sessionId).side-answer.json")
-        func answer() -> String? {
-            guard let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
-                  filed.operationId == operation.operationId else { return nil }
-            return filed.answer
+        for look in 0...(elsewhere ? 5 : 0) {
+            if look > 0 { try? await ContinuousClock().sleep(until: .now.advanced(by: pollInterval)) }
+            if let filed = try? JSONDecoder().decode(Filed.self, from: Data(contentsOf: file)),
+               filed.operationId == operation.operationId { return .success(filed.answer) }
         }
-        var answered = answer()
-        // On this Mac the tracker files the answer before the receipt, so a file that does not name the
-        // request was replaced. The files of a session on another host come one after another, and the
-        // answer can come after the receipt that speaks of it: it is looked for again.
-        var looks = elsewhere ? 5 : 0
-        while answered == nil, looks > 0 {
-            looks -= 1
-            try? await ContinuousClock().sleep(until: .now.advanced(by: pollInterval))
-            answered = answer()
-        }
-        guard let answered else {
-            return .failure(
-                elsewhere
-                    ? "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from "
-                        + "the session's host, or a newer side question's answer replaced it. It may still arrive "
-                        + "in the session's answer file, which /ask on its own in the composer shows: look there "
-                        + "before asking again."
-                    : "A newer side question's answer replaced this one before it was read. Ask again.",
-                code: "rejected")
-        }
-        return .success(answered)
+        return .failure(
+            elsewhere
+                ? "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from "
+                    + "the session's host, or a newer side question's answer replaced it. It may still arrive."
+                    + Self.lookInAnswerFile
+                : "A newer side question's answer replaced this one before it was read. Ask again.",
+            code: "rejected")
     }
 
     /// The session's last side answer, when it was given in the conversation the session is in now.

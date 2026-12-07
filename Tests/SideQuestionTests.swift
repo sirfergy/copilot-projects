@@ -70,6 +70,9 @@ final class AskSessionCommandLineTests: XCTestCase {
 @MainActor
 final class SideQuestionTests: XCTestCase {
     private static let kind = CLISDKOperationKind.sessionSideQuestion.rawValue
+    /// How a failure ends for a session on another host, whose answer may still arrive.
+    private static let look = " Look in the session's answer file, which /ask on its own in the composer shows, "
+        + "before asking again."
 
     /// One session whose tracker offers side questions, with its files in a temporary directory.
     @MainActor
@@ -417,11 +420,7 @@ final class SideQuestionTests: XCTestCase {
         // session on another host does not carry the question to it.
         var response = await f.ask(f.request(), wait: .seconds(3), takeUp: .milliseconds(100))
         XCTAssertEqual([response.code, response.text], ["rejected", nil])
-        XCTAssertEqual(
-            response.error,
-            "The session's tracker did not take the question, so it was taken back. Ask again; for a session "
-                + "on another host, what mirrors its files may not carry side questions yet."
-        )
+        XCTAssertEqual(response.error, "The session's tracker did not take the question, so it was taken back. Ask again.")
         // Left there, it would be asked whenever a tracker found it, and the next question would be refused.
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
         // For a session on another host only this Mac's copy is taken back: one that what mirrors its
@@ -433,7 +432,7 @@ final class SideQuestionTests: XCTestCase {
             response.error,
             "The session's tracker did not take the question in time, so it was taken back on this Mac. What "
                 + "mirrors the session's files may not carry side questions yet. If it had carried this one, the "
-                + "session's host may still answer it: look in the session's answer file before asking again."
+                + "session's host may still answer it." + Self.look
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
         f.model.projects[0].sessions[0].hostId = nil
@@ -454,17 +453,46 @@ final class SideQuestionTests: XCTestCase {
         try await f.answer(.applied) { ["operationId": $0, "answer": "Now, yes."] }
         response = await asked
         XCTAssertEqual([response.text, response.error], ["Now, yes.", nil])
+
+        // The tracker gives Copilot its time from when it takes the question up, so its last word is waited
+        // for from then: a question taken up when that wait would be over, counted from the handoff, is answered.
+        async let late = f.ask(f.request("And late?"), wait: .milliseconds(500), takeUp: .seconds(5))
+        let handed = try await f.handedOver()
+        try await Task.sleep(for: .milliseconds(700))
+        try f.publish(receipt: .accepted, nil, of: handed)
+        try await Task.sleep(for: .milliseconds(200))
+        try await f.answer(.applied) { ["operationId": $0, "answer": "Late, and answered."] }
+        response = await late
+        XCTAssertEqual([response.text, response.error], ["Late, and answered.", nil])
     }
 
     func testAQuestionWhoseWaitEndsWithoutTheTrackersLastWordIsTakenBackWhileItsFileNamesIt() async throws {
         let f = try Fixture()
         let unconfirmed = "Couldn't confirm an answer: the session's tracker stopped answering, or its conversation changed."
-        // Taken up, and then nothing more: the tracker stopped, or the way to its host is cut.
+        // Taken up, and then nothing more: the tracker stopped, or the way to its host is cut. It is waited
+        // for as long as the caller says, and no longer: not the 20 seconds any other request is given.
+        let began = ContinuousClock.now
         async let asked = f.ask(f.request(), wait: .milliseconds(600), takeUp: .milliseconds(300))
         try await f.takeUp()
         var response = await asked
         XCTAssertEqual([response.code, response.error], ["indeterminate", unconfirmed])
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
+        XCTAssertLessThan(began.duration(to: .now), .seconds(5))
+
+        // The last word of a session on another host may only be late on its way, and its host may still
+        // answer: the caller is sent to the answer file before it pays for the same question again.
+        f.model.projects[0].sessions[0].hostId = "builder.example"
+        async let there = f.ask(f.request(), wait: .milliseconds(300), takeUp: .milliseconds(300))
+        try await f.takeUp()
+        response = await there
+        XCTAssertEqual([response.code, response.error], [
+            "indeterminate",
+            "Couldn't confirm an answer: the session's tracker took the question, and then its word stopped "
+                + "reaching this Mac from the session's host, or its conversation changed. Copilot may still "
+                + "answer there." + Self.look,
+        ])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
+        f.model.projects[0].sessions[0].hostId = nil
 
         // A file that names another question by then is that question's, and is left as it is.
         async let again = f.ask(f.request(), wait: .milliseconds(600), takeUp: .milliseconds(300))
@@ -475,17 +503,6 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual([response.code, response.error], ["indeterminate", unconfirmed])
         XCTAssertEqual(try Data(contentsOf: f.handoff), another)
         try FileManager.default.removeItem(at: f.handoff)
-
-        // The clock counts on while this Mac sleeps. The tracker's word that it took the question up is
-        // then read when the whole wait is over: no time is left, and the question ends as any other
-        // whose wait has.
-        async let asleep = f.ask(f.request(), wait: .milliseconds(400), takeUp: .milliseconds(300))
-        let handed = try await f.handedOver()
-        try f.publish(receipt: .accepted, nil, of: handed)
-        usleep(600_000)
-        response = await asleep
-        XCTAssertEqual([response.code, response.error], ["indeterminate", unconfirmed])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: f.handoff.path))
     }
 
     func testAnAnswerThatComesAfterItsReceiptIsLookedForAgainOnlyForASessionOnAnotherHost() async throws {
@@ -526,9 +543,7 @@ final class SideQuestionTests: XCTestCase {
         XCTAssertEqual(
             response.error,
             "Couldn't confirm the answer: Copilot answered, but its answer has not reached this Mac from the "
-                + "session's host, or a newer side question's answer replaced it. It may still arrive in the "
-                + "session's answer file, which /ask on its own in the composer shows: look there before asking "
-                + "again."
+                + "session's host, or a newer side question's answer replaced it. It may still arrive." + Self.look
         )
         XCTAssertLessThan(began.duration(to: .now), .seconds(5))
     }
@@ -551,15 +566,6 @@ final class SideQuestionTests: XCTestCase {
             XCTAssertFalse(response.ok, said)
             XCTAssertEqual([response.code, response.error, response.text], [state.rawValue, said, nil])
         }
-        // A tracker that takes the question and then says nothing is waited for as long as the caller
-        // says, and no longer: not the 20 seconds any other request is given.
-        let began = ContinuousClock.now
-        async let asked = f.ask(f.request(), wait: .milliseconds(300))
-        try await f.takeUp()
-        let response = await asked
-        XCTAssertEqual(response.code, "indeterminate")
-        XCTAssertEqual(response.error, outcomes[4].2)
-        XCTAssertLessThan(began.duration(to: .now), .seconds(5))
     }
 
     func testTheLastAnswerIsReadOnlyForTheConversationTheSessionIsIn() throws {

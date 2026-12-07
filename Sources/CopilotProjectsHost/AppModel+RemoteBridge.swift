@@ -1942,8 +1942,8 @@ extension AppModel {
             catch { break }
             guard let fresh = adapter.loadFreshSnapshot(sessionId: sessionId, now: { Date() }),
                   fresh.conversationEpoch == operation.conversationEpoch else { break }
-            // The projection keeps 64 receipts, final ones first. The word that an operation was taken up
-            // is not among them once the tracker holds that many final ones, so it is read from its own list.
+            // The projection is capped and lists final receipts first, so the word that an operation was
+            // taken up can be cut from it: it is read from the tracker's own list.
             let receipts = orTakenUp
                 ? (fresh.operationReceipts ?? []).compactMap {
                     $0.remoteReceipt(expectedEpoch: operation.conversationEpoch)
