@@ -70,7 +70,7 @@ launch the local build and exercise the affected CLI/socket/UI path.
 
 ### 4. Publish through Actions
 
-The primary path runs tests on the macOS 26 Apple Silicon runner, then delegates
+The primary path runs tests on the macOS 27 Apple Silicon runner, then delegates
 to `scripts/release.sh` for signing, notarization, stapling, packaging, and
 publishing.
 

@@ -39,18 +39,22 @@ final class TranscriptReloadTests: XCTestCase {
         CFRunLoopRemoveObserver(rl, observer, .defaultMode)
     }
 
+    /// Lays the window out in a run-loop block, `passes` times: after the main-queue pass that asks
+    /// for it, and ahead of the run loop's display cycle. An app lays out between main-queue passes
+    /// too. A layout run inside a pass, between two scrolls the drawer had queued, made SwiftUI
+    /// apply a scroll one pass late: the transcript sat 543 pt above the bottom for a pass on 223 of
+    /// 1,200 returns to a conversation, and now and then rendered a page nobody scrolled to.
     @MainActor
-    private func settleDisplayCycle(_ window: NSWindow) async {
-        for _ in 0..<3 {
+    private func settleDisplayCycle(_ window: NSWindow, passes: Int = 3) async {
+        for _ in 0..<passes {
             await withCheckedContinuation { continuation in
-                DispatchQueue.main.async {
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    window.contentView?.layoutSubtreeIfNeeded()
                     continuation.resume()
                 }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
             }
-            window.contentView?.layoutSubtreeIfNeeded()
-            stepMainRunLoopBeforeWaiting()
         }
-        window.contentView?.layoutSubtreeIfNeeded()
     }
 
     @MainActor
@@ -415,7 +419,9 @@ final class TranscriptReloadTests: XCTestCase {
                         harness.sessionId = "\(target.id)-step-\(step)"
                         harness.turns = asyncSnapshotArrival ? [] : target.turns
                     }
-                    stepMainRunLoopBeforeWaiting()
+                    // The empty drawer is laid out before its snapshot arrives. Without this layout
+                    // the first open rendered two pages at once: 8 turns instead of 4.
+                    await settleDisplayCycle(window, passes: 1)
                     if asyncSnapshotArrival {
                         harness.turns = target.turns
                     }
@@ -734,19 +740,29 @@ final class TranscriptReloadTests: XCTestCase {
                 harness.turns = (3_000..<3_003).map { makeShortTurn(index: $0, variant: 8) }
                 await settleTranscript(window)
                 // Filling in pages at the bottom put the view a page past the end. Pulled back from
-                // there, it now and then landed high enough to load one more page.
+                // there, it now and then landed high enough to load one more page. So did a scroll
+                // SwiftUI applied a pass late, which moved the view 543 pt up.
                 var pastEnd: CGFloat = 0
+                var movedUp: CGFloat = 0
+                var lastY = sv.contentView.bounds.minY
                 let watchEnd = NotificationCenter.default
                     .publisher(for: NSView.boundsDidChangeNotification, object: sv.contentView)
                     .sink { _ in
                         let clip = sv.contentView.bounds
                         pastEnd = max(pastEnd, clip.minY - max(0, doc.frame.height - clip.height))
+                        movedUp = max(movedUp, lastY - clip.minY)
+                        lastY = clip.minY
                     }
                 harness.copilotSessionId = "conversation-2"
                 harness.turns = conversation2
                 await settleTranscript(window)
                 watchEnd.cancel()
                 XCTAssertLessThan(pastEnd, 1, "Filling in pages at the bottom should not scroll past the end")
+                XCTAssertLessThan(movedUp, 1, "Filling in pages at the bottom should not move the view up")
+                XCTAssertGreaterThanOrEqual(
+                    sv.documentVisibleRect.maxY, doc.bounds.height - 24,
+                    "Returning to a conversation should leave the view at its end"
+                )
                 XCTAssertLessThanOrEqual(
                     renderedTurnCount(),
                     renderedInNewConversation,
