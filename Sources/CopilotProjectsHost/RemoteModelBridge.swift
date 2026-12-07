@@ -1,4 +1,5 @@
 import Foundation
+import CopilotProjectsCore
 import CopilotProjectsProtocol
 
 public struct RemoteTerminalRevision: Equatable, Sendable {
@@ -165,6 +166,21 @@ final class RemoteModelBridge: SessionHost {
     func parkSession(sessionId: String) async -> RemoteSessionParkResult {
         guard let model else { return .refused("Copilot Projects is closing.") }
         return await model.parkSessionForRemoteClient(sessionId).map(RemoteSessionParkResult.refused) ?? .parked
+    }
+
+    var supportsSideQuestions: Bool { model != nil }
+
+    func askSideQuestion(
+        sessionId: String, question: String, operation: CLIOperationRequest
+    ) async -> RemoteSideQuestionResult {
+        guard let model else { return .refused(code: "unavailable", reason: "Copilot Projects is closing.") }
+        var request = ControlRequest(command: "ask-session")
+        request.sessionId = sessionId
+        request.prompt = question
+        let response = await model.askSessionCommand(request, operation: operation)
+        return response.ok
+            ? .answered(response.text ?? "")
+            : .refused(code: response.code ?? "", reason: response.error ?? "")
     }
 
     var supportsReopenClosedSession: Bool { model != nil }
