@@ -412,6 +412,7 @@ struct ComposerSlashCommand: Identifiable, Equatable {
     static let btw = ComposerSlashCommand(command: "/btw", summary: ask.summary, argument: "question")
     static let askTakesNoAttachments =
         "A side question takes no attachments. Remove them, or take the command off the draft to send it as a message."
+    static let askTooLong = "A side question is at most 8,192 UTF-8 bytes."
     static let known = [
         ComposerSlashCommand(command: "/restart", summary: "Restart Copilot and preserve this session"),
         rename,
@@ -516,6 +517,11 @@ final class DesktopSessionPromptComposer: ObservableObject {
         /// `/ask` on its own found no answer given in the conversation the session is in.
         case noAnswer
 
+        /// What Copy takes: the answer, or a question that was not answered, to be pasted and asked again.
+        var copied: String? {
+            if case .answered(_, let answer) = self { answer } else if case .failed = self { title } else { nil }
+        }
+
         var title: String {
             switch self {
             case .asking(let question, _), .answered(let question, _), .failed(let question, _):
@@ -543,6 +549,8 @@ final class DesktopSessionPromptComposer: ObservableObject {
         guard let (command, argument) = ComposerSlashCommand.parse(prompt) else { return nil }
         if command.asksSideQuestion {
             if isAttaching || !attachments.isEmpty { return ComposerSlashCommand.askTakesNoAttachments }
+            // The command would refuse it once the field had been emptied.
+            if argument.utf8.count > SessionInputValidation.maximumPromptBytes { return ComposerSlashCommand.askTooLong }
             return isAsking ? AppModel.anotherSideQuestion : nil
         }
         if command == .autopilot { return autopilotBlockedReason() }

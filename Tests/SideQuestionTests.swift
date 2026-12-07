@@ -308,8 +308,15 @@ final class SideQuestionTests: XCTestCase {
         response = await refusal(f.request())
         XCTAssertEqual([response.code, response.error], ["busy", notReady])
 
-        // One that offers other requests and not this one will not until its Copilot is restarted.
-        try f.publish { $0.workflow?.capabilities = ["session-send"] }
+        // One that offers other requests and not this one will not until its Copilot is restarted. That is
+        // said where the app's own /restart may run: Copilot is alive and idle, though a schedule waits.
+        f.model.setLiveAgentSessionsForTesting([f.id])
+        try f.publish {
+            $0.workflow?.capabilities = ["session-send"]
+            $0.schedules = [TrackedSchedule(
+                id: 1, intervalMs: 600_000, cron: nil, tz: nil, at: nil, prompt: "Check", recurring: true,
+                displayPrompt: nil, nextRunAt: "")]
+        }
         response = await refusal(f.request())
         XCTAssertEqual(response.code, "invalid")
         XCTAssertEqual(
@@ -317,8 +324,8 @@ final class SideQuestionTests: XCTestCase {
             "Copilot in this session started before side questions were available, or does not offer them. "
                 + "Run /restart in it first; a Copilot that still does not offer them after that needs updating."
         )
-        // While the session works, its tracker may be one from before an update, which reloads when the
-        // session is next idle: the caller is told to ask again then, and not to restart a working session.
+        // Anywhere else the session is working, or its tracker from before an update has not been idle to
+        // reload: the caller is told to ask again then, and not to restart a working session.
         let subagent = TrackedSubagent(id: "sub-1", name: "explore", description: "", model: nil)
         let working: [(Bool) throws -> Void] = [
             { on in try f.publish { $0.foregroundTurnActive = on } },
@@ -330,6 +337,17 @@ final class SideQuestionTests: XCTestCase {
             // What the app knows of the session counts too: background work is work.
             { on in f.model.projects[0].sessions[0].status = on ? .running : .idle },
             { on in f.model.projects[0].sessions[0].backgroundAgentsActive = on },
+            // So do a reading of Copilot's activity that is old, a Copilot whose process is gone, and a
+            // snapshot without the workflow part.
+            { on in try f.publish { if on { $0.runtimeActivity?.observedAtMilliseconds = 0 } } },
+            { on in f.model.setLiveAgentSessionsForTesting(on ? [] : [f.id]) },
+            { on in
+                try f.publish {
+                    $0.workflow = on ? nil : RemoteSessionWorkflow(
+                        observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+                        capabilities: ["session-send"], sendReady: true, restartRequested: false)
+                }
+            },
         ]
         for (index, set) in working.enumerated() {
             try set(true)
@@ -614,6 +632,7 @@ final class ComposerSideQuestionTests: XCTestCase {
         await refused.value
         XCTAssertEqual(composer.sidePanel, notAnswered)
         XCTAssertEqual(notAnswered.title, "/ask Are we done?")
+        XCTAssertEqual(notAnswered.copied, "/ask Are we done?", "Copy takes it, to be pasted and asked again")
         XCTAssertNil(composer.statusMessage, "the status line is a message's")
         XCTAssertEqual(composer.prompt, "", "a question writes the field once, when it empties it")
         XCTAssertFalse(composer.isAsking)
@@ -714,6 +733,22 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertTrue(copilot.questions.isEmpty)
     }
 
+    func testAQuestionTooLongToAskIsRefusedBeforeTheFieldIsEmptied() async {
+        let copilot = Copilot()
+        let composer = copilot.composer()
+        let limit = SessionInputValidation.maximumPromptBytes
+        composer.prompt = "/ask " + String(repeating: "a", count: limit)
+        XCTAssertNil(composer.slashCommandBlockedReason)
+        let draft = "/ask " + String(repeating: "a", count: limit + 1)
+        composer.prompt = draft
+        XCTAssertEqual(composer.slashCommandBlockedReason, ComposerSlashCommand.askTooLong)
+        XCTAssertFalse(composer.canSend(workflow: workflow(), operation: operation))
+        await run(draft, in: composer)
+        XCTAssertEqual(composer.prompt, draft)
+        XCTAssertNil(composer.sidePanel)
+        XCTAssertTrue(copilot.questions.isEmpty)
+    }
+
     func testTheComposerSaysWhatAQuestionReadsOnlyWhenTheTrackerHasCounted() {
         let composer = Copilot().composer()
         composer.prompt = "/ask Are we done?"
@@ -735,6 +770,10 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(Composer.SidePanel.asking(question: "Are we done?", since: Date()).title, "/ask Are we done?")
         XCTAssertEqual(
             Composer.SidePanel.noAnswer.title, "No side answer in this conversation yet. Type /ask and a question.")
+        // Copy takes an answer; there is nothing to take while Copilot answers or when there is no answer.
+        XCTAssertEqual(Composer.SidePanel.answered(question: "Are we done?", answer: "Not yet.").copied, "Not yet.")
+        XCTAssertNil(Composer.SidePanel.asking(question: "Are we done?", since: Date()).copied)
+        XCTAssertNil(Composer.SidePanel.noAnswer.copied)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
         SideAnswerView.copy("Not yet.", to: pasteboard)

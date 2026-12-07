@@ -109,7 +109,7 @@ struct TranscriptPromptComposerView: View {
         }
     }
 
-    /// A side question's panel: the question with Copy and Close, and the answer in its own view.
+    /// A side question's panel: the question with Copy and Close, and the answer or why there is none.
     @ViewBuilder
     private var sideQuestionPanel: some View {
         if let panel = composer.sidePanel {
@@ -119,8 +119,8 @@ struct TranscriptPromptComposerView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    if case .answered(_, let answer) = panel {
-                        Button("Copy") { SideAnswerView.copy(answer) }
+                    if let copied = panel.copied {
+                        Button("Copy") { SideAnswerView.copy(copied) }
                     }
                     Button("Close", action: composer.closeSidePanel)
                 }
