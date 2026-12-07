@@ -1741,7 +1741,7 @@ final class SendToSeveralEditor: NSObject {
     }
 
     /// Puts the chosen reply's prompt in the editor, as an edit of its own that Undo takes back.
-    /// Nothing is sent until Send.
+    /// Nothing is sent or asked until the dialog's button.
     @objc private func quickReplyChosen(_ sender: NSPopUpButton) {
         guard let prompt = sender.selectedItem?.representedObject as? String else { return }
         // Cut off from the typing before it and after it, so the reply is one undo step.
@@ -1751,8 +1751,8 @@ final class SendToSeveralEditor: NSObject {
         textView.breakUndoCoalescing()
     }
 
-    /// The checked sessions in the list's order and the prompt, or nil when the dialog is cancelled.
-    /// A send with nothing checked, or with a prompt that can't be sent, says so and stays open.
+    /// The checked sessions in the list's order and the prompt or question, or nil when the dialog is
+    /// cancelled. With nothing checked, or with a text that can't be sent or asked, it says so and stays open.
     func run(
         present: @MainActor (NSAlert) -> NSApplication.ModalResponse
     ) -> (sessions: [Session], prompt: String)? {

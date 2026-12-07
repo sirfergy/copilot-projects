@@ -174,10 +174,7 @@ final class RemoteModelBridge: SessionHost {
         sessionId: String, question: String, operation: CLIOperationRequest
     ) async -> RemoteSideQuestionResult {
         guard let model else { return .refused(code: "unavailable", reason: "Copilot Projects is closing.") }
-        var request = ControlRequest(command: "ask-session")
-        request.sessionId = sessionId
-        request.prompt = question
-        let response = await model.askSessionCommand(request, operation: operation)
+        let response = await model.askSideQuestion(question, sessionId: sessionId, operation: operation)
         return response.ok
             ? .answered(response.text ?? "")
             : .refused(code: response.code ?? "", reason: response.error ?? "")

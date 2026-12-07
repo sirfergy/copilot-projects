@@ -160,21 +160,26 @@ extension AppModel {
             code: "rejected")
     }
 
-    /// Asks a session's Copilot a side question as `ask-session` does: the composer's `/ask`, and each
-    /// session of Ask Several Sessions….
-    func askSideQuestion(_ question: String, sessionId: String) async -> ControlResponse {
+    /// Asks a session's Copilot a side question as `ask-session` does: the composer's `/ask`, each session
+    /// of Ask Several Sessions…, and a remote client, which gives its own `operation` for the question.
+    func askSideQuestion(
+        _ question: String, sessionId: String, operation: CLIOperationRequest? = nil,
+        pollInterval: Duration = .milliseconds(500)
+    ) async -> ControlResponse {
         var request = ControlRequest(command: "ask-session")
         request.sessionId = sessionId
         request.prompt = question
-        return await askSessionCommand(request)
+        return await askSessionCommand(request, operation: operation, pollInterval: pollInterval)
     }
 
     /// Session > Ask Several Sessions…: asks each session checked in the dialog the one side question, all
     /// at once, and shows them in the main window's column, in the dialog's order, with their answers as
     /// they come. While one of them is still being answered it asks nothing, says so, and shows the column.
-    func askSeveralSessionsInteractive() {
+    /// The column is shown in a main window that is opened if it was closed.
+    func askSeveralSessionsInteractive(pollInterval: Duration = .milliseconds(500)) {
         guard !severalAnswers.isAsking else {
             showsSeveralAnswers = true
+            requestMainWindow?()
             return presentAlert(
                 title: "The last question is still being answered",
                 message: "Ask the next when every session in the list has its answer, or the reason it has none.")
@@ -187,9 +192,10 @@ extension AppModel {
                 panel: .asking(question: question, since: Date()))
         }
         showsSeveralAnswers = true
+        requestMainWindow?()
         for session in sessions {
             Task {
-                let response = await askSideQuestion(question, sessionId: session.id)
+                let response = await askSideQuestion(question, sessionId: session.id, pollInterval: pollInterval)
                 severalAnswers.fill(session.id, with: .init(question: question, response: response))
             }
         }

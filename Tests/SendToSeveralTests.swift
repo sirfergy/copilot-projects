@@ -483,7 +483,7 @@ final class SendToSeveralTests: XCTestCase {
             return .alertFirstButtonReturn
         }]
         XCTAssertFalse(model.showsSeveralAnswers)
-        model.askSeveralSessionsInteractive()
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         // The main window shows the column, with a row for each checked session at once, in the dialog's
         // order and named with its project, each counting.
         XCTAssertTrue(model.showsSeveralAnswers)
@@ -520,7 +520,7 @@ final class SendToSeveralTests: XCTestCase {
             park("review", .parked)
             return .alertFirstButtonReturn
         }]
-        model.askSeveralSessionsInteractive()
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         let parked = "The session is parked, so its Copilot cannot be asked. Run copilot-projects "
             + "unpark-session --session review, then ask again."
         let noTracker = "the session's tracker is not ready; try again"
@@ -564,25 +564,30 @@ final class SendToSeveralTests: XCTestCase {
                 return .alertFirstButtonReturn
             },
         ]
-        // Asked with nothing checked, or with no question, the dialog stays; cancelled, nothing is asked
-        // and no column is shown.
-        model.askSeveralSessionsInteractive()
-        XCTAssertEqual([shown, list.count], [3, 0])
+        var windows = 0
+        model.requestMainWindow = { windows += 1 }
+        // Asked with nothing checked, or with no question, the dialog stays; cancelled, nothing is asked,
+        // no column is shown and the main window is not asked for.
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertEqual([shown, list.count, windows], [3, 0, 0])
         XCTAssertFalse(model.showsSeveralAnswers)
         XCTAssertNil(try asked("ship"))
 
-        model.askSeveralSessionsInteractive()
+        // Asked, the column is shown in the main window, which is opened if it was closed.
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertEqual(windows, 1)
         await waitForList(["Ship it — Features: /ask Are we done? is asked"])
         // While that one is being answered the command asks nothing: it says so without the dialog, and
-        // shows the column again when it had been closed.
+        // shows the column again, in the main window, when either had been closed.
         model.showsSeveralAnswers = false
-        model.askSeveralSessionsInteractive()
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         XCTAssertEqual(shown, 4)
         XCTAssertEqual(alerts, [[
             "The last question is still being answered",
             "Ask the next when every session in the list has its answer, or the reason it has none.",
         ]])
         XCTAssertTrue(model.showsSeveralAnswers)
+        XCTAssertEqual(windows, 2)
         XCTAssertEqual(list, ["Ship it — Features: /ask Are we done? is asked"])
         try await waitUntilAsked("ship")
         try answer("ship", "Yes.")
@@ -591,7 +596,7 @@ final class SendToSeveralTests: XCTestCase {
         // Every row is done, so the next question is asked: its list replaces the first, and the column
         // that was closed is shown again.
         model.showsSeveralAnswers = false
-        model.askSeveralSessionsInteractive()
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         XCTAssertTrue(model.showsSeveralAnswers)
         await waitForList(["Docs — Website: /ask And now? is asked"])
         try await waitUntilAsked("docs")
@@ -609,7 +614,7 @@ final class SendToSeveralTests: XCTestCase {
             textView(alert).string = "Are we done?"
             return .alertFirstButtonReturn
         }]
-        model.askSeveralSessionsInteractive()
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
         try await waitUntilAsked("ship", "review")
         try answer("ship", "**Not yet.** Two tests fail.")
         let noTracker = "the session's tracker is not ready; try again"
