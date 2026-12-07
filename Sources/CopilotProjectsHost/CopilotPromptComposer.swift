@@ -526,7 +526,7 @@ final class DesktopSessionPromptComposer: ObservableObject {
         var announcement: String? {
             if case .answered = self { return "Copilot answered the side question" }
             if case .failed(_, let reason) = self { return reason }
-            return nil
+            return self == .noAnswer ? title : nil
         }
 
         var title: String {

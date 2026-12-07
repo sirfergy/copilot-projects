@@ -290,8 +290,9 @@ for the next message. A panel by the composer counts the seconds while Copilot a
 then shows the answer, drawn as Copilot's replies are: it stays while you type and while
 the transcript updates, scrolls when it is long, and its text can be selected. **Copy**
 copies the answer, and **Close** or Escape in the composer closes the panel; the next
-answer replaces it. `/ask` on its own reopens the last answer if it was given in the
-conversation the session is in now, and otherwise says so. Before you run a question the
+answer replaces it. `/ask` on its own reopens the last answer to a question asked from the
+composer or with `ask-session` (one typed in the session's terminal is not kept) if it was
+given in the conversation the session is in now, and otherwise says so. Before you run a question the
 composer says how many tokens Copilot's context holds, which is about what the question
 reads, when the session's tracker has counted them; it has not before a conversation's
 first turn or just after the tracker restarted. One question at a time: until the first is

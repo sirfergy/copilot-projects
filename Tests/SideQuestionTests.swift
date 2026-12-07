@@ -783,12 +783,13 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(Composer.SidePanel.answered(question: "Are we done?", answer: "Not yet.").copied, "Not yet.")
         XCTAssertNil(Composer.SidePanel.asking(question: "Are we done?", since: Date()).copied)
         XCTAssertNil(Composer.SidePanel.noAnswer.copied)
-        // VoiceOver is told that there is an answer, not the answer, and nothing for the other two.
+        // VoiceOver is told that there is an answer, not the answer, or that there is none to reopen, and
+        // nothing while Copilot answers.
         XCTAssertEqual(
             Composer.SidePanel.answered(question: "Are we done?", answer: "Not yet.").announcement,
             "Copilot answered the side question")
         XCTAssertNil(Composer.SidePanel.asking(question: "Are we done?", since: Date()).announcement)
-        XCTAssertNil(Composer.SidePanel.noAnswer.announcement)
+        XCTAssertEqual(Composer.SidePanel.noAnswer.announcement, Composer.SidePanel.noAnswer.title)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
         SideAnswerView.copy("Not yet.", to: pasteboard)
