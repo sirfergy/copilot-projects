@@ -300,6 +300,17 @@ struct CLIOperationAdapter {
         )
     }
 
+    /// Takes back a request whose caller has stopped waiting for it: removes its handoff while the file
+    /// still names that operation, so that no tracker takes it up later. Another operation's is left.
+    func takeBack(sessionId: String, kind: CLISDKOperationKind, operation: CLIOperationRequest) {
+        let url = SessionArtifacts.cliOperationHandoffURL(
+            sessionId: sessionId, suffix: "\(kind.rawValue).json", sessionsDirectory: activityDirectory)
+        guard let data = try? Data(contentsOf: url),
+              let handed = try? JSONDecoder().decode(ExistingOperationHandoff.self, from: data),
+              handed.operationId == operation.operationId else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// The fresh snapshot a receipt-correlated operation would bind to right
     /// now, or nil when one would be refused before its payload is validated.
     func loadReceiptBoundSnapshot(
