@@ -146,24 +146,31 @@ struct TranscriptPromptComposerView: View {
         }
     }
 
+    /// A chip sends its prompt, or when `editing` puts it in the field instead, focused and unsent. Either
+    /// way only over a blank draft.
+    func chooseQuickReply(_ item: QuickReplyItem, editing: Bool) {
+        guard Self.canShowQuickReplies(
+            showQuickReplyChips: showQuickReplyChips, composer: composer, workflow: liveWorkflow,
+            operation: liveOperation, now: Date()
+        ) else { return }
+        composer.prompt = item.prompt
+        if editing { promptFocused = true } else { submitPrompt() }
+    }
+
     @ViewBuilder
     private func quickReplyStrip(replies: [QuickReplyItem]) -> some View {
         QuickReplyFlowLayout {
             ForEach(replies) { item in
-                Button(item.label) {
-                    guard Self.canShowQuickReplies(
-                        showQuickReplyChips: showQuickReplyChips,
-                        composer: composer,
-                        workflow: liveWorkflow,
-                        operation: liveOperation,
-                        now: Date()
-                    ) else { return }
-                    composer.prompt = item.prompt
-                    submitPrompt()
-                }
+                Button(item.label) { chooseQuickReply(item, editing: false) }
                 .lineLimit(1)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                // The click itself says whether Option was down. A press that is no click, as VoiceOver
+                // makes it, sends.
+                .highPriorityGesture(TapGesture().modifiers(.option).onEnded { chooseQuickReply(item, editing: true) })
+                .help("Option-click to edit before sending")
+                .accessibilityHint("Sends this reply. To edit it first, use the Edit Before Sending action.")
+                .accessibilityAction(named: "Edit Before Sending") { chooseQuickReply(item, editing: true) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

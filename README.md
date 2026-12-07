@@ -47,6 +47,10 @@ Copilot is working and any messages Copilot has not taken yet. In the view you c
   `ask_user` question is answered, the answer becomes the next turn.
 - **Send a message** that steers the running task or queues after it, and attach
   screenshots or text files to it. Return sends it; `⇧Return` or `⌥Return` adds a line.
+- **Send a quick reply** by clicking one of the suggestions above the message field.
+  Option-click one, or use its **Edit Before Sending** accessibility action, to put its
+  prompt in the field and change it before sending. **Customize Quick Replies…** in the app
+  menu sets them.
 - **Send a queued message now, or take it back**, with **Send now** and **Take back**
   on a message marked **Queued**; see [Command-line access](#command-line-access) for
   what each does and its limits.

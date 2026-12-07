@@ -383,7 +383,7 @@ struct QuickRepliesSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(StudioStyle.secondaryText)
                 } else {
-                    Text("Labels must be unique (case-insensitive). Clicking a chip sends its prompt verbatim.")
+                    Text("Labels must be unique (case-insensitive). Clicking a chip sends its prompt verbatim; Option-clicking lets you edit it first.")
                         .font(.caption)
                         .foregroundStyle(StudioStyle.secondaryText)
                 }

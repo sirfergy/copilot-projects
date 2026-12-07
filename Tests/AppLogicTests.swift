@@ -16429,6 +16429,135 @@ final class AppLogicTests: XCTestCase {
         )
     }
 
+    /// What an accessibility element answers when asked by name: a hosted view's elements do not adopt
+    /// the accessibility protocol.
+    private func accessibilityAnswer(_ element: AnyObject, _ name: String) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    }
+
+    /// The first accessibility element under `root` with `label`.
+    private func accessibilityElement(under root: AnyObject, labelled label: String) -> AnyObject? {
+        if accessibilityAnswer(root, "accessibilityLabel") as? String == label { return root }
+        for child in accessibilityAnswer(root, "accessibilityChildren") as? [AnyObject] ?? [] {
+            if let found = accessibilityElement(under: child, labelled: label) { return found }
+        }
+        return nil
+    }
+
+    @MainActor
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testAChipEditsAtAnOptionClickOrByItsActionAndSendsOtherwiseAndDoesNeitherOverADraft() async throws {
+        _ = NSApplication.shared
+        let chipsKey = TranscriptPromptComposerView.showQuickReplyChipsKey
+        let listKey = QuickReplyConfiguration.storageKey
+        let saved = (UserDefaults.standard.object(forKey: chipsKey), UserDefaults.standard.object(forKey: listKey))
+        defer {
+            UserDefaults.standard.set(saved.0, forKey: chipsKey)
+            UserDefaults.standard.set(saved.1, forKey: listKey)
+        }
+        UserDefaults.standard.set(true, forKey: chipsKey)
+        let reply = QuickReplyItem(label: "Go on", prompt: "Please continue.")
+        XCTAssertEqual(QuickReplyConfiguration.save([reply], to: .standard), .success([reply]))
+        let workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: ["session-send"],
+            sendReady: true
+        )
+        let operation = AgentOperationProjection(conversationEpoch: "epoch-1", support: .receipts, receipts: [])
+        let composer = DesktopSessionPromptComposer(sessionId: UUID().uuidString)
+        var sent: [RemoteSessionAction] = []
+        let view = TranscriptPromptComposerView(
+            composer: composer, workflow: workflow, operation: operation,
+            workflowProvider: { workflow }, operationProvider: { operation },
+            onAction: { action in
+                sent.append(action)
+                return RemoteWorkflowActionResult(state: .applied)
+            },
+            onPreview: { _ in }
+        )
+
+        // Over a draft a chip does nothing, editing or not. The chips are hidden then, so no click reaches
+        // one: the check is called as the chip calls it.
+        composer.prompt = "Typed so far"
+        view.chooseQuickReply(reply, editing: true)
+        view.chooseQuickReply(reply, editing: false)
+        // A send is a task of the main actor started before this one, so it would have run by now.
+        await Task { @MainActor in }.value
+        XCTAssertEqual(composer.prompt, "Typed so far")
+        XCTAssertTrue(sent.isEmpty)
+        composer.prompt = ""
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -16_000, y: -16_000, width: 420, height: 120),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer {
+            window.makeFirstResponder(nil)
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key))
+        window.contentView = host
+        window.orderBack(nil)
+        await pump(host)
+        let firstChip = NSPoint(x: 40, y: host.bounds.maxY - 24)
+
+        // A click whose own event carries Option: the chip's prompt, not its label, is in the field, which
+        // has the focus, and nothing is sent. No key is held here, so it is the click that decides.
+        try sendClick(in: window, point: firstChip, modifierFlags: .option)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, reply.prompt)
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertTrue(composer.isPromptFieldFocused)
+
+        // The same when the app takes the click from its own queue, as it takes a person's.
+        composer.prompt = ""
+        await pump(host)
+        try sendClick(in: window, point: firstChip, modifierFlags: .option, throughTheAppsQueue: true)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, reply.prompt)
+        XCTAssertTrue(sent.isEmpty)
+
+        // A hosted view has accessibility elements only once the app is told that an assistive client is
+        // there.
+        let assistiveClient = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let hadAssistiveClient = NSApp.accessibilityAttributeValue(assistiveClient)
+        NSApp.accessibilitySetValue(true, forAttribute: assistiveClient)
+        defer { NSApp.accessibilitySetValue(hadAssistiveClient, forAttribute: assistiveClient) }
+        composer.prompt = ""
+        await pump(host)
+
+        // A press, as VoiceOver makes it, is no click and sends. It sends right after an Option-click too,
+        // while that click's mouse-up is still the last event the app took.
+        XCTAssertEqual(NSApp.currentEvent?.type, .leftMouseUp)
+        XCTAssertEqual(NSApp.currentEvent?.modifierFlags.contains(.option), true)
+        let send = RemoteSessionAction(kind: .send, prompt: reply.prompt, mode: .immediate)
+        var chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
+        _ = chip.perform(NSSelectorFromString("accessibilityPerformPress"))
+        await pump(host)
+        XCTAssertEqual(sent, [send])
+
+        // A plain click sends.
+        try sendClick(in: window, point: firstChip)
+        await pump(host)
+        XCTAssertEqual(sent, [send, send])
+
+        // The chip's own action, as VoiceOver offers it, edits.
+        chip = try XCTUnwrap(accessibilityElement(under: host, labelled: reply.label))
+        XCTAssertEqual(
+            accessibilityAnswer(chip, "accessibilityHelp") as? String,
+            "Sends this reply. To edit it first, use the Edit Before Sending action.")
+        let actions = accessibilityAnswer(chip, "accessibilityCustomActions") as? [NSAccessibilityCustomAction]
+        let edit = try XCTUnwrap(actions?.first { $0.name == "Edit Before Sending" })
+        XCTAssertEqual(edit.handler?(), true)
+        await pump(host)
+        XCTAssertEqual(composer.prompt, reply.prompt)
+        XCTAssertEqual(sent, [send, send])
+    }
+
     @MainActor
     func testDesktopComposerSplitSendButtonModesDisabledStatesAndClicks() async throws {
         _ = NSApplication.shared
@@ -16950,14 +17079,19 @@ final class AppLogicTests: XCTestCase {
         return result
     }
 
+    /// Clicks at `point`. With `throughTheAppsQueue` the app takes the click from its own queue, as it
+    /// takes a person's, so the click's mouse-up is then the last event the app took.
     @MainActor
-    private func sendClick(in window: NSWindow, point: NSPoint) throws {
+    private func sendClick(
+        in window: NSWindow, point: NSPoint, modifierFlags: NSEvent.ModifierFlags = [],
+        throughTheAppsQueue: Bool = false
+    ) throws {
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (type, delta): (NSEvent.EventType, TimeInterval) in [(.leftMouseDown, 0), (.leftMouseUp, 0.01)] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type,
                 location: point,
-                modifierFlags: [],
+                modifierFlags: modifierFlags,
                 timestamp: timestamp + delta,
                 windowNumber: window.windowNumber,
                 context: nil,
@@ -16965,7 +17099,14 @@ final class AppLogicTests: XCTestCase {
                 clickCount: 1,
                 pressure: type == .leftMouseDown ? 1 : 0
             ))
-            window.sendEvent(event)
+            if throughTheAppsQueue { NSApp.postEvent(event, atStart: false) } else { window.sendEvent(event) }
+        }
+        // Only the click is taken: whatever else waits in the queue stays there, as in every other test.
+        while throughTheAppsQueue, let event = NSApp.nextEvent(
+            matching: [.leftMouseDown, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.05), inMode: .default,
+            dequeue: true
+        ) {
+            NSApp.sendEvent(event)
         }
     }
 
