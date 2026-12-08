@@ -207,7 +207,8 @@ extension AppModel {
 
     /// The column's Close. A text that can only be selected, as an answer in the column is, gives up the
     /// keyboard, which then goes where it goes for the selected session: to the message field of its open
-    /// details, or else to the terminal. The terminal and a text being typed in keep a keyboard they have.
+    /// details, or else to its terminal, when that is shown. The terminal and a text being typed in keep a
+    /// keyboard they have.
     func closeSeveralAnswers() {
         showsSeveralAnswers = false
         if let window = activeController?.terminalView.window,

@@ -312,9 +312,10 @@ what its composer's panel would show. **Copy** in a row takes its answer or, whe
 has none, `/ask` with the question, to ask that session again from its composer. The
 column stays while you work, until its **Close**. If you had clicked in an answer, **Close**
 gives the keyboard to the selected session: to the message field of its open details, or
-else to its terminal. A selection in that session's own transcript gives the keyboard up the
-same way, and is cleared. A session that is being asked from its own composer, or with
-`ask-session`, has that command's reason in its row, and the others are still asked.
+else to its terminal, when that is shown. A selection in that session's own transcript
+gives the keyboard up the same way, and is cleared. A session that is being asked from its
+own composer, or with `ask-session`, has that command's reason in its row, and the others
+are still asked.
 
 The app parses a question's schema into a form, and the question card shows its
 fields in order: one choice, several choices, yes or no, a number, or text, with the
