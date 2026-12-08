@@ -1620,7 +1620,7 @@ final class SessionFinderModelTests: XCTestCase {
             if case .finished = finder.deepSearch { return true }
             return false
         }
-        // A slow CI runner can only lengthen this wait; without the delay it is a few milliseconds.
+        // A slow CI runner can only lengthen this wait.
         XCTAssertGreaterThanOrEqual(lastKeystroke.duration(to: .now), .milliseconds(100))
         XCTAssertTrue(ranker.queries.isEmpty)
         XCTAssertEqual(historySearcher.calls.map(\.query), ["migration"])
