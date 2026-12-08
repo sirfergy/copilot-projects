@@ -127,6 +127,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
 - **Notifications:** native macOS banners identify the originating project/session and
   automatically alert when Copilot has a question, needs permission, or finishes a task.
   Task completions include a short, plain-text preview of the completed turn's response.
+  A turn whose request failed is titled **Copilot's request failed** and shows the CLI's message
+  in place of the preview, as plain text under the preview's limits.
   Previews are derived locally (no extra model call),
   omit code blocks, and fall back to the generic alert when the matching transcript
   is unavailable. Response previews can appear on your lock screen.
