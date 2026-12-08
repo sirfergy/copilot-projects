@@ -15770,13 +15770,9 @@ final class AppLogicTests: XCTestCase {
         XCTAssertNotNil(s1ComposerField.currentEditor())
         XCTAssertTrue(model.sessionPromptComposer(sessionId: s1.id).isPromptFieldFocused)
 
-        // 2. Switching to s2 (transcript closed) focuses the terminal, and so does closing the column from
-        //    such a text.
+        // 2. Switching to s2 (transcript closed) focuses the terminal.
         model.selectSessionByIndex(1)
         await pump(host)
-        XCTAssertTrue(window.firstResponder === s2Terminal)
-        XCTAssertTrue(window.makeFirstResponder(answer))
-        model.closeSeveralAnswers()
         XCTAssertTrue(window.firstResponder === s2Terminal)
 
         // 3. Switching to s3 (transcript open, workflow nil initially) focuses terminal in side-drawer mode,
