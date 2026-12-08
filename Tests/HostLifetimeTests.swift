@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import CopilotProjectsCore
+import CopilotProjectsProtocol
 @testable import CopilotProjectsHost
 
 final class HostLifetimeTests: XCTestCase {
@@ -147,6 +148,53 @@ final class HostLifetimeTests: XCTestCase {
         model.focus(projectId: nil, sessionId: nil)
         XCTAssertEqual(opened, 1)
         XCTAssertTrue(model.projects.isEmpty)
+    }
+
+    @MainActor
+    func testClosingTheAnswersColumnGivesTheKeyboardToTheSelectedSession() throws {
+        try withFocusFixture { model, window, _, projects in
+            let sessionId = projects[0].sessions[0].id
+            let terminal = try XCTUnwrap(model.terminalView(for: sessionId))
+            let composer = model.sessionPromptComposer(sessionId: sessionId)
+            // A text that can be selected and not typed in, as an answer in the column is.
+            let text = NSTextView(frame: NSRect(x: 10, y: 710, width: 300, height: 24))
+            text.isEditable = false
+            window.contentView?.addSubview(text)
+
+            // From such a text the keyboard goes to the terminal, also while the session's details are open
+            // and have no message field.
+            XCTAssertTrue(window.makeFirstResponder(text))
+            model.closeSeveralAnswers()
+            XCTAssertTrue(window.firstResponder === terminal)
+            model.openTranscriptDrawer(sessionId: sessionId)
+            XCTAssertTrue(window.makeFirstResponder(text))
+            model.closeSeveralAnswers()
+            XCTAssertTrue(window.firstResponder === terminal)
+
+            // With a message field in the open details, that field is asked to take it, and the terminal
+            // does not.
+            var tracker = AgentActivitySnapshot.tracker(processing: false)
+            tracker.workflow = RemoteSessionWorkflow(
+                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+                capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true)
+            model.projects[0].sessions[0].agentActivity = tracker
+            composer.shouldFocusOnAppear = false
+            XCTAssertTrue(window.makeFirstResponder(text))
+            model.closeSeveralAnswers()
+            XCTAssertTrue(composer.shouldFocusOnAppear)
+            XCTAssertTrue(window.firstResponder === window)
+
+            // The terminal keeps a keyboard it has, and so does a text being typed in.
+            composer.shouldFocusOnAppear = false
+            XCTAssertTrue(window.makeFirstResponder(terminal))
+            model.closeSeveralAnswers()
+            XCTAssertTrue(window.firstResponder === terminal)
+            XCTAssertFalse(composer.shouldFocusOnAppear)
+            text.isEditable = true
+            XCTAssertTrue(window.makeFirstResponder(text))
+            model.closeSeveralAnswers()
+            XCTAssertTrue(window.firstResponder === text)
+        }
     }
 
     @MainActor

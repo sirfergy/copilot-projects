@@ -15756,6 +15756,20 @@ final class AppLogicTests: XCTestCase {
         XCTAssertTrue(model.sessionPromptComposer(sessionId: s1.id).isPromptFieldFocused)
         XCTAssertFalse(window.isKeyWindow)
 
+        // 1b. Closing the answers' column from a text that can only be selected, as an answer in it is, gives
+        //     the keyboard back to that message box.
+        let answer = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        answer.isEditable = false
+        host.addSubview(answer)
+        defer { answer.removeFromSuperview() }
+        XCTAssertTrue(window.makeFirstResponder(answer))
+        await pump(host)
+        XCTAssertNil(s1ComposerField.currentEditor())
+        model.closeSeveralAnswers()
+        await pump(host)
+        XCTAssertNotNil(s1ComposerField.currentEditor())
+        XCTAssertTrue(model.sessionPromptComposer(sessionId: s1.id).isPromptFieldFocused)
+
         // 2. Switching to s2 (transcript closed) focuses the terminal.
         model.selectSessionByIndex(1)
         await pump(host)

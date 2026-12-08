@@ -177,8 +177,15 @@ final class WorkspaceLayoutTests: XCTestCase {
             let texts = accessibilityTexts(under: root)
             XCTAssertTrue(texts.contains("Layout fixture — Projects"), "\(texts)")
 
-            // Its Close hides it, and the terminal has its width back, and the keyboard, which was nowhere.
-            _ = window.makeFirstResponder(nil)
+            // Its Close hides it, and the terminal has its width back, and the keyboard, which a text that can
+            // only be selected had while the session's details were open.
+            try model.openTranscriptDrawer(sessionId: XCTUnwrap(model.globalSelectedSessionId))
+            try await settle(window)
+            let answer = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+            answer.isEditable = false
+            try XCTUnwrap(root.superview).addSubview(answer)
+            defer { answer.removeFromSuperview() }
+            XCTAssertTrue(window.makeFirstResponder(answer))
             close = try XCTUnwrap(accessibilityElement(under: root, labelled: "Close"))
             _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
             let restored = try await restingWidth(of: terminal, in: window, column: false)
