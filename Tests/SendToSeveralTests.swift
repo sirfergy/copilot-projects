@@ -502,7 +502,7 @@ final class SendToSeveralTests: XCTestCase {
         await waitForList(["Ship it — Features: Not yet: two tests fail.", "Docs — Website: Yes."])
         XCTAssertFalse(model.severalAnswers.isAsking)
         XCTAssertEqual(said.last, "Ship it — Features: Copilot answered the side question")
-        // Asked once each: nothing is handed over again, and nothing was shown but the dialog.
+        // Asked once each: nothing is handed over again, and no alert was shown but the dialog.
         XCTAssertEqual([try asked("ship"), try asked("docs")], [nil, nil])
         XCTAssertEqual([shown, alerts.count], [1, 0])
     }

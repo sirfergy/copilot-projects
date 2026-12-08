@@ -185,7 +185,8 @@ extension AppModel {
                 message: "Ask the next when every session in the list has its answer, or the reason it has none.")
         }
         guard let (sessions, typed) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
-        // Plain line ends, as the dialog measured it and as Send to Several… sends its prompt; trimmed, as `/ask` is.
+        // Plain line ends, as the dialog measured it: the command counts the bytes it is handed. Trimmed, so the
+        // heading starts with the question.
         let question = typed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         severalAnswers.rows = sessions.map { session in

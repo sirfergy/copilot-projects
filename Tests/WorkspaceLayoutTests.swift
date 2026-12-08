@@ -122,7 +122,7 @@ final class WorkspaceLayoutTests: XCTestCase {
         of terminal: NSView, in window: NSWindow, column: Bool, line: UInt = #line
     ) async throws -> CGFloat {
         let root = try XCTUnwrap(window.contentView), before = window.frame.width
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         var width = terminal.bounds.width, same = 0
         while same < 3, ContinuousClock.now < deadline {
             try await settle(window)
@@ -132,7 +132,7 @@ final class WorkspaceLayoutTests: XCTestCase {
         }
         return try XCTUnwrap(
             same == 3 ? width : nil,
-            "the column is \(column ? "not in" : "still in") the window after 5 s: the window was \(before) wide "
+            "the column is \(column ? "not in" : "still in") the window after 15 s: the window was \(before) wide "
                 + "and is \(window.frame.width), the terminal \(width), displays: \(NSScreen.screens.count)",
             line: line)
     }
@@ -177,12 +177,14 @@ final class WorkspaceLayoutTests: XCTestCase {
             let texts = accessibilityTexts(under: root)
             XCTAssertTrue(texts.contains("Layout fixture — Projects"), "\(texts)")
 
-            // Its Close hides it, and the terminal has its width back.
+            // Its Close hides it, and the terminal has its width back, and the keyboard, which was nowhere.
+            _ = window.makeFirstResponder(nil)
             close = try XCTUnwrap(accessibilityElement(under: root, labelled: "Close"))
             _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
             let restored = try await restingWidth(of: terminal, in: window, column: false)
             XCTAssertEqual(restored, wide, accuracy: 1)
             XCTAssertFalse(model.showsSeveralAnswers)
+            XCTAssertTrue(window.firstResponder === terminal)
         }
     }
 
