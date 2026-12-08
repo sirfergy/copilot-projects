@@ -87,6 +87,10 @@ final class AppModel: ObservableObject {
     /// only when it changes, so this is the only record of how old a measurement is, which `list-hosts --json` prints.
     private(set) var hostHealthMeasuredAt = Date()
     let menuState = WorkspaceMenuState()
+    /// The answers to the question last asked with Ask Several Sessions…, and whether the main window
+    /// shows their column.
+    let severalAnswers = SeveralAnswers()
+    @Published var showsSeveralAnswers = false
     var requestMainWindow: (() -> Void)?
 
     var controllers: [String: TerminalController] = [:]

@@ -245,6 +245,19 @@ Every session the prompt reaches runs a
 turn on it. A prompt that decides something, such as approving a merge, decides it
 in every session you checked, including any you didn't read first.
 
+**Ask Several Sessions…**, below it in the Session menu, asks the sessions you check
+one [side question](#transcript-view) in the same dialog, all at once:
+each answers from its conversation as it does for `ask-session`, no turn runs, and
+nothing is added to any history. A column at the right of the window lists the
+sessions in the dialog's order, each named with its project, with the seconds it has
+been asked for and then its answer, or with why it has none in the words of
+`ask-session`. The column stays while you work in any session, and the terminal is
+narrower while it is shown; **Close** hides it, and the next question shows it
+again. Each answer costs what that command costs: the session's Copilot reads its
+whole conversation again. Until every session in the list has its answer or its
+reason, choosing the command again asks nothing and says so; the next question's
+list then replaces the one before.
+
 ### Find a session
 
 **Find Session…** (`⌘K`, also in the Session menu) lists every session across

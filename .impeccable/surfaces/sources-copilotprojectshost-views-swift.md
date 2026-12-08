@@ -61,3 +61,12 @@ session and returns focus to the terminal.
 FORM: a single 640x460pt sheet: 56pt search field, sectioned list, and 32pt
 footer with key legend and Luna status. Code-led; reviewed against rendered
 captures of the real views with synthetic data.
+
+## Extension: Ask Several Sessions
+
+An ordinary extension of this surface within Studio Console; no new tokens or
+world. Session > Ask Several Sessions… asks the checked sessions one side
+question and lists their answers in a trailing column beside the terminal, from
+the question until its Close. The question and Close stay at the top; a row for
+each session scrolls beneath them. While the column is shown the terminal keeps
+its 420pt minimum and may be under half the window width.

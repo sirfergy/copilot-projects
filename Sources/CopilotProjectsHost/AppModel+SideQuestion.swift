@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import CopilotProjectsCore
 import CopilotProjectsProtocol
 
@@ -160,6 +160,51 @@ extension AppModel {
             code: "rejected")
     }
 
+    /// Asks a session's Copilot a side question as `ask-session` does. A remote client gives its own
+    /// `operation` for the question.
+    func askSideQuestion(
+        _ question: String, sessionId: String, operation: CLIOperationRequest? = nil,
+        pollInterval: Duration = .milliseconds(500)
+    ) async -> ControlResponse {
+        var request = ControlRequest(command: "ask-session")
+        request.sessionId = sessionId
+        request.prompt = question
+        return await askSessionCommand(request, operation: operation, pollInterval: pollInterval)
+    }
+
+    /// Session > Ask Several Sessions…: asks each session checked in the dialog the one side question, all
+    /// at once, and shows them in the main window's column, in the dialog's order, with their answers as
+    /// they come. While one of them is still being answered it asks nothing, says so, and shows the column.
+    /// The column is shown in a main window that is opened if it was closed.
+    func askSeveralSessionsInteractive(pollInterval: Duration = .milliseconds(500)) {
+        guard !severalAnswers.isAsking else {
+            showsSeveralAnswers = true
+            requestMainWindow?()
+            return presentAlert(
+                title: "The last question is still being answered",
+                message: "Ask the next when every session in the list has its answer, or the reason it has none.")
+        }
+        guard let (sessions, typed) = severalSessionsEditor(asks: true).run(present: runAlert) else { return }
+        // Plain line ends, as the dialog measured it: the command counts the bytes it is handed. Trimmed, so the
+        // heading starts with the question.
+        let question = typed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        severalAnswers.rows = sessions.map { session in
+            let project = locateIndex(session.id).map { projects[$0.p].name }
+            return .init(
+                id: session.id, title: [session.title, project].compactMap { $0 }.joined(separator: " — "),
+                panel: .asking(question: question, since: Date()))
+        }
+        showsSeveralAnswers = true
+        requestMainWindow?()
+        for session in sessions {
+            Task {
+                let response = await askSideQuestion(question, sessionId: session.id, pollInterval: pollInterval)
+                severalAnswers.fill(session.id, with: .init(question: question, response: response))
+            }
+        }
+    }
+
     /// The session's last side answer, when it was given in the conversation the session is in now.
     /// The file outlives `/clear`, `/new` and a restart, and names the conversation it was asked in.
     func lastSideAnswer(sessionId: String) -> (question: String, answer: String)? {
@@ -169,5 +214,31 @@ extension AppModel {
               let snapshot = receiptBoundSnapshot(sessionId: sessionId, now: { Date() }),
               filed.copilotSessionId == snapshot.copilotSessionId else { return nil }
         return (filed.question, filed.answer)
+    }
+}
+
+/// The list of Ask Several Sessions…: a row for each session of the question last asked, in the dialog's
+/// order, titled with the session and its project, with what the composer's panel would show of it.
+@MainActor
+final class SeveralAnswers: ObservableObject {
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        var panel: DesktopSessionPromptComposer.SidePanel
+    }
+
+    @Published fileprivate(set) var rows: [Row] = []
+    /// Says to VoiceOver, after what it is saying, that a row has its answer or why it has none. A test replaces it.
+    var announce: (String) -> Void = {
+        let queued = AttributeContainer().accessibilitySpeechAnnouncementPriority(.low)
+        AccessibilityNotification.Announcement(AttributedString($0, attributes: queued)).post()
+    }
+
+    var isAsking: Bool { rows.contains { if case .asking = $0.panel { true } else { false } } }
+
+    fileprivate func fill(_ sessionId: String, with panel: DesktopSessionPromptComposer.SidePanel) {
+        guard let row = rows.firstIndex(where: { $0.id == sessionId }) else { return }
+        rows[row].panel = panel
+        if let said = panel.announcement { announce("\(rows[row].title): \(said)") }
     }
 }

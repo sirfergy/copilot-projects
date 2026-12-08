@@ -113,36 +113,8 @@ struct TranscriptPromptComposerView: View {
     @ViewBuilder
     private var sideQuestionPanel: some View {
         if let panel = composer.sidePanel {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(panel.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                    if let copied = panel.copied {
-                        Button("Copy") { SideAnswerView.copy(copied) }
-                    }
-                    Button("Close", action: composer.closeSidePanel)
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                if case .asking(_, let since) = panel {
-                    Text("Copilot is answering... \(Text(since, style: .timer))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if case .answered(_, let answer) = panel {
-                    SideAnswerView(answer: answer)
-                } else if case .failed(_, let reason) = panel {
-                    Text(reason)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(8)
-            .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("desktop-side-answer")
+            SidePanelView(title: panel.title, panel: panel, close: composer.closeSidePanel)
+                .accessibilityIdentifier("desktop-side-answer")
         }
     }
 
@@ -465,6 +437,76 @@ struct SideAnswerView: View {
         }
         .frame(maxHeight: Self.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What is shown of a side question under `title`: Copy, and the answer, the seconds it has been asked
+/// for, or why there is none. The composer's panel has the question as its title and Close; a row of Ask
+/// Several Sessions… has its session's title, which an assistive client is given with its Copy.
+struct SidePanelView: View {
+    let title: String
+    let panel: DesktopSessionPromptComposer.SidePanel
+    var close: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                if let copied = panel.copied {
+                    Button("Copy") { SideAnswerView.copy(copied) }
+                        .accessibilityLabel(close == nil ? "Copy, \(title)" : "Copy")
+                }
+                if let close { Button("Close", action: close) }
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            if case .asking(_, let since) = panel {
+                Text("Copilot is answering... \(Text(since, style: .timer))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if case .answered(_, let answer) = panel {
+                SideAnswerView(answer: answer)
+            } else if case .failed(_, let reason) = panel {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(8)
+        .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The column of Ask Several Sessions… in the main window: the question with Close, then each session
+/// asked with its answer.
+struct SeveralAnswersView: View {
+    @ObservedObject var answers: SeveralAnswers
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(answers.rows.first?.panel.title ?? "")
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button("Close", action: close)
+                    .buttonStyle(.borderless)
+            }
+            .padding([.horizontal, .top], 12)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(answers.rows) { SidePanelView(title: $0.title, panel: $0.panel) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .bottom], 12)
+            }
+        }
     }
 }
 

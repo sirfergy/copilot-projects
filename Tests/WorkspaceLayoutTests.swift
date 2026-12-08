@@ -56,6 +56,7 @@ final class WorkspaceLayoutTests: XCTestCase {
 
     @MainActor
     private func withWorkspace(
+        alertPresenter: @escaping (NSAlert) -> NSApplication.ModalResponse = { _ in .alertSecondButtonReturn },
         _ body: @MainActor (AppModel, Navigation, WorkspaceWindow) async throws -> Void
     ) async throws {
         _ = NSApplication.shared
@@ -94,7 +95,8 @@ final class WorkspaceLayoutTests: XCTestCase {
             projects: [project, Project(name: "Empty", cwd: root.path)], selectedProjectId: project.id))
         let model = AppModel(
             stateRepository: repository, isAppActive: { true },
-            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")),
+            alertPresenter: alertPresenter)
         defer { model.detachAllClients() }
         _ = try XCTUnwrap(model.controller(for: session.id))
         let navigation = Navigation()
@@ -110,6 +112,80 @@ final class WorkspaceLayoutTests: XCTestCase {
         }
         try await settle(window)
         try await body(model, navigation, window)
+    }
+
+    /// The terminal's width once the column is in the window, or out of it, and that width has come to rest:
+    /// a column slides in and out. When that takes too long, the failure says how wide the window was and
+    /// is, the terminal's width, and how many displays there are.
+    @MainActor
+    private func restingWidth(
+        of terminal: NSView, in window: NSWindow, column: Bool, line: UInt = #line
+    ) async throws -> CGFloat {
+        let root = try XCTUnwrap(window.contentView), before = window.frame.width
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        var width = terminal.bounds.width, same = 0
+        while same < 3, ContinuousClock.now < deadline {
+            try await settle(window)
+            let shown = accessibilityTexts(under: root).contains("/ask Are we done?")
+            same = shown == column && terminal.bounds.width == width ? same + 1 : 0
+            width = terminal.bounds.width
+        }
+        return try XCTUnwrap(
+            same == 3 ? width : nil,
+            "the column is \(column ? "not in" : "still in") the window after 15 s: the window was \(before) wide "
+                + "and is \(window.frame.width), the terminal \(width), displays: \(NSScreen.screens.count)",
+            line: line)
+    }
+
+    @MainActor
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testAQuestionToSeveralSessionsShowsItsColumnBesideANarrowerTerminalUntilItIsClosed() async throws {
+        try XCTSkipIf(
+            NSScreen.screens.isEmpty || CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+            "The system brings its column into a window only while a display is awake, and none is.")
+        // Checks the fixture's session in the dialog and asks. It has no tracker, so its row has a reason.
+        let ask: (NSAlert) -> NSApplication.ModalResponse = { alert in
+            let views = alert.accessoryView?.subviews ?? []
+            let boxes = views.compactMap { ($0 as? NSScrollView)?.documentView }.flatMap(\.subviews)
+            boxes.compactMap { $0 as? NSButton }.first { $0.title == "Layout fixture" }?.state = .on
+            views.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first?.string = "Are we done?"
+            return .alertFirstButtonReturn
+        }
+        try await withWorkspace(alertPresenter: ask) { model, _, window in
+            let root = try XCTUnwrap(window.contentView)
+            let terminal = try XCTUnwrap(model.activeController?.terminalView)
+            let restore = assistiveClient()
+            defer { restore() }
+            XCTAssertNil(accessibilityElement(under: root, labelled: "Close"))
+
+            // Asked in a window too narrow for its panes and the column, the terminal keeps its least width.
+            window.setContentSize(NSSize(width: 820, height: 520))
+            try await settle(window)
+            model.askSeveralSessionsInteractive()
+            let small = try await restingWidth(of: terminal, in: window, column: true)
+            XCTAssertGreaterThanOrEqual(small, 420)
+            var close = try XCTUnwrap(accessibilityElement(under: root, labelled: "Close"))
+            _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+
+            // The next question shows the column again. In a wide window the terminal is narrower by it.
+            window.setContentSize(NSSize(width: 1280, height: 800))
+            let wide = try await restingWidth(of: terminal, in: window, column: false)
+            model.askSeveralSessionsInteractive()
+            let narrow = try await restingWidth(of: terminal, in: window, column: true)
+            XCTAssertLessThan(narrow, wide - 250)
+            XCTAssertGreaterThanOrEqual(narrow, 420)
+            let texts = accessibilityTexts(under: root)
+            XCTAssertTrue(texts.contains("Layout fixture — Projects"), "\(texts)")
+
+            // Its Close hides it, and the terminal has its width back, and the keyboard, which was nowhere.
+            _ = window.makeFirstResponder(nil)
+            close = try XCTUnwrap(accessibilityElement(under: root, labelled: "Close"))
+            _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+            let restored = try await restingWidth(of: terminal, in: window, column: false)
+            XCTAssertEqual(restored, wide, accuracy: 1)
+            XCTAssertFalse(model.showsSeveralAnswers)
+            XCTAssertTrue(window.firstResponder === terminal)
+        }
     }
 
     @MainActor

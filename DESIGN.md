@@ -186,6 +186,9 @@ appears in the Sessions header rather than being repeated beneath the session ti
 Its session-details opener sits beside the terminal glyph in that heading,
 not over terminal output or in the native title strip. It appears only when
 transcript or workflow details are available and the drawer is closed.
+Ask Several Sessions… (Session menu) shows its list of answers in a trailing column beside the
+terminal/detail pane (280pt minimum, 360pt ideal, 600pt maximum) from the question
+until its Close.
 
 Projects can collapse immediately while Sessions remains visible. Visibility is
 scene-owned ephemeral `@State`, passed as a `Binding` through `MainWindowContent`;
