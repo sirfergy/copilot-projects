@@ -246,7 +246,9 @@ then the same without the parked symbol and its count,
 otherwise the first active status in waiting/failed/asking/running/background/scheduled/parked
 priority order. Sessions whose latest request failed count behind the session
 row's red exclamation. Tooltips and accessibility labels retain all active counts;
-project names have full-name tooltips. Names, counts, and idle labels inherit
+project names have full-name tooltips. A project that alerts only for questions
+and failures has a caption `bell.slash` beside its session count, with those
+words as its tooltip and accessibility label. Names, counts, and idle labels inherit
 List ink, with no custom selected-row foreground switch. Cross-project session
 drop requires Projects to be shown. New Project remains a borderless native
 button; session creation stays in the Sessions header's trailing split control.

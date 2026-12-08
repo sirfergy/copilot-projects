@@ -144,13 +144,13 @@ final class TrackerOnlyStatusTests: XCTestCase {
     }
 
     private func makeTab(
-        permissionDelay: UInt64 = 1_000_000, others: [Session] = []
+        permissionDelay: UInt64 = 1_000_000, others: [Session] = [], quiet: Bool = false
     ) throws -> Tab {
         let session = Session(title: "tracker", cwd: root.path)
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
-        try repository.save(PersistedState(
-            projects: [Project(name: "tracker", cwd: root.path, sessions: [session] + others)],
-            selectedProjectId: nil))
+        var project = Project(name: "tracker", cwd: root.path, sessions: [session] + others)
+        project.quiet = quiet
+        try repository.save(PersistedState(projects: [project], selectedProjectId: nil))
         let model = AppModel(
             stateRepository: repository,
             completionNotificationDelayNanoseconds: 5_000_000,
@@ -297,6 +297,74 @@ final class TrackerOnlyStatusTests: XCTestCase {
         tab.completeIfReady()
         XCTAssertEqual(tab.label, "Request failed")
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+    }
+
+    func testATurnThatFinishesInAQuietProjectLeavesTheDotWithoutAnAlert() throws {
+        let tab = try makeTab(quiet: true)
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        try tab.publish(.tracker(processing: false, idleGeneration: 2, at: tab.now))
+        tab.completeIfReady()
+        XCTAssertEqual(tab.label, "Finished")
+        XCTAssertEqual(tab.model.totalReady, 1, "the status bar counts it")
+        XCTAssertFalse(tab.session.hasUnread)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+
+        // With the setting off, the next turn alerts.
+        tab.model.setProjectQuiet(tab.model.projects[0].id, false)
+        try tab.publish(.tracker(processing: true, idleGeneration: 2, at: tab.now))
+        try tab.publish(.tracker(processing: false, idleGeneration: 3, at: tab.now))
+        tab.completeIfReady()
+        XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+    }
+
+    func testARequestThatFailsInAQuietProjectStillAlerts() throws {
+        let tab = try makeTab(quiet: true)
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var failed = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
+        failed.lastTurnError = TrackedTurnError(message: "The request failed.")
+        try tab.publish(failed)
+        tab.completeIfReady()
+        XCTAssertEqual(tab.label, "Request failed")
+        XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+    }
+
+    /// The setting holds a finished turn's alert and no other.
+    func testAQuestionAPermissionRequestAndAnAskInAQuietProjectStillAlert() async throws {
+        let tab = try makeTab(quiet: true)
+        try tab.publish(.tracker(processing: true, question: "Deploy?", at: tab.now))
+        XCTAssertEqual(tab.alerts.events.map(\.kind), [.elicitation])
+
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        let posted = expectation(description: "permission alert")
+        tab.alerts.onPost = { if $0.kind == .permission { posted.fulfill() } }
+        try tab.publish(.tracker(processing: true, permissions: ["request"], at: tab.now))
+        await fulfillment(of: [posted], timeout: 5)
+
+        tab.model.setAsk("Merge now or after the release", sessionId: tab.sid)
+        XCTAssertEqual(
+            tab.alerts.events.map(\.title),
+            ["Copilot has a question", "Copilot needs permission", "Asks you"])
+    }
+
+    func testAProjectsQuietSettingIsSavedOnlyWhileSet() throws {
+        let tab = try makeTab()
+        let project = tab.model.projects[0].id
+        let file = root.appendingPathComponent("state.json")
+        func saved() throws -> Bool? {
+            let state = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+            return try XCTUnwrap(state?["projects"] as? [[String: Any]])[0]["quiet"] as? Bool
+        }
+        XCTAssertNil(try saved())
+
+        tab.model.setProjectQuiet(project, true)
+        XCTAssertEqual(try saved(), true)
+        guard case .loaded(let reloaded) = StateRepository(path: file).load() else {
+            return XCTFail("expected the saved state")
+        }
+        XCTAssertTrue(reloaded.projects[0].quiet)
+
+        tab.model.setProjectQuiet(project, false)
+        XCTAssertNil(try saved(), "a project that is not quiet keeps its saved shape")
     }
 
     /// The idle the app compares against is the one before the request it is timing.

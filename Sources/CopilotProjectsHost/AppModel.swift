@@ -1086,6 +1086,12 @@ final class AppModel: ObservableObject {
         save()
     }
 
+    func setProjectQuiet(_ pid: String, _ quiet: Bool) {
+        guard let pi = projectIndex(pid), projects[pi].quiet != quiet else { return }
+        projects[pi].quiet = quiet
+        save()
+    }
+
     private var currentSelectedSessionId: String? {
         guard let pid = selectedProjectId, let pi = projectIndex(pid) else { return nil }
         return projects[pi].selectedSessionId

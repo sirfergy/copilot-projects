@@ -502,12 +502,20 @@ struct Project: Identifiable, Codable, Equatable {
     var name: String
     var cwd: String
     var defaultHostId: String?
+    /// The project's sessions alert only for a question or a failure: a turn that finishes keeps
+    /// its dot and posts no alert. Persisted only while set, so other projects keep their saved shape.
+    var quiet: Bool {
+        get { quietFlag == true }
+        set { quietFlag = newValue ? true : nil }
+    }
+    private var quietFlag: Bool?
     var sessions: [Session]
     var selectedSessionId: String?
     var creationFingerprint: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, name, cwd, defaultHostId, sessions, selectedSessionId, creationFingerprint
+        case quietFlag = "quiet"
     }
 
     init(id: String = UUID().uuidString,
@@ -532,6 +540,7 @@ struct Project: Identifiable, Codable, Equatable {
         self.name = try container.decode(String.self, forKey: .name)
         self.cwd = try container.decode(String.self, forKey: .cwd)
         self.defaultHostId = try container.decodeIfPresent(String.self, forKey: .defaultHostId)
+        self.quietFlag = try container.decodeIfPresent(Bool.self, forKey: .quietFlag)
         self.sessions = try container.decode([Session].self, forKey: .sessions)
         self.selectedSessionId = try container.decodeIfPresent(String.self, forKey: .selectedSessionId)
         self.creationFingerprint = try container.decodeIfPresent(String.self, forKey: .creationFingerprint)
