@@ -721,13 +721,15 @@ the waiting banner is dropped when the app reads the session's next turn at work
 session is opened or marked read first, and when by the session's idle the turn was aborted, a
 schedule is armed or the project alerts only for questions and failures. The unread mark stays
 until the session is read, as after any banner. A tracker that is lost does not release the
-banner. The tracker gives the main agent's idle with its reading of Copilot, so a reading that
-failed as the turn ended counts as that idle, and so does a next turn that is already under way.
-On a runtime that gives no reading the banner posts when the main agent goes idle, as before. It
-also posts at once, as before, when the snapshot the app holds as it marks the turn finished
-carries no idle time for the main agent: a turn the tracker ends from its own idle readings with
-no idle event, or an idle event that reaches the app with an idle reading taken before it and not
-yet refreshed by then. A scheduled turn completes without a banner.
+banner, and a shell that never ends leaves that turn without one. The tracker gives the main
+agent's idle with its reading of Copilot, so a reading that failed as the turn ended counts as
+that idle, and so does a next turn that is already under way. On a runtime that gives no reading
+the banner posts when the main agent goes idle, as before. It also posts at once, as before, when
+the snapshot the app holds as it marks the turn finished carries a reading that did not fail and
+no idle time for the main agent: a turn the tracker ends from its own idle readings with no idle
+event, or an idle event that reaches the app with an idle reading taken before it and not yet
+refreshed by then. When the reading has failed by then, that turn's banner waits too, and posts
+only if the session's idle event still comes. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its
 tracker alone:

@@ -718,7 +718,7 @@ extension AppModel {
         guard !projects[loc.p].sessions[loc.s].hasBackgroundWork else { return }
         // A banner waits for the session's own idle, and its tab is marked at once, when the snapshot
         // gives a reason to think the session is not idle: the main loop's idle time without the
-        // session's, a reading that failed (it would have carried that time), or a next turn already
+        // session's, a reading that failed (it may have carried that time), or a next turn already
         // under way. A snapshot that gives none posts as before: a runtime with no reading, a
         // reading not yet taken, an idle reading with no idle time. Of 170 alerts in the 52 hours to
         // Dec 7, 24 came with a shell still running or as the last agent ended, 22 of them followed
