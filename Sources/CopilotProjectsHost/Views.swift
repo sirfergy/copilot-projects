@@ -50,11 +50,8 @@ struct RootView: View {
                     .frame(minWidth: 420, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .inspector(isPresented: $model.showsSeveralAnswers) {
-                    SeveralAnswersView(answers: model.severalAnswers) {
-                        model.showsSeveralAnswers = false
-                        model.focusActiveTerminal()
-                    }
-                    .inspectorColumnWidth(min: 280, ideal: 360, max: 600)
+                    SeveralAnswersView(answers: model.severalAnswers) { model.closeSeveralAnswers() }
+                        .inspectorColumnWidth(min: 280, ideal: 360, max: 600)
                 }
             }
         }
