@@ -716,20 +716,23 @@ extension AppModel {
         }
         guard projects[loc.p].sessions[loc.s].status == .idle else { return }
         guard !projects[loc.p].sessions[loc.s].hasBackgroundWork else { return }
-        // A turn whose main loop is idle before its session marks its tab now, and its banner waits
-        // for the session's own idle unless its request failed: a shell it started still runs, or
-        // its last agent has just ended, and the session goes on by itself. Of 170 alerts in the 52
-        // hours to Dec 7, 24 were such, 22 of them followed by a turn nobody typed. The tracker
-        // gives the loop's idle time with its reading, so a reading that failed counts as that time:
-        // 538 timed out from Nov 9 to Nov 13. Once the tab is marked, the session's idle time alone
-        // ends the wait, whatever the reading says and whether or not the tracker is still there.
+        // A banner waits for the session's own idle, and its tab is marked at once, when the snapshot
+        // gives a reason to think the session is not idle: the main loop's idle time without the
+        // session's, a reading that failed (it would have carried that time), or a next turn already
+        // under way. A snapshot that gives none posts as before: a runtime with no reading, a
+        // reading not yet taken, an idle reading with no idle time. Of 170 alerts in the 52 hours to
+        // Dec 7, 24 came with a shell still running or as the last agent ended, 22 of them followed
+        // by a turn nobody typed, one 64 ms before it; 538 readings timed out from Nov 9 to Nov 13.
+        // Once the tab is marked, only the session's idle time or a failure ends the wait, whatever
+        // the reading says and whether or not the tracker is still there.
         let failure = projects[loc.p].sessions[loc.s].failedRequest
         // With its alert still pending, a completed turn is one whose tab an earlier pass marked.
         let marked = projects[loc.p].sessions[loc.s].turnCompleted
         let reading = snapshotActivity?.runtimeActivity
+        let readingFailed = reading?.error.map { !["unsupported", "remote", "pending"].contains($0) } == true
         let bannerWaits = failure == nil && snapshotActivity?.sessionIdleAtMilliseconds == nil
-            && (marked || reading?.idleAtMilliseconds != nil
-                || reading?.error.map { !["unsupported", "remote", "pending"].contains($0) } == true)
+            && (marked || reading?.idleAtMilliseconds != nil || readingFailed
+                || snapshotActivity?.foregroundTurnActive == true)
         guard !(marked && bannerWaits) else { return }
         completionPending.remove(sessionId)
         let summaryContext = completionSummaryContexts.removeValue(forKey: sessionId)

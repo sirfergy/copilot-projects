@@ -718,9 +718,12 @@ when the session's next turn starts first, when the session is opened or marked 
 when by the session's idle a schedule is armed or the project alerts only for questions and
 failures. The unread mark stays until the session is read, as after any banner. A tracker that
 is lost does not release the banner. The tracker gives the main agent's idle with its reading of
-Copilot, so a reading that failed as the turn ended counts as that idle, and on a runtime that
-gives no reading the banner posts when the main agent goes idle, as before. The SDK's root
-`session.idle` clears the background indication
+Copilot, so a reading that failed as the turn ended counts as that idle, and so does a next turn
+that is already under way. On a runtime that gives no reading the banner posts when the main
+agent goes idle, as before. It also posts at once, as before, when the snapshot that ends the
+turn carries no idle time for the main agent: a turn the tracker ends from its own idle readings
+with no idle event, or an idle event whose refreshed reading is more than a second behind. The
+SDK's root `session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its

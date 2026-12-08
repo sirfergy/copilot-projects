@@ -318,6 +318,41 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
     }
 
+    /// One scan can read the last agent's end together with the next turn's start, whose reading
+    /// the tracker has withdrawn. On Dec 7 that turn began 64 ms after the agent ended.
+    func testANextTurnReadWithTheLastAgentsEndGetsNoBanner() throws {
+        let tab = try makeTab()
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var waiting = idle(session: false, at: tab.now)
+        waiting.activeSubagents = [
+            TrackedSubagent(id: "agent", name: "reviewer", description: "", model: nil)
+        ]
+        try tab.publish(waiting)
+        tab.completeIfReady()
+        var started = AgentActivitySnapshot.tracker(processing: false, turn: true, at: tab.now)
+        started.runtimeActivity = RuntimeActivitySnapshot(
+            processing: nil, observedAtMilliseconds: nil, idleAtMilliseconds: nil, error: "pending")
+        try tab.publish(started)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+    }
+
+    /// What holds a banner at a turn's end holds one that waited, when it is so by the session's idle.
+    func testAWaitingBannerIsDroppedByAScheduleAQuietProjectOrAnAbortAtTheSessionsIdle() throws {
+        for change in ["schedule", "quiet", "abort"] {
+            let tab = try makeTab()
+            try tab.publish(.tracker(processing: true, at: tab.now))
+            try tab.publish(idle(session: false, at: tab.now))
+            tab.completeIfReady()
+            var ended = idle(session: true, at: tab.now)
+            if change == "schedule" { ended.schedules = [armedSchedule] }
+            if change == "quiet" { tab.model.setProjectQuiet(tab.model.projects[0].id, true) }
+            ended.lastIdleAborted = change == "abort"
+            try tab.publish(ended)
+            XCTAssertTrue(tab.alerts.events.isEmpty, change)
+            XCTAssertEqual(tab.label, "Finished", change)
+        }
+    }
+
     func testARequestThatFailsBeforeItsSessionIsIdleAlertsAtOnce() throws {
         let tab = try makeTab()
         try tab.publish(.tracker(processing: true, at: tab.now))
