@@ -764,6 +764,7 @@ extension AppModel {
                 updateDockBadge()
                 completionPending.insert(sessionId)
                 completionSummaryContexts[sessionId] = summaryContext
+                foregroundIdleGenerationBaselines[sessionId] = baseline
                 return
             }
             // A failed turn has no preview: a summary context would post none in place of its message.

@@ -367,6 +367,30 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.alerts.events.map(\.title), ["Copilot's request failed"])
     }
 
+    /// The abort flag is the last idle event's, so through a wait it is still the turn before's.
+    func testAFailureDuringAWaitAlertsThoughTheTurnBeforeWasAborted() throws {
+        let tab = try makeTab()
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var aborted = idle(session: true, at: tab.now)
+        aborted.lastIdleAborted = true
+        try tab.publish(aborted)
+        tab.completeIfReady()
+
+        var next = AgentActivitySnapshot.tracker(processing: true, idleGeneration: 2, at: tab.now)
+        next.lastIdleAborted = true
+        try tab.publish(next)
+        var waiting = idle(session: false, after: 2, at: tab.now)
+        waiting.lastIdleAborted = true
+        try tab.publish(waiting)
+        tab.completeIfReady()
+        XCTAssertTrue(tab.alerts.events.isEmpty, "the banner waits")
+
+        // Copilot's shutdown lets the tracker report a failure with no idle event.
+        waiting.lastTurnError = TrackedTurnError(message: "The request failed.")
+        try tab.publish(waiting)
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Copilot's request failed"])
+    }
+
     func testATabReadWhileItsBannerWaitsGetsNoBannerUnlessTheRequestFailed() throws {
         let tab = try makeTab()
         try tab.publish(.tracker(processing: true, at: tab.now))
