@@ -683,7 +683,16 @@ Finished/blue-dot indicator, and nothing is posted later for it. The app reads t
 and the failure when it marks the turn finished. A failure the tracker reports only after that
 posts none. The app uses the last list its tracker read, normally refreshed every five seconds, so
 arming the first or stopping the last schedule shortly before then may not change that turn's
-banner. A question that the session's parent session has, to
+banner. A project whose context menu has **Alert Only for Questions and Failures** checked posts
+no banner for a finished turn either, unless the turn's request failed; a slashed bell beside the
+project's session count marks it. Such a turn still gets the Finished/blue-dot indicator. The
+project's questions, permission prompts, **Asks you** lines, `copilot-projects notify` lines and
+session-budget alerts post as before. The app learns that a request failed from the session's
+tracker, which reports a failure only once the session's own idle event has come. A turn that is
+marked finished before that, because the tracker ended it without that event or because it left a
+shell running, posts nothing in such a project, failed or not: its row says Finished, and Request
+failed if the tracker reports the failure later, with no banner then either. The setting is saved
+with the project. A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
 also within the same wait: at once, or, when the session has posted a banner of another question
 that is still open, once the app can tell that other question is answered; see

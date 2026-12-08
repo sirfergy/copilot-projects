@@ -657,6 +657,10 @@ struct SidebarView: View {
                             }
                         }
                         Divider()
+                        Toggle("Alert Only for Questions and Failures", isOn: Binding(
+                            get: { project.quiet },
+                            set: { model.setProjectQuiet(project.id, $0) }
+                        ))
                         Button("Rename…") { model.renameProjectInteractive(project.id) }
                         Divider()
                         Button("End Project", role: .destructive) {
@@ -707,6 +711,7 @@ struct ProjectRow: View, Equatable {
             && lhs.project.id == rhs.project.id
             && lhs.project.name == rhs.project.name
             && lhs.project.defaultHostId == rhs.project.defaultHostId
+            && lhs.project.quiet == rhs.project.quiet
             && lhs.project.sessions.count == rhs.project.sessions.count
             && lhs.project.hasUnread == rhs.project.hasUnread
             && lhs.project.sessions.filter(\.isUnread).count == rhs.project.sessions.filter(\.isUnread).count
@@ -729,9 +734,17 @@ struct ProjectRow: View, Equatable {
                 if let hostLabel = hostDisplayName ?? project.defaultHostId, !hostLabel.isEmpty {
                     HostBadge(name: hostLabel)
                 }
-                Text("\(project.sessions.count) session\(project.sessions.count == 1 ? "" : "s")")
-                    .font(.caption)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text("\(project.sessions.count) session\(project.sessions.count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .lineLimit(1)
+                    if project.quiet {
+                        Image(systemName: "bell.slash")
+                            .font(.caption)
+                            .help("Alerts only for questions and failures")
+                            .accessibilityLabel("Alerts only for questions and failures")
+                    }
+                }
                 statusLine
                     .font(.caption)
                     .lineLimit(1)
