@@ -688,9 +688,11 @@ no banner for a finished turn either, unless the turn's request failed; a slashe
 project's session count marks it. Such a turn still gets the Finished/blue-dot indicator. The
 project's questions, permission prompts, **Asks you** lines, `copilot-projects notify` lines and
 session-budget alerts post as before. The app learns that a request failed from the session's
-tracker, and the tracker reports no failure for a turn it ends without an idle event of its own,
-so in such a project that turn posts nothing, failed or not, and its row still says Finished.
-The setting is saved with the project. A question that the session's parent session has, to
+tracker, which reports a failure only once the session's own idle event has come. A turn that is
+marked finished before that, because the tracker ended it without that event or because it left a
+shell running, posts nothing in such a project, failed or not: its row says Finished, and Request
+failed if the tracker reports the failure later, with no banner then either. The setting is saved
+with the project. A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
 also within the same wait: at once, or, when the session has posted a banner of another question
 that is still open, once the app can tell that other question is answered; see
