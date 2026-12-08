@@ -734,6 +734,7 @@ extension AppModel {
             // followed by a turn nobody typed.
             let session = projects[loc.p].sessions[loc.s]
             guard session.schedules.isEmpty || session.failedRequest != nil else { return }
+            guard !projects[loc.p].quiet || session.failedRequest != nil else { return }
             postNotification(
                 projectId: projects[loc.p].id,
                 sessionId: sessionId,
