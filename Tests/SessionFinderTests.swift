@@ -1603,12 +1603,15 @@ final class SessionFinderModelTests: XCTestCase {
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
 
-        try await Task.sleep(nanoseconds: 30_000_000)
+        // A yield, not a sleep: a timed pause here is compared with the finder's delay, and on a
+        // slow CI runner the pause can outlast it.
+        await Task.yield()
         finder.query = "mi"
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
 
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await Task.yield()
+        let lastKeystroke = ContinuousClock.now
         finder.query = "migration"
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
@@ -1617,6 +1620,8 @@ final class SessionFinderModelTests: XCTestCase {
             if case .finished = finder.deepSearch { return true }
             return false
         }
+        // A slow CI runner can only lengthen this wait.
+        XCTAssertGreaterThanOrEqual(lastKeystroke.duration(to: .now), .milliseconds(100))
         XCTAssertTrue(ranker.queries.isEmpty)
         XCTAssertEqual(historySearcher.calls.map(\.query), ["migration"])
         XCTAssertEqual(finder.rows.map(\.id), [olderEntry.id])
