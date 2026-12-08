@@ -1603,12 +1603,15 @@ final class SessionFinderModelTests: XCTestCase {
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
 
-        try await Task.sleep(nanoseconds: 30_000_000)
+        // A yield, not a sleep: this test used to compare its own 30ms sleeps with the finder's
+        // delay, and on a slow CI runner a sleep outlasted it. A yield lets the pending debounce
+        // begin without asking for real time.
+        await Task.yield()
         finder.query = "mi"
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
 
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await Task.yield()
         finder.query = "migration"
         XCTAssertEqual(finder.deepSearch, .pending)
         XCTAssertTrue(historySearcher.calls.isEmpty)
