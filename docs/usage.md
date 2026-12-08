@@ -129,7 +129,7 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   Task completions include a short, plain-text preview of the completed turn's response.
   A turn whose request failed is titled **Copilot's request failed** and shows the CLI's message
   in place of the preview, as plain text under the preview's limits, when the tracker has reported
-  the failure by the time the turn is marked finished; otherwise it alerts as a finished turn does.
+  the failure by the time its banner posts; otherwise it alerts as a finished turn does.
   Previews are derived locally (no extra model call),
   omit code blocks, and fall back to the generic alert when the matching transcript
   is unavailable. Response previews and failure messages can appear on your lock screen.
@@ -724,10 +724,10 @@ until the session is read, as after any banner. A tracker that is lost does not 
 banner. The tracker gives the main agent's idle with its reading of Copilot, so a reading that
 failed as the turn ended counts as that idle, and so does a next turn that is already under way.
 On a runtime that gives no reading the banner posts when the main agent goes idle, as before. It
-also posts at once, as before, when the snapshot that ends the turn carries no idle time for the
-main agent: a turn the tracker ends from its own idle readings with no idle event, or an idle
-event that reaches the app with an idle reading taken before it and not yet refreshed. A
-scheduled turn completes without a banner.
+also posts at once, as before, when the snapshot the app holds as it marks the turn finished
+carries no idle time for the main agent: a turn the tracker ends from its own idle readings with
+no idle event, or an idle event that reaches the app with an idle reading taken before it and not
+yet refreshed by then. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its
 tracker alone:
