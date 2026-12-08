@@ -708,23 +708,26 @@ that is still open, once the app can tell that other question is answered; see
 A turn is complete when the tracker ends it, so one that starts and ends between two reads
 of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
-even when the main agent is idle. When the main agent goes idle before the session does with no
-agent listed, as when a shell the session started is still running or its last agent has just
-ended, the session is marked at once as a finished turn marks it (the Finished/blue-dot indicator
-and the unread mark), and only the banner waits for the session's own idle. A request that failed
-posts its banner at once, or at the session's idle when the tracker reports the failure only
-then, whether or not the session was read in between. Otherwise the waiting banner is dropped
-when the session's next turn starts first, when the session is opened or marked read first, and
-when by the session's idle a schedule is armed or the project alerts only for questions and
-failures. The unread mark stays until the session is read, as after any banner. A tracker that
-is lost does not release the banner. The tracker gives the main agent's idle with its reading of
-Copilot, so a reading that failed as the turn ended counts as that idle, and so does a next turn
-that is already under way. On a runtime that gives no reading the banner posts when the main
-agent goes idle, as before. It also posts at once, as before, when the snapshot that ends the
-turn carries no idle time for the main agent: a turn the tracker ends from its own idle readings
-with no idle event, or an idle event whose refreshed reading is more than a second behind. The
-SDK's root `session.idle` clears the background indication
-once that work drains. A scheduled turn completes without a banner.
+even when the main agent is idle. The SDK's root `session.idle` clears the background indication
+once that work drains. When the main agent goes idle before the session does with no agent
+listed, as when a shell the session started is still running or its last agent has just ended, a
+turn that would post a banner is marked at once as its banner would mark it (the
+Finished/blue-dot indicator and the unread mark), and only the banner waits for the session's own
+idle. A turn that would post none, as with a schedule armed or in a project that alerts only for
+questions and failures, is marked as before and nothing waits for it. A request that failed does
+not wait: its banner posts at once. When the tracker reports the failure only at the session's
+idle, a banner that waits posts then, whether or not the session was read in between. Otherwise
+the waiting banner is dropped when the session's next turn starts first, when the session is
+opened or marked read first, and when by the session's idle the turn was aborted, a schedule is
+armed or the project alerts only for questions and failures. The unread mark stays until the
+session is read, as after any banner. A tracker that is lost does not release the banner. The
+tracker gives the main agent's idle with its reading of Copilot, so a reading that failed as the
+turn ended counts as that idle, and so does a next turn that is already under way. On a runtime
+that gives no reading the banner posts when the main agent goes idle, as before. It also posts at
+once, as before, when the snapshot that ends the turn carries no idle time for the main agent: a
+turn the tracker ends from its own idle readings with no idle event, or an idle event that
+reaches the app with an idle reading taken before it and not yet refreshed. A scheduled turn
+completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its
 tracker alone:
