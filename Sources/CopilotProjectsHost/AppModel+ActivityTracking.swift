@@ -746,7 +746,10 @@ extension AppModel {
         // and that turn has been looked at.
         guard !marked || failure != nil || projects[loc.p].sessions[loc.s].finishedUnseen else { return }
         withCoalescedProjectPublications {
-            projects[loc.p].sessions[loc.s].finishedUnseen = true
+            // Lighting a dot that is lit renews the unread marker, which refuses a remote client's read of it.
+            if !projects[loc.p].sessions[loc.s].finishedUnseen {
+                projects[loc.p].sessions[loc.s].finishedUnseen = true
+            }
             // An aborted turn keeps the dot and posts no alert.
             guard !(snapshotActivity?.lastIdleAborted == true && idleIsCurrent) else { return }
             // So does a turn that ends with a schedule armed, unless its request failed: the session

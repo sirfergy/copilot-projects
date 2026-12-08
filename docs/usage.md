@@ -717,17 +717,17 @@ idle. A turn that would post none, as with a schedule armed or in a project that
 questions and failures, is marked as before and nothing waits for it. A request that failed does
 not wait: its banner posts at once. When the tracker reports the failure only at the session's
 idle, a banner that waits posts then, whether or not the session was read in between. Otherwise
-the waiting banner is dropped when the session's next turn starts first, when the session is
-opened or marked read first, and when by the session's idle the turn was aborted, a schedule is
-armed or the project alerts only for questions and failures. The unread mark stays until the
-session is read, as after any banner. A tracker that is lost does not release the banner. The
-tracker gives the main agent's idle with its reading of Copilot, so a reading that failed as the
-turn ended counts as that idle, and so does a next turn that is already under way. On a runtime
-that gives no reading the banner posts when the main agent goes idle, as before. It also posts at
-once, as before, when the snapshot that ends the turn carries no idle time for the main agent: a
-turn the tracker ends from its own idle readings with no idle event, or an idle event that
-reaches the app with an idle reading taken before it and not yet refreshed. A scheduled turn
-completes without a banner.
+the waiting banner is dropped when the app reads the session's next turn at work first, when the
+session is opened or marked read first, and when by the session's idle the turn was aborted, a
+schedule is armed or the project alerts only for questions and failures. The unread mark stays
+until the session is read, as after any banner. A tracker that is lost does not release the
+banner. The tracker gives the main agent's idle with its reading of Copilot, so a reading that
+failed as the turn ended counts as that idle, and so does a next turn that is already under way.
+On a runtime that gives no reading the banner posts when the main agent goes idle, as before. It
+also posts at once, as before, when the snapshot that ends the turn carries no idle time for the
+main agent: a turn the tracker ends from its own idle readings with no idle event, or an idle
+event that reaches the app with an idle reading taken before it and not yet refreshed. A
+scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its
 tracker alone:

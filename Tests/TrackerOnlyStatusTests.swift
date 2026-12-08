@@ -343,6 +343,7 @@ final class TrackerOnlyStatusTests: XCTestCase {
             try tab.publish(.tracker(processing: true, at: tab.now))
             try tab.publish(idle(session: false, at: tab.now))
             tab.completeIfReady()
+            let shown = tab.session.unreadMarker
             var ended = idle(session: true, at: tab.now)
             if change == "schedule" { ended.schedules = [armedSchedule] }
             if change == "quiet" { tab.model.setProjectQuiet(tab.model.projects[0].id, true) }
@@ -350,6 +351,9 @@ final class TrackerOnlyStatusTests: XCTestCase {
             try tab.publish(ended)
             XCTAssertTrue(tab.alerts.events.isEmpty, change)
             XCTAssertEqual(tab.label, "Finished", change)
+            // Nothing new came with the drop, so a remote client's read of what it was shown still counts.
+            tab.model.markSessionRead(sessionId: tab.sid, unreadMarker: shown)
+            XCTAssertEqual(tab.label, "Idle", change)
         }
     }
 
