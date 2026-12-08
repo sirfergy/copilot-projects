@@ -719,15 +719,17 @@ extension AppModel {
         // A turn whose main loop is idle before its session marks its tab now, and its banner waits
         // for the session's own idle unless its request failed: a shell it started still runs, or
         // its last agent has just ended, and the session goes on by itself. Of 170 alerts in the 52
-        // hours to Dec 7, 24 were such, 22 of them followed by a turn nobody typed. Once the tab is
-        // marked, the wait ends at the session's idle time alone: a reading that fails drops the
-        // loop's, and 538 timed out from Nov 9 to Nov 13.
+        // hours to Dec 7, 24 were such, 22 of them followed by a turn nobody typed. The tracker
+        // gives the loop's idle time with its reading, so a reading that failed counts as that time:
+        // 538 timed out from Nov 9 to Nov 13. Once the tab is marked, the session's idle time alone
+        // ends the wait, whatever the reading says and whether or not the tracker is still there.
         let failure = projects[loc.p].sessions[loc.s].failedRequest
         // With its alert still pending, a completed turn is one whose tab an earlier pass marked.
         let marked = projects[loc.p].sessions[loc.s].turnCompleted
-        let bannerWaits = failure == nil && (marked
-            ? snapshotActivity != nil && snapshotActivity?.sessionIdleAtMilliseconds == nil
-            : snapshotActivity?.mainLoopIdleAlone == true)
+        let reading = snapshotActivity?.runtimeActivity
+        let bannerWaits = failure == nil && snapshotActivity?.sessionIdleAtMilliseconds == nil
+            && (marked || reading?.idleAtMilliseconds != nil
+                || reading?.error.map { !["unsupported", "remote", "pending"].contains($0) } == true)
         guard !(marked && bannerWaits) else { return }
         completionPending.remove(sessionId)
         let summaryContext = completionSummaryContexts.removeValue(forKey: sessionId)

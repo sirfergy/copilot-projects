@@ -687,7 +687,9 @@ session has a scheduled prompt armed posts no banner either, however far off the
 run is, because the session will run again by itself. Such a turn still gets the
 Finished/blue-dot indicator, and nothing is posted later for it. The app reads the schedule list
 and the failure when it marks the turn finished. A failure the tracker reports only after that
-posts none. The app uses the last list its tracker read, normally refreshed every five seconds, so
+posts none, except for a turn whose banner waits for the session's idle (below): for that turn
+both are read again when the wait ends. The app uses the last list its tracker read, normally
+refreshed every five seconds, so
 arming the first or stopping the last schedule shortly before then may not change that turn's
 banner. A project whose context menu has **Alert Only for Questions and Failures** checked posts
 no banner for a finished turn either, unless the turn's request failed; a slashed bell beside the
@@ -709,9 +711,16 @@ holds both the banner and the Finished/blue-dot indicator while background agent
 even when the main agent is idle. When the main agent goes idle before the session does with no
 agent listed, as when a shell the session started is still running or its last agent has just
 ended, the session is marked at once as a finished turn marks it (the Finished/blue-dot indicator
-and the unread mark), and only the banner waits for the session's own idle, unless the request
-failed. That banner is dropped when the session's next turn starts first, and when the session is
-opened first. The SDK's root `session.idle` clears the background indication
+and the unread mark), and only the banner waits for the session's own idle. A request that failed
+posts its banner at once, or at the session's idle when the tracker reports the failure only
+then, whether or not the session was read in between. Otherwise the waiting banner is dropped
+when the session's next turn starts first, when the session is opened or marked read first, and
+when by the session's idle a schedule is armed or the project alerts only for questions and
+failures. The unread mark stays until the session is read, as after any banner. A tracker that
+is lost does not release the banner. The tracker gives the main agent's idle with its reading of
+Copilot, so a reading that failed as the turn ended counts as that idle, and on a runtime that
+gives no reading the banner posts when the main agent goes idle, as before. The SDK's root
+`session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its

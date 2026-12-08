@@ -258,6 +258,33 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.label, "Finished")
     }
 
+    /// A runtime that gives no reading, and a reading the tracker has yet to take, are not readings
+    /// that failed: the turn's banner posts as it did.
+    func testATurnThatEndsWithNoReadingToFailAlertsAtOnce() throws {
+        for error in ["unsupported", "remote", "pending"] {
+            let tab = try makeTab()
+            try tab.publish(.tracker(processing: true, at: tab.now))
+            try tab.publish(.tracker(processing: false, at: tab.now))
+            var none = AgentActivitySnapshot.tracker(processing: false, at: tab.now)
+            none.runtimeActivity = RuntimeActivitySnapshot(
+                processing: nil, observedAtMilliseconds: nil, idleAtMilliseconds: nil, error: error)
+            try tab.publish(none)
+            XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed], error)
+        }
+    }
+
+    func testALostTrackerDoesNotLetAWaitingBannerGo() throws {
+        let tab = try makeTab()
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        try tab.publish(idle(session: false, at: tab.now))
+        tab.completeIfReady()
+        tab.model.setLiveAgentSessionsForTesting([])
+        try tab.model.removeTracker(sessionId: tab.sid, now: tab.now)
+        XCTAssertEqual(tab.label, "Finished")
+        XCTAssertTrue(tab.session.hasUnread)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+    }
+
     /// A session that waits on agents and on a shell. On Dec 7 the last agent's end alerted
     /// Finished, and the session's next turn began a minute later with the shell still running.
     func testTheLastAgentsEndMarksTheTabAndTheNextTurnsEndAlertsOnce() throws {
@@ -272,9 +299,13 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertEqual(tab.label, "Idle", "with an agent listed the row is as it was")
         XCTAssertFalse(tab.session.hasUnread)
 
+        // The agent ends under a reading that failed, which carries no idle time for the loop.
         tab.model.completionSummaryContexts[tab.sid] = CompletionSummaryContext(
             copilotSessionId: AgentActivitySnapshot.trackerOwner, activeTimestamp: 1, completionTimestamp: 2)
-        try tab.publish(idle(session: false, at: tab.now))
+        var ended = idle(session: false, at: tab.now)
+        ended.runtimeActivity = RuntimeActivitySnapshot(
+            processing: nil, observedAtMilliseconds: nil, idleAtMilliseconds: nil, error: "timed out")
+        try tab.publish(ended)
         XCTAssertEqual(tab.label, "Finished")
         XCTAssertTrue(tab.alerts.events.isEmpty)
         XCTAssertNotNil(tab.model.completionSummaryContexts[tab.sid], "the banner keeps its turn to summarize")

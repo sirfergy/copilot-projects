@@ -143,13 +143,6 @@ struct AgentActivitySnapshot: Codable, Equatable {
             || workflow?.budgetRequest != nil
     }
 
-    /// The tracker has the main loop's idle and not the session's: a shell or an agent the session
-    /// started is still running, and its end begins the session's next turn. A turn the tracker
-    /// ends from idle readings alone has neither time.
-    var mainLoopIdleAlone: Bool {
-        runtimeActivity?.idleAtMilliseconds != nil && sessionIdleAtMilliseconds == nil
-    }
-
     func isFresh(at now: Date = Date(), ttl: TimeInterval = 15) -> Bool {
         guard schemaVersion == Self.currentSchemaVersion,
               let updated = AgentTimestamp.parse(updatedAt) else { return false }
