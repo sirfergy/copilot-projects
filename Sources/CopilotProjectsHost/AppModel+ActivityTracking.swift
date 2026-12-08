@@ -733,15 +733,17 @@ extension AppModel {
             // goes on by itself. Of 228 alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them
             // followed by a turn nobody typed.
             let session = projects[loc.p].sessions[loc.s]
-            guard session.schedules.isEmpty || session.failedRequest != nil else { return }
-            guard !projects[loc.p].quiet || session.failedRequest != nil else { return }
+            let failure = session.failedRequest
+            guard session.schedules.isEmpty || failure != nil else { return }
+            guard !projects[loc.p].quiet || failure != nil else { return }
+            // A failed turn has no preview: a summary context would post none in place of its message.
             postNotification(
                 projectId: projects[loc.p].id,
                 sessionId: sessionId,
                 kind: .completed,
-                title: StatusNotificationKind.completed.title,
-                body: nil,
-                completionSummaryContext: summaryContext
+                title: failure == nil ? StatusNotificationKind.completed.title : "Copilot's request failed",
+                body: failure.flatMap { NotificationSummary.preview($0.message) },
+                completionSummaryContext: failure == nil ? summaryContext : nil
             )
         }
     }
