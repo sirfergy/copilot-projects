@@ -129,7 +129,7 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   Task completions include a short, plain-text preview of the completed turn's response.
   A turn whose request failed is titled **Copilot's request failed** and shows the CLI's message
   in place of the preview, as plain text under the preview's limits, when the tracker has reported
-  the failure by the time the turn is marked finished; otherwise it alerts as a finished turn does.
+  the failure by the time its banner posts; otherwise it alerts as a finished turn does.
   Previews are derived locally (no extra model call),
   omit code blocks, and fall back to the generic alert when the matching transcript
   is unavailable. Response previews and failure messages can appear on your lock screen.
@@ -687,7 +687,9 @@ session has a scheduled prompt armed posts no banner either, however far off the
 run is, because the session will run again by itself. Such a turn still gets the
 Finished/blue-dot indicator, and nothing is posted later for it. The app reads the schedule list
 and the failure when it marks the turn finished. A failure the tracker reports only after that
-posts none. The app uses the last list its tracker read, normally refreshed every five seconds, so
+posts none, except for a turn whose banner waits for the session's idle (below): for that turn
+both are read again when the wait ends. The app uses the last list its tracker read, normally
+refreshed every five seconds, so
 arming the first or stopping the last schedule shortly before then may not change that turn's
 banner. A project whose context menu has **Alert Only for Questions and Failures** checked posts
 no banner for a finished turn either, unless the turn's request failed; a slashed bell beside the
@@ -707,7 +709,27 @@ A turn is complete when the tracker ends it, so one that starts and ends between
 of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
 even when the main agent is idle. The SDK's root `session.idle` clears the background indication
-once that work drains. A scheduled turn completes without a banner.
+once that work drains. When the main agent goes idle before the session does with no agent
+listed, as when a shell the session started is still running or its last agent has just ended, a
+turn that would post a banner is marked at once as its banner would mark it (the
+Finished/blue-dot indicator and the unread mark), and only the banner waits for the session's own
+idle. A turn that would post none, as with a schedule armed or in a project that alerts only for
+questions and failures, is marked as before and nothing waits for it. A request that failed does
+not wait: its banner posts at once. When the tracker reports the failure only at the session's
+idle, a banner that waits posts then, whether or not the session was read in between. Otherwise
+the waiting banner is dropped when the app reads the session's next turn at work first, when the
+session is opened or marked read first, and when by the session's idle the turn was aborted, a
+schedule is armed or the project alerts only for questions and failures. The unread mark stays
+until the session is read, as after any banner. A tracker that is lost does not release the
+banner, and a shell that never ends leaves that turn without one. The tracker gives the main
+agent's idle with its reading of Copilot, so a reading that failed as the turn ended counts as
+that idle, and so does a next turn that is already under way. On a runtime that gives no reading
+the banner posts when the main agent goes idle, as before. It also posts at once, as before, when
+the snapshot the app holds as it marks the turn finished carries a reading that did not fail and
+no idle time for the main agent: a turn the tracker ends from its own idle readings with no idle
+event, or an idle event that reaches the app with an idle reading taken before it and not yet
+refreshed by then. When the reading has failed by then, that turn's banner waits too, and posts
+only if the session's idle event still comes. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its
 tracker alone:

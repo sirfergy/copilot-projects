@@ -716,26 +716,57 @@ extension AppModel {
         }
         guard projects[loc.p].sessions[loc.s].status == .idle else { return }
         guard !projects[loc.p].sessions[loc.s].hasBackgroundWork else { return }
+        // A banner waits for the session's own idle, and its tab is marked at once, when the snapshot
+        // gives a reason to think the session is not idle: the main loop's idle time without the
+        // session's, a reading that failed (it may have carried that time), or a next turn already
+        // under way. A snapshot that gives none posts as before: a runtime with no reading, a
+        // reading not yet taken, an idle reading with no idle time. Of 170 alerts in the 52 hours to
+        // Dec 7, 24 came with a shell still running or as the last agent ended, 22 of them followed
+        // by a turn nobody typed, one 64 ms before it; 538 readings timed out from Nov 9 to Nov 13.
+        // Once the tab is marked, only the session's idle time or a failure ends the wait, whatever
+        // the reading says and whether or not the tracker is still there.
+        let failure = projects[loc.p].sessions[loc.s].failedRequest
+        // With its alert still pending, a completed turn is one whose tab an earlier pass marked.
+        let marked = projects[loc.p].sessions[loc.s].turnCompleted
+        let reading = snapshotActivity?.runtimeActivity
+        let readingFailed = reading?.error.map { !["unsupported", "remote", "pending"].contains($0) } == true
+        let bannerWaits = failure == nil && snapshotActivity?.sessionIdleAtMilliseconds == nil
+            && (marked || reading?.idleAtMilliseconds != nil || readingFailed
+                || snapshotActivity?.foregroundTurnActive == true)
+        guard !(marked && bannerWaits) else { return }
         completionPending.remove(sessionId)
         let summaryContext = completionSummaryContexts.removeValue(forKey: sessionId)
 
-        guard !projects[loc.p].sessions[loc.s].turnCompleted else { return }
         projectStorage[loc.p].sessions[loc.s].turnCompleted = true
         foregroundIdleGenerationBaselines.removeValue(forKey: sessionId)
 
         guard projects[loc.p].effectiveParentSessionId(for: sessionId) == nil else { return }
         guard !isVisible(projectIndex: loc.p, sessionIndex: loc.s) else { return }
+        // A banner that waited is for a tab that still has its dot: opening the tab took the dot,
+        // and that turn has been looked at.
+        guard !marked || failure != nil || projects[loc.p].sessions[loc.s].finishedUnseen else { return }
         withCoalescedProjectPublications {
-            projects[loc.p].sessions[loc.s].finishedUnseen = true
+            // Lighting a dot that is lit renews the unread marker, which refuses a remote client's read of it.
+            if !projects[loc.p].sessions[loc.s].finishedUnseen {
+                projects[loc.p].sessions[loc.s].finishedUnseen = true
+            }
             // An aborted turn keeps the dot and posts no alert.
             guard !(snapshotActivity?.lastIdleAborted == true && idleIsCurrent) else { return }
             // So does a turn that ends with a schedule armed, unless its request failed: the session
             // goes on by itself. Of 228 alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them
             // followed by a turn nobody typed.
             let session = projects[loc.p].sessions[loc.s]
-            let failure = session.failedRequest
             guard session.schedules.isEmpty || failure != nil else { return }
             guard !projects[loc.p].quiet || failure != nil else { return }
+            guard !bannerWaits else {
+                // The marks an alert leaves, with the alert still pending.
+                projects[loc.p].sessions[loc.s].hasUnread = true
+                updateDockBadge()
+                completionPending.insert(sessionId)
+                completionSummaryContexts[sessionId] = summaryContext
+                foregroundIdleGenerationBaselines[sessionId] = baseline
+                return
+            }
             // A failed turn has no preview: a summary context would post none in place of its message.
             postNotification(
                 projectId: projects[loc.p].id,
