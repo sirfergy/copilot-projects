@@ -502,8 +502,8 @@ struct Project: Identifiable, Codable, Equatable {
     var name: String
     var cwd: String
     var defaultHostId: String?
-    /// The project's sessions alert only for a question or a failure: a turn that finishes keeps
-    /// its dot and posts no alert. Persisted only while set, so other projects keep their saved shape.
+    /// A turn that finishes in this project keeps its dot and posts no alert, unless its request
+    /// failed. Persisted only while set, so other projects keep their saved shape.
     var quiet: Bool {
         get { quietFlag == true }
         set { quietFlag = newValue ? true : nil }
