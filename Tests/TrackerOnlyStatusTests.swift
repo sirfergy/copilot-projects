@@ -297,6 +297,28 @@ final class TrackerOnlyStatusTests: XCTestCase {
         tab.completeIfReady()
         XCTAssertEqual(tab.label, "Request failed")
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Copilot's request failed"])
+        XCTAssertEqual(tab.alerts.events.map(\.body), ["The request failed."])
+    }
+
+    func testAFailedRequestsAlertSaysSoWithTheMessageAndAFinishedTurnsIsAsItWas() throws {
+        let tab = try makeTab()
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var failed = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
+        failed.lastTurnError = TrackedTurnError(message: "429: **rate limited**.\nTry again later.")
+        try tab.publish(failed)
+        // The turn has a span to summarize, and a failed turn has no summary: its alert posts at
+        // once, with the message as one plain run of text.
+        tab.model.completionSummaryContexts[tab.sid] = CompletionSummaryContext(
+            copilotSessionId: AgentActivitySnapshot.trackerOwner, activeTimestamp: 1, completionTimestamp: 2)
+        tab.completeIfReady()
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Copilot's request failed"])
+        XCTAssertEqual(tab.alerts.events.map(\.body), ["429: rate limited. Try again later."])
+
+        try tab.publish(.tracker(processing: true, idleGeneration: 2, at: tab.now))
+        try tab.publish(.tracker(processing: false, idleGeneration: 3, at: tab.now))
+        tab.completeIfReady()
+        XCTAssertEqual(tab.alerts.events.last?.title, "Copilot finished a task")
     }
 
     func testATurnThatFinishesInAQuietProjectLeavesTheDotWithoutAnAlert() throws {
@@ -326,6 +348,8 @@ final class TrackerOnlyStatusTests: XCTestCase {
         tab.completeIfReady()
         XCTAssertEqual(tab.label, "Request failed")
         XCTAssertEqual(tab.alerts.events.map(\.kind), [.completed])
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Copilot's request failed"])
+        XCTAssertEqual(tab.alerts.events.map(\.body), ["The request failed."])
     }
 
     /// The setting holds a finished turn's alert and no other.
