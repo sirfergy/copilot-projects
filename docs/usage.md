@@ -706,7 +706,12 @@ that is still open, once the app can tell that other question is answered; see
 A turn is complete when the tracker ends it, so one that starts and ends between two reads
 of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,
-even when the main agent is idle. The SDK's root `session.idle` clears the background indication
+even when the main agent is idle. When the main agent goes idle before the session does with no
+agent listed, as when a shell the session started is still running or its last agent has just
+ended, the session is marked at once as a finished turn marks it (the Finished/blue-dot indicator
+and the unread mark), and only the banner waits for the session's own idle, unless the request
+failed. That banner is dropped when the session's next turn starts first, and when the session is
+opened first. The SDK's root `session.idle` clears the background indication
 once that work drains. A scheduled turn completes without a banner.
 
 **Where status comes from.** A session's status, and whether it takes a prompt, come from its

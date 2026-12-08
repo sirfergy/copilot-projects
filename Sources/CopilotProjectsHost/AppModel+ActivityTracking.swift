@@ -716,15 +716,30 @@ extension AppModel {
         }
         guard projects[loc.p].sessions[loc.s].status == .idle else { return }
         guard !projects[loc.p].sessions[loc.s].hasBackgroundWork else { return }
+        // A turn whose main loop is idle before its session marks its tab now, and its banner waits
+        // for the session's own idle unless its request failed: a shell it started still runs, or
+        // its last agent has just ended, and the session goes on by itself. Of 170 alerts in the 52
+        // hours to Dec 7, 24 were such, 22 of them followed by a turn nobody typed. Once the tab is
+        // marked, the wait ends at the session's idle time alone: a reading that fails drops the
+        // loop's, and 538 timed out from Nov 9 to Nov 13.
+        let failure = projects[loc.p].sessions[loc.s].failedRequest
+        // With its alert still pending, a completed turn is one whose tab an earlier pass marked.
+        let marked = projects[loc.p].sessions[loc.s].turnCompleted
+        let bannerWaits = failure == nil && (marked
+            ? snapshotActivity != nil && snapshotActivity?.sessionIdleAtMilliseconds == nil
+            : snapshotActivity?.mainLoopIdleAlone == true)
+        guard !(marked && bannerWaits) else { return }
         completionPending.remove(sessionId)
         let summaryContext = completionSummaryContexts.removeValue(forKey: sessionId)
 
-        guard !projects[loc.p].sessions[loc.s].turnCompleted else { return }
         projectStorage[loc.p].sessions[loc.s].turnCompleted = true
         foregroundIdleGenerationBaselines.removeValue(forKey: sessionId)
 
         guard projects[loc.p].effectiveParentSessionId(for: sessionId) == nil else { return }
         guard !isVisible(projectIndex: loc.p, sessionIndex: loc.s) else { return }
+        // A banner that waited is for a tab that still has its dot: opening the tab took the dot,
+        // and that turn has been looked at.
+        guard !marked || failure != nil || projects[loc.p].sessions[loc.s].finishedUnseen else { return }
         withCoalescedProjectPublications {
             projects[loc.p].sessions[loc.s].finishedUnseen = true
             // An aborted turn keeps the dot and posts no alert.
@@ -733,9 +748,16 @@ extension AppModel {
             // goes on by itself. Of 228 alerts in the 25.5 hours to Dec 3, 175 were such, 151 of them
             // followed by a turn nobody typed.
             let session = projects[loc.p].sessions[loc.s]
-            let failure = session.failedRequest
             guard session.schedules.isEmpty || failure != nil else { return }
             guard !projects[loc.p].quiet || failure != nil else { return }
+            guard !bannerWaits else {
+                // The marks an alert leaves, with the alert still pending.
+                projects[loc.p].sessions[loc.s].hasUnread = true
+                updateDockBadge()
+                completionPending.insert(sessionId)
+                completionSummaryContexts[sessionId] = summaryContext
+                return
+            }
             // A failed turn has no preview: a summary context would post none in place of its message.
             postNotification(
                 projectId: projects[loc.p].id,
