@@ -1,11 +1,13 @@
 import AppKit
+import SwiftUI
 import XCTest
 import CopilotProjectsCore
 import CopilotProjectsProtocol
 @testable import CopilotProjectsHost
 
-/// Session > Send to Several Sessions…, driven through the model's alert presenter. A session's tracker
-/// is a file in a temporary folder, so a send hands its prompt to a file there and to no terminal.
+/// Session > Send to Several Sessions… and Ask Several Sessions…, driven through the model's alert
+/// presenter. A session's tracker is a file in a temporary folder, so a send hands its prompt to a file
+/// there and to no terminal, and a question is answered by the test.
 @MainActor
 final class SendToSeveralTests: XCTestCase {
     private var root: URL!
@@ -47,7 +49,22 @@ final class SendToSeveralTests: XCTestCase {
         ]
     }
 
-    /// Starts the model over `projects`. Each session in `ready` has a tracker that takes a prompt now.
+    private static let sideQuestion = CLISDKOperationKind.sessionSideQuestion.rawValue
+
+    /// What a session's tracker publishes: it takes a prompt now, and a side question.
+    private var tracker: AgentActivitySnapshot {
+        var snapshot = AgentActivitySnapshot.tracker(processing: false)
+        snapshot.operationReceiptVersion = 1
+        snapshot.workflow = RemoteSessionWorkflow(
+            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            capabilities: [RemoteSessionActionKind.send.rawValue, Self.sideQuestion],
+            sendReady: true
+        )
+        return snapshot
+    }
+
+    /// Starts the model over `projects`. Each session in `ready` has a tracker that takes a prompt now, and
+    /// a side question.
     private func start(_ projects: [Project], ready: [String]) throws {
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         try repository.save(PersistedState(projects: projects, selectedProjectId: projects[0].id))
@@ -68,13 +85,67 @@ final class SendToSeveralTests: XCTestCase {
         model.parkingRuntime = ParkingRuntime(
             hasMaster: { _ in false }, startTerminal: { [unowned self] _, sessionId in started.append(sessionId) }
         )
-        var snapshot = AgentActivitySnapshot.tracker(processing: false)
-        snapshot.operationReceiptVersion = 1
-        snapshot.workflow = RemoteSessionWorkflow(
-            observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
-            capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true
-        )
-        for sessionId in ready { try model.publishTracker(snapshot, sessionId: sessionId) }
+        for sessionId in ready { try model.publishTracker(tracker, sessionId: sessionId) }
+    }
+
+    /// Where a question hands the session's tracker its request.
+    private func questionSlot(_ sessionId: String) -> URL {
+        root.appendingPathComponent("\(sessionId).\(Self.sideQuestion).json")
+    }
+
+    /// The question handed to the session's tracker, or nil when it was handed none.
+    private func asked(_ sessionId: String) throws -> String? {
+        guard let data = try? Data(contentsOf: questionSlot(sessionId)) else { return nil }
+        let handed = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return (handed["action"] as? [String: String])?["prompt"]
+    }
+
+    /// Plays the session's tracker: takes the question handed to it, files `answer` and says it is done.
+    private func answer(_ sessionId: String, _ answer: String) throws {
+        let handed = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: questionSlot(sessionId))) as? [String: Any])
+        let operationId = try XCTUnwrap(handed["operationId"] as? String)
+        try JSONSerialization.data(withJSONObject: ["operationId": operationId, "answer": answer])
+            .write(to: root.appendingPathComponent("\(sessionId).side-answer.json"))
+        try FileManager.default.removeItem(at: questionSlot(sessionId))
+        var snapshot = tracker
+        snapshot.operationReceipts = [TrackedOperationReceipt(
+            operationId: operationId, conversationEpoch: snapshot.conversationEpoch, kind: Self.sideQuestion,
+            state: .applied, updatedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
+            errorCode: nil, payloadFingerprint: handed["payloadFingerprint"] as? String
+        )]
+        try model.publishTracker(snapshot, sessionId: sessionId)
+    }
+
+    /// The list of answers as it stands: each row's title, then its answer, its reason, or that it is asked.
+    private var list: [String] {
+        model.severalAnswers.rows.map { row in
+            switch row.panel {
+            case .answered(_, let answer): "\(row.title): \(answer)"
+            case .failed(_, let reason): "\(row.title): no answer: \(reason)"
+            default: "\(row.title): \(row.panel.title) is asked"
+            }
+        }
+    }
+
+    /// Waits, for a limited time, until the list is `expected`.
+    private func waitForList(_ expected: [String], file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while list != expected, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(list, expected, file: file, line: line)
+    }
+
+    /// Waits, for a limited time, until each of `sessions` has been handed a question.
+    private func waitUntilAsked(
+        _ sessions: String..., file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while try sessions.contains(where: { try asked($0) == nil }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for session in sessions {
+            XCTAssertNotNil(try asked(session), "\(session) was handed no question", file: file, line: line)
+        }
     }
 
     /// Where a send hands the session's tracker its action.
@@ -393,5 +464,216 @@ final class SendToSeveralTests: XCTestCase {
         }
         model.sendToSeveralSessionsInteractive()
         XCTAssertEqual(shown, 2)
+    }
+
+    func testEachCheckedSessionIsAskedOnceBesideItsConversationAndItsRowFillsWhenItsAnswerComes() async throws {
+        try start(twoProjects, ready: ["ship", "review", "fix", "docs"])
+        var said: [String] = []
+        model.severalAnswers.announce = { said.append($0) }
+        dialog = [{ [unowned self] alert in
+            XCTAssertEqual(alert.messageText, "Ask Several Sessions")
+            XCTAssertEqual(alert.informativeText, "Each session you check answers the question from its "
+                + "conversation, which it reads again and leaves as it was: no turn runs. Return adds a line; "
+                + "Command-Return asks.")
+            XCTAssertEqual(alert.buttons.map(\.title), ["Ask", "Cancel"])
+            XCTAssertEqual(textView(alert).accessibilityLabel(), "Question")
+            tick("Docs", "Ship it", in: alert)
+            textView(alert).string = "\nAre we done? "
+            return .alertFirstButtonReturn
+        }]
+        XCTAssertFalse(model.showsSeveralAnswers)
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        // The main window shows the column, with a row for each checked session at once, in the dialog's
+        // order and named with its project, each counting.
+        XCTAssertTrue(model.showsSeveralAnswers)
+        let asking = "/ask Are we done? is asked"
+        XCTAssertEqual(list, ["Ship it — Features: \(asking)", "Docs — Website: \(asking)"])
+        try await waitUntilAsked("ship", "docs")
+        // Each was handed the question as `ask-session` hands it, and no prompt; the others nothing.
+        XCTAssertEqual([try asked("ship"), try asked("docs")], ["Are we done?", "Are we done?"])
+        XCTAssertEqual([try asked("fix"), try asked("review")], [nil, nil])
+        for sessionId in ["ship", "review", "fix", "docs"] { XCTAssertNil(try handed(sessionId), sessionId) }
+        // One answers while the other is still asked, and VoiceOver is told which.
+        try answer("docs", "Yes.")
+        await waitForList(["Ship it — Features: \(asking)", "Docs — Website: Yes."])
+        XCTAssertTrue(model.severalAnswers.isAsking)
+        XCTAssertEqual(said, ["Docs — Website: Copilot answered the side question"])
+        try answer("ship", "Not yet: two tests fail.")
+        await waitForList(["Ship it — Features: Not yet: two tests fail.", "Docs — Website: Yes."])
+        XCTAssertFalse(model.severalAnswers.isAsking)
+        XCTAssertEqual(said.last, "Ship it — Features: Copilot answered the side question")
+        // Asked once each: nothing is handed over again, and no alert was shown but the dialog.
+        XCTAssertEqual([try asked("ship"), try asked("docs")], [nil, nil])
+        XCTAssertEqual([shown, alerts.count], [1, 0])
+    }
+
+    func testASessionThatCannotBeAskedHasTheCommandsReasonInItsRowAndTheOthersAreStillAsked() async throws {
+        // Docs has no tracker at all.
+        try start(twoProjects, ready: ["ship", "review"])
+        var said: [String] = []
+        model.severalAnswers.announce = { said.append($0) }
+        dialog = [{ [unowned self] alert in
+            tick("Ship it", "Review", "Docs", in: alert)
+            textView(alert).string = "Are we done?"
+            // Parked while the dialog is open, after it was checked.
+            park("review", .parked)
+            return .alertFirstButtonReturn
+        }]
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        let parked = "The session is parked, so its Copilot cannot be asked. Run copilot-projects "
+            + "unpark-session --session review, then ask again."
+        let noTracker = "the session's tracker is not ready; try again"
+        let refused = ["Review — Features: no answer: \(parked)", "Docs — Website: no answer: \(noTracker)"]
+        await waitForList(["Ship it — Features: /ask Are we done? is asked"] + refused)
+        XCTAssertEqual([try asked("review"), try asked("docs")], [nil, nil])
+        // VoiceOver is told why each has no answer.
+        XCTAssertEqual(said, ["Review — Features: \(parked)", "Docs — Website: \(noTracker)"])
+        try await waitUntilAsked("ship")
+        try answer("ship", "Done.")
+        await waitForList(["Ship it — Features: Done."] + refused)
+        XCTAssertEqual(started, [])
+    }
+
+    func testCancelAsksNothingAndASecondQuestionWaitsUntilEveryRowOfTheFirstIsDone() async throws {
+        try start(twoProjects, ready: ["ship", "docs"])
+        dialog = [
+            { [unowned self] alert in
+                textView(alert).string = "Are we done?"
+                return .alertFirstButtonReturn
+            },
+            { [unowned self] alert in
+                XCTAssertEqual(alert.informativeText, "Check at least one session. Command-Return asks.")
+                tick("Ship it", in: alert)
+                textView(alert).string = ""
+                return .alertFirstButtonReturn
+            },
+            { alert in
+                XCTAssertEqual(alert.informativeText, "Enter a question of at most 8,192 UTF-8 bytes, without "
+                    + "terminal control characters. Command-Return asks.")
+                return .alertSecondButtonReturn
+            },
+            { [unowned self] alert in
+                tick("Ship it", in: alert)
+                textView(alert).string = "Are we done?"
+                return .alertFirstButtonReturn
+            },
+            { [unowned self] alert in
+                tick("Docs", in: alert)
+                // Pasted with a CR LF line end: one byte over the limit as it is, and at it once that is plain.
+                textView(alert).string = String(repeating: "a", count: 8_190) + "\r\n?"
+                return .alertFirstButtonReturn
+            },
+        ]
+        var windows = 0
+        model.requestMainWindow = { windows += 1 }
+        // Asked with nothing checked, or with no question, the dialog stays; cancelled, nothing is asked,
+        // no column is shown and the main window is not asked for.
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertEqual([shown, list.count, windows], [3, 0, 0])
+        XCTAssertFalse(model.showsSeveralAnswers)
+        XCTAssertNil(try asked("ship"))
+
+        // Asked, the column is shown in the main window, which is opened if it was closed.
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertEqual(windows, 1)
+        XCTAssertEqual(list, ["Ship it — Features: /ask Are we done? is asked"])
+        // While that one is being answered the command asks nothing: it says so without the dialog, and
+        // shows the column again, in the main window, when either had been closed.
+        model.showsSeveralAnswers = false
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertEqual(shown, 4)
+        XCTAssertEqual(alerts, [[
+            "The last question is still being answered",
+            "Ask the next when every session in the list has its answer, or the reason it has none.",
+        ]])
+        XCTAssertTrue(model.showsSeveralAnswers)
+        XCTAssertEqual(windows, 2)
+        XCTAssertEqual(list, ["Ship it — Features: /ask Are we done? is asked"])
+        try await waitUntilAsked("ship")
+        try answer("ship", "Yes.")
+        await waitForList(["Ship it — Features: Yes."])
+
+        // Every row is done, so the next question is asked: its list replaces the first, and the column
+        // that was closed is shown again. It is asked with its line end plain, as the dialog measured it.
+        let plain = String(repeating: "a", count: 8_190) + "\n?"
+        model.showsSeveralAnswers = false
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        XCTAssertTrue(model.showsSeveralAnswers)
+        XCTAssertEqual(list, ["Docs — Website: /ask \(plain) is asked"])
+        try await waitUntilAsked("docs")
+        XCTAssertEqual(try asked("docs"), plain)
+        try answer("docs", "Still yes.")
+        await waitForList(["Docs — Website: Still yes."])
+        XCTAssertEqual([shown, alerts.count], [5, 1])
+    }
+
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testTheColumnShowsTheQuestionOnceWithCloseAndEachSessionWithItsAnswerOrWhyItHasNone() async throws {
+        // Docs has no tracker at all.
+        try start(twoProjects, ready: ["ship", "review"])
+        dialog = [{ [unowned self] alert in
+            tick("Ship it", "Review", "Docs", in: alert)
+            textView(alert).string = "Are we done?"
+            return .alertFirstButtonReturn
+        }]
+        model.askSeveralSessionsInteractive(pollInterval: .milliseconds(5))
+        try await waitUntilAsked("ship", "review")
+        try answer("ship", "**Not yet.** Two tests fail.")
+        let noTracker = "the session's tracker is not ready; try again"
+        await waitForList([
+            "Ship it — Features: **Not yet.** Two tests fail.", "Review — Features: /ask Are we done? is asked",
+            "Docs — Website: no answer: \(noTracker)",
+        ])
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -16_000, y: -16_000, width: 480, height: 400),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        var closed = 0
+        let host = NSHostingView(rootView: SeveralAnswersView(answers: model.severalAnswers) { closed += 1 })
+        window.contentView = host
+        window.orderBack(nil)
+        let restore = assistiveClient()
+        defer { restore() }
+        /// What the column gives an assistive client, top to bottom, without the seconds a row counts.
+        func drawn() async -> [String] {
+            for _ in 0..<8 {
+                CFRunLoopRunInMode(.defaultMode, 0, false)
+                host.layoutSubtreeIfNeeded()
+                await Task.yield()
+            }
+            return accessibilityTexts(under: host).map {
+                $0.hasPrefix("Copilot is answering...") ? "Copilot is answering..." : $0
+            }
+        }
+        // The question once with the column's Close, then each session's title over its answer, drawn as
+        // Copilot's replies are, over the seconds it has been asked for, or over the command's reason. Copy,
+        // named with its row, where there is something to take, and no Close in a row.
+        var texts = await drawn()
+        XCTAssertEqual(texts, [
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy, Ship it — Features",
+            "Not yet. Two tests fail.", "Review — Features", "Copilot is answering...", "Docs — Website",
+            "Copy, Docs — Website", noTracker,
+        ])
+        // A row answered while the column is shown changes in it.
+        try answer("review", "Yes.")
+        await waitForList([
+            "Ship it — Features: **Not yet.** Two tests fail.", "Review — Features: Yes.",
+            "Docs — Website: no answer: \(noTracker)",
+        ])
+        texts = await drawn()
+        XCTAssertEqual(texts, [
+            "/ask Are we done?", "Close", "Ship it — Features", "Copy, Ship it — Features",
+            "Not yet. Two tests fail.", "Review — Features", "Copy, Review — Features", "Yes.", "Docs — Website",
+            "Copy, Docs — Website", noTracker,
+        ])
+        let close = try XCTUnwrap(accessibilityElement(under: host, labelled: "Close"))
+        _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+        XCTAssertEqual(closed, 1)
     }
 }

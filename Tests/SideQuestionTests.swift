@@ -1043,7 +1043,8 @@ final class ComposerSideQuestionTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "Not yet.")
     }
 
-    func testTheComposerDrawsThePanelAndWhatAQuestionReadsAndEscapeClosesThePanel() async throws {
+    @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")
+    func testTheComposerDrawsThePanelAndWhatAQuestionReadsAndEscapeOrCloseClosesThePanel() async throws {
         _ = NSApplication.shared
         let window = NSWindow(
             contentRect: NSRect(x: -16_000, y: -16_000, width: 420, height: 360),
@@ -1107,7 +1108,15 @@ final class ComposerSideQuestionTests: XCTestCase {
         await pump()
         XCTAssertEqual(
             host.fittingSize.height - height, heightWithPanel - height + SideAnswerView.maxHeight, accuracy: 30)
-        composer.closeSidePanel()
+        // Close in the panel closes it too.
+        let restore = assistiveClient()
+        defer { restore() }
+        await pump()
+        XCTAssertNotNil(accessibilityElement(under: host, labelled: "Copy"), "the composer's Copy is named plainly")
+        let close = try XCTUnwrap(accessibilityElement(under: host, labelled: "Close"))
+        _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+        await pump()
+        XCTAssertNil(composer.sidePanel)
         // A question in the field adds the line that says what it reads.
         composer.prompt = "/ask Are we done?"
         await pump()

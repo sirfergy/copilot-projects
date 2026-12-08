@@ -254,6 +254,7 @@ private struct WorkspaceCommands: Commands {
                     }
                 }
                 Button("Send to Several Sessions…") { model.sendToSeveralSessionsInteractive() }
+                Button("Ask Several Sessions…") { model.askSeveralSessionsInteractive() }
                 Divider()
                 Button("Find Session…") { input.presentSessionFinder() }
                     .keyboardShortcut("k", modifiers: .command)
