@@ -21,7 +21,7 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
-
+  queue: max
 jobs:
   validate:
     runs-on: [self-hosted, macOS, ARM64]
