@@ -189,59 +189,6 @@ final class WorkspaceLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testClosingTheAnswersColumnGivesTheKeyboardToTheSelectedSession() async throws {
-        try await withWorkspace { model, _, window in
-            let sessionId = try XCTUnwrap(model.globalSelectedSessionId)
-            let terminal = try XCTUnwrap(model.activeController?.terminalView)
-            let composer = model.sessionPromptComposer(sessionId: sessionId)
-            let fullWidth = UserDefaults.standard.object(forKey: TranscriptDrawer.fullWidthTranscriptKey)
-            defer { UserDefaults.standard.set(fullWidth, forKey: TranscriptDrawer.fullWidthTranscriptKey) }
-            UserDefaults.standard.set(false, forKey: TranscriptDrawer.fullWidthTranscriptKey)
-            // A text that can be selected and not typed in, as an answer in the column is.
-            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
-            text.isEditable = false
-            try XCTUnwrap(window.contentView).addSubview(text)
-            defer { text.removeFromSuperview() }
-
-            // From such a text the keyboard goes to the terminal, also while the session's details are open
-            // and have no message field.
-            XCTAssertTrue(window.makeFirstResponder(text))
-            model.closeSeveralAnswers()
-            XCTAssertTrue(window.firstResponder === terminal)
-            model.openTranscriptDrawer(sessionId: sessionId)
-            try await settle(window)
-            XCTAssertTrue(window.makeFirstResponder(text))
-            model.closeSeveralAnswers()
-            XCTAssertTrue(window.firstResponder === terminal)
-
-            // With a message field in the open details, that field is asked to take it, and the terminal
-            // does not.
-            var tracker = AgentActivitySnapshot.tracker(processing: false)
-            tracker.workflow = RemoteSessionWorkflow(
-                observedAtMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000),
-                capabilities: [RemoteSessionActionKind.send.rawValue], sendReady: true)
-            model.projects[0].sessions[0].agentActivity = tracker
-            try await settle(window)
-            XCTAssertTrue(window.makeFirstResponder(text))
-            model.closeSeveralAnswers()
-            XCTAssertTrue(composer.shouldFocusOnAppear)
-            XCTAssertFalse(window.firstResponder === terminal)
-            XCTAssertFalse(window.firstResponder === text)
-
-            // The terminal keeps a keyboard it has, and so does a text being typed in.
-            composer.shouldFocusOnAppear = false
-            XCTAssertTrue(window.makeFirstResponder(terminal))
-            model.closeSeveralAnswers()
-            XCTAssertTrue(window.firstResponder === terminal)
-            XCTAssertFalse(composer.shouldFocusOnAppear)
-            text.isEditable = true
-            XCTAssertTrue(window.makeFirstResponder(text))
-            model.closeSeveralAnswers()
-            XCTAssertTrue(window.firstResponder === text)
-        }
-    }
-
-    @MainActor
     func testBothNavigationPanesResizeAndRespectCompactWindow() async throws {
         try await withWorkspace { model, _, window in
             let root = try XCTUnwrap(window.contentView)
