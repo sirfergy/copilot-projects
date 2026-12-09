@@ -1415,10 +1415,9 @@ class CiWorkflowTests(unittest.TestCase):
             workflow,
         )
 
-    def test_release_keeps_one_waiting_run_and_never_cancels_a_running_release(self):
-        # No `queue: max`: a later run replaces the waiting run instead of queueing behind it.
+    def test_release_queues_pending_runs_and_never_cancels_a_running_release(self):
         self.assertIn(
-            "concurrency:\n  group: release\n  cancel-in-progress: false\n\njobs:\n",
+            "concurrency:\n  group: release\n  cancel-in-progress: false\n  queue: max\n\njobs:\n",
             WORKFLOW.read_text(),
         )
 
