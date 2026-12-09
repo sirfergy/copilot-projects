@@ -105,6 +105,9 @@ final class AppModel: ObservableObject {
     /// What GitHub last said of the sessions' pull requests, by the key as a session holds it. One it has not
     /// answered for is absent. Not saved: all are absent until the first read after a launch.
     @Published var pullRequestStates: [String: LinkedPullRequestState] = [:]
+    /// What GitHub last said of the checks of each watched pull request's head that it counted no check run of
+    /// as queued or running, by the key. Each read replaces all of it. Not saved.
+    var pullRequestChecks: [String: PullRequestChecks] = [:]
     /// Reads them. Nil until tracking starts, so a model that scans only when a test tells it to asks GitHub
     /// nothing.
     var pullRequestStateReader: LinkedPullRequestStates?

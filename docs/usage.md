@@ -519,7 +519,7 @@ copilot-projects list-hosts --json                # every host's health and sess
 copilot-projects session-host                     # the host this session runs on + its project's default host
 copilot-projects set-pull-requests <url>…         # name this session's pull requests; --add keeps the ones it shows
 copilot-projects ask-user "<one line>"            # leave the user a line on this session's row; --clear takes it back
-copilot-projects watch-pull-requests <url>…       # have this session told when a pull request is merged or closed; --off ends it
+copilot-projects watch-pull-requests <url>…       # have this session told when a pull request is merged or closed, or its checks come to rest; --off ends it
 copilot-projects list-status
 copilot-projects list-status --json               # every session's facts as one line of JSON, for a script
 copilot-projects list-status --json | jq -r --arg pr 'owner/repo#12' '.sessions[] | select(.id != env.COPILOT_PROJECTS_SESSION and (.pullRequests | index($pr))) | .id'   # the other sessions that hold a pull request

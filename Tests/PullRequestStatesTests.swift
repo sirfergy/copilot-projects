@@ -55,12 +55,23 @@ final class PullRequestStatesTests: XCTestCase {
     /// for; a repository with no such pull request for one whose state there is empty; and null for one
     /// `states` does not hold, as for a repository the account cannot read. The last two come beside a
     /// `NOT_FOUND` error. A state that begins with `!` is null beside an error of the type after it.
-    private nonisolated static func answer(to body: [String: Any], _ states: [String: String]) -> String {
+    /// A pull request that is asked for the checks of its head has what `heads` holds for its key beside its
+    /// state, or a head with no check, and one that is not asked for them has its state alone.
+    private nonisolated static func answer(
+        to body: [String: Any], _ states: [String: String], heads: [String: String] = [:]
+    ) -> String {
         let keys = keys(in: body)
+        let query = body["query"] as? String ?? ""
+        func asksForChecks(_ index: Int) -> Bool {
+            guard let alias = query.range(of: " p\(index): ") else { return false }
+            let rest = query[alias.upperBound...]
+            return (rest.range(of: " p\(index + 1): ").map { rest[..<$0.lowerBound] } ?? rest)
+                .contains("statusCheckRollup")
+        }
         let data = keys.enumerated().map { index, key in
             #""p\#(index)":"# + (states[key].map {
                 $0.isEmpty ? #"{"pullRequest":null}"# : $0.hasPrefix("!") ? "null"
-                    : #"{"pullRequest":{"state":"\#($0)"}}"#
+                    : #"{"pullRequest":{"state":"\#($0)"\#(asksForChecks(index) ? "," + (heads[key] ?? head()) : "")}}"#
             } ?? "null")
         }
         let errors = keys.enumerated().compactMap { index, key -> String? in
@@ -74,21 +85,49 @@ final class PullRequestStatesTests: XCTestCase {
             + (errors.isEmpty ? "}" : #","errors":[\#(errors.joined(separator: ","))]}"#)
     }
 
+    /// What GitHub answers of a head beside the pull request's state: its oid and the rollup of its checks,
+    /// which is null for a head with no check.
+    private nonisolated static func head(
+        _ oid: String = String(repeating: "0", count: 40), _ rollup: String = "null"
+    ) -> String {
+        #""headRefOid":"\#(oid)","statusCheckRollup":\#(rollup)"#
+    }
+
+    /// The rollup of a head's checks as GitHub answers it: its one state for all of them, and a count for
+    /// every state a check run and a commit status can have, 0 for one that `runs` or `statuses` does not
+    /// name. `reversed` lists the states in the other order.
+    private nonisolated static func rollup(
+        _ state: String, runs: [String: Int] = [:], statuses: [String: Int] = [:], reversed: Bool = false
+    ) -> String {
+        func counts(_ states: [String], _ held: [String: Int]) -> String {
+            "[" + (reversed ? states.reversed() : states)
+                .map { #"{"state":"\#($0)","count":\#(held[$0] ?? 0)}"# }.joined(separator: ",") + "]"
+        }
+        let ofRuns = [
+            "ACTION_REQUIRED", "CANCELLED", "COMPLETED", "FAILURE", "IN_PROGRESS", "NEUTRAL", "PENDING", "QUEUED",
+            "SKIPPED", "STALE", "STARTUP_FAILURE", "SUCCESS", "TIMED_OUT", "WAITING",
+        ]
+        return #"{"state":"\#(state)","contexts":{"checkRunCountsByState":\#(counts(ofRuns, runs)),"#
+            + #""statusContextCountsByState":\#(counts(["EXPECTED", "ERROR", "FAILURE", "PENDING", "SUCCESS"], statuses))}}"#
+    }
+
     /// Records a request in `asked`, then answers it from what `held` gives its account's token, once `gate`
     /// lets it. A token `held` has nothing for is answered with a server error.
     private nonisolated static func responder(
-        _ asked: Asked, _ held: [String: [String: String]], gate: DispatchSemaphore? = nil
+        _ asked: Asked, _ held: [String: [String: String]], gate: DispatchSemaphore? = nil,
+        heads: [String: String] = [:]
     ) -> (String, [String: Any]) -> (Int, String) {
         { token, body in
             asked.add(token, keys(in: body), body["query"] as? String ?? "")
             gate?.wait()
-            return held[token].map { (200, answer(to: body, $0)) } ?? (500, "")
+            return held[token].map { (200, answer(to: body, $0, heads: heads)) } ?? (500, "")
         }
     }
 
-    /// Has the stub answer each account's requests from what `held` gives its token.
-    private func answer(_ held: [String: [String: String]]) {
-        GraphQLStub.respond = Self.responder(asked, held)
+    /// Has the stub answer each account's requests from what `held` gives its token, and of the head of each
+    /// pull request what `heads` holds for it.
+    private func answer(_ held: [String: [String: String]], heads: [String: String] = [:]) {
+        GraphQLStub.respond = Self.responder(asked, held, heads: heads)
     }
 
     /// A reader that asks the stub, as the accounts `tokens` name.
@@ -612,6 +651,14 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(response.code, "persistence-unavailable")
         XCTAssertEqual(response.error, "The workspace could not be saved, so the watch is as it was.")
         XCTAssertEqual(watched, [nil])
+
+        // An `--off` that cannot be saved leaves the watch, and what the session was told of its checks.
+        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#1": "open"]
+        model.projects[0].sessions[0].pullRequestChecksTold = ["octo/app#1": "read"]
+        let off = await watch("s0", off: true)
+        XCTAssertEqual(off.code, "persistence-unavailable")
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
+        XCTAssertEqual(toldOfChecks, [["octo/app#1": "read"]])
     }
 
     func testASessionThatEndsWhileGitHubIsAskedIsNotWatchedForAndNoOtherIs() async throws {
@@ -1035,6 +1082,335 @@ final class PullRequestStatesTests: XCTestCase {
         try await track(after: 5)
         XCTAssertEqual(try handed()?.prompt, Self.told + "- \(keys[40]) closed without merging\n" + Self.asksToRead)
         XCTAssertNil(watched[0])
+    }
+
+    // MARK: - the checks of a watched head
+
+    private static let noneRuns = "[Copilot Projects, pull request watch] GitHub last told the app that no check "
+        + "run of these heads is queued or running:\n"
+    private static let staysWatched = "This session was to be told. It is all the app knows: read the pull request "
+        + "before you act. These stay watched: this session is told again when the checks of a head come to rest "
+        + "in another way, and of a new head."
+    private static let stillWaits = "none failed, and at least one check still waits, for a person or for a service "
+        + "that still runs"
+    private static let countsAFailure = "GitHub counts at least one check as failed or cancelled, which can be an "
+        + "older run of a check that has passed since, and another can still wait"
+    private static let oneHead = "a1b2c3d" + String(repeating: "0", count: 33)
+    private static let nextHead = "e5f6a7b" + String(repeating: "0", count: 33)
+
+    /// What each session was last told of the checks of its watched heads.
+    private var toldOfChecks: [[String: String]?] { model.projects[0].sessions.map(\.pullRequestChecksTold) }
+
+    /// Has GitHub say that one pull request is open, with this head and this rollup of its checks.
+    private func github(_ rollup: String, head: String = oneHead, of key: String = "octo/app#1") {
+        answer(["first": [key: "OPEN"]], heads: [key: Self.head(head, rollup)])
+    }
+
+    /// The app's look at GitHub `quarters` quarter hours and as many minutes from the start, and the scan five
+    /// seconds later, which tells the first session what that look read.
+    private func readAndScan(_ quarters: Double) async throws {
+        try await track(after: quarters * 16 * minutes)
+        try await track(after: quarters * 16 * minutes + 5)
+    }
+
+    /// The prompt in a session's slot, which its tracker takes.
+    private func taken(_ session: String = "s0") throws -> String? {
+        let prompt = try handed(session)?.prompt
+        try? FileManager.default.removeItem(at: slot(session))
+        return prompt
+    }
+
+    func testASessionIsToldOnceWhenNoCheckRunOfAWatchedHeadIsQueuedOrRunning() async throws {
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 3, "SKIPPED": 1]))
+        try startModel([[], []])
+        _ = await watch("s0", "octo/app#1")
+        try await track(after: 0)
+        try await track("s1", after: 0)
+        let action = try XCTUnwrap(handed())
+        XCTAssertEqual(action.kind, .send)
+        XCTAssertEqual(action.mode, .immediate, "a steer")
+        XCTAssertEqual(action.prompt, Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+        XCTAssertNil(try handed("s1"), "a session that does not watch it is told nothing")
+        XCTAssertEqual(watched, [["octo/app#1": "open"], nil], "it stays watched")
+        let told = [["octo/app#1": "\(Self.oneHead) SUCCESS runs:SKIPPED=1,SUCCESS=3 statuses:"], nil]
+        XCTAssertEqual(toldOfChecks, told)
+
+        // The tracker takes the prompt. No later scan tells it again, and no later read that says the same.
+        XCTAssertNotNil(try taken())
+        try await track(after: 10)
+        try await readAndScan(1)
+        XCTAssertNil(try handed())
+
+        // What it was told is saved with the session: an app that starts again does not tell it again.
+        startAgain()
+        try await readAndScan(2)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try handed())
+
+        // The session names it again while it watches it, which leaves what it was told: it is not told again.
+        _ = await watch("s0", "octo/app#1")
+        XCTAssertEqual(toldOfChecks, told)
+        try await readAndScan(3)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try handed())
+    }
+
+    func testWhatASessionWasToldOfTheChecksGoesWhenThePullRequestLeavesItsWatch() async throws {
+        let keys = ["octo/a#1", "octo/b#2", "octo/c#3", "octo/d#4"]
+        let atRest = Self.head(Self.oneHead, Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        func github(_ states: [String]) {
+            answer(
+                ["first": Dictionary(uniqueKeysWithValues: zip(keys, states))],
+                heads: Dictionary(uniqueKeysWithValues: keys.map { ($0, atRest) }))
+        }
+        github(["OPEN", "OPEN", "OPEN", "OPEN"])
+        try startModel([[]])
+        _ = await watch("s0", keys.joined(separator: " "))
+        try await readAndScan(0)
+        XCTAssertNotNil(try taken())
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), keys)
+
+        // One is merged and one is closed. The prompt that says so ends the watch of both.
+        github(["MERGED", "CLOSED", "OPEN", "OPEN"])
+        try await readAndScan(1)
+        XCTAssertEqual(
+            try taken(), Self.told + "- octo/a#1 merged\n- octo/b#2 closed without merging\n" + Self.asksToRead)
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), ["octo/c#3", "octo/d#4"])
+
+        // Another is merged before the session names it again: the command refuses it, and it is watched no longer.
+        github(["MERGED", "CLOSED", "MERGED", "OPEN"])
+        let refused = await watch("s0", "octo/c#3")
+        XCTAssertEqual(refused.code, "invalid")
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), ["octo/d#4"])
+
+        // `--off` ends the watch of the last one.
+        _ = await watch("s0", off: true)
+        XCTAssertEqual(toldOfChecks, [nil])
+
+        // Watched again, it is told its head's reading once more, as one that is watched for the first time is.
+        _ = await watch("s0", "octo/d#4")
+        try await readAndScan(2)
+        XCTAssertEqual(try taken(), Self.noneRuns + "- octo/d#4 at a1b2c3d: none failed\n" + Self.staysWatched)
+    }
+
+    func testACheckRunThatIsQueuedInProgressOrPendingHoldsTheTellingBack() async throws {
+        // No check run of the head is running while the session is in a turn, so it is not told then.
+        github(Self.rollup("FAILURE", runs: ["FAILURE": 1, "SUCCESS": 2]))
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+        try await track(after: 0, turn: true)
+        XCTAssertEqual(model.pullRequestChecks["octo/app#1"]?.state, "FAILURE")
+
+        // The one that failed is run again before the turn ends. What the app read before goes with its next
+        // read, so the session is not told what is no longer so.
+        for (read, state) in ["QUEUED", "IN_PROGRESS", "PENDING"].enumerated() {
+            github(Self.rollup("PENDING", runs: ["SUCCESS": 2, state: 1]))
+            try await track(after: Double(read + 1) * 16 * minutes, turn: true)
+            try await track(after: Double(read + 1) * 16 * minutes + 5)
+            XCTAssertNil(try handed(), "a check run is \(state)")
+        }
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 3]))
+        try await readAndScan(4)
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+    }
+
+    func testAFailedReadDropsWhatTheAppReadOfTheChecksAndKeepsTheStateItKnew() async throws {
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+        try await track(after: 0, turn: true)
+        XCTAssertEqual(model.pullRequestChecks["octo/app#1"]?.state, "SUCCESS")
+
+        // GitHub does not answer the next read, so what it said of the checks before may be so no longer.
+        answer([:])
+        try await track(after: 16 * minutes, turn: true)
+        try await track(after: 16 * minutes + 5)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try handed())
+
+        // The read after that is answered, and the session is told what it says.
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        try await readAndScan(2)
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+    }
+
+    func testACommitStatusThatIsPendingAndACheckRunThatWaitsDoNotHoldTheTellingBack() async throws {
+        github(Self.rollup("PENDING", runs: ["SUCCESS": 2, "WAITING": 1], statuses: ["PENDING": 1]))
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+        try await readAndScan(0)
+        XCTAssertEqual(
+            try taken(), Self.noneRuns + "- octo/app#1 at a1b2c3d: \(Self.stillWaits)\n" + Self.staysWatched)
+
+        // A person approves both: the session is told of the same head again.
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 3], statuses: ["SUCCESS": 1]))
+        try await readAndScan(1)
+        XCTAssertEqual(try taken(), Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+    }
+
+    func testOnePromptNamesEveryHeadInTheWordsOfGitHubsStateForItsChecks() async throws {
+        let states = [
+            "octo/a#1": "SUCCESS", "octo/b#2": "PENDING", "octo/c#3": "EXPECTED", "octo/d#4": "FAILURE",
+            "octo/e#5": "ERROR",
+        ]
+        answer(
+            ["first": states.mapValues { _ in "OPEN" }],
+            heads: states.mapValues { Self.head(Self.oneHead, Self.rollup($0, statuses: [$0: 1])) })
+        try startModel([[]])
+        _ = await watch("s0", states.keys.sorted().joined(separator: " "))
+        try await readAndScan(0)
+        let prompt = try XCTUnwrap(handed()?.prompt)
+        XCTAssertEqual(
+            prompt,
+            Self.noneRuns + "- octo/a#1 at a1b2c3d: none failed\n"
+                + "- octo/b#2 at a1b2c3d: \(Self.stillWaits)\n- octo/c#3 at a1b2c3d: \(Self.stillWaits)\n"
+                + "- octo/d#4 at a1b2c3d: \(Self.countsAFailure)\n- octo/e#5 at a1b2c3d: \(Self.countsAFailure)\n"
+                + Self.staysWatched)
+        XCTAssertFalse(prompt.contains("https://"), "a URL would make it the session's own")
+    }
+
+    func testASessionIsToldAgainOfANewHeadAndOfOtherCountsAndNotOfTheSameReading() async throws {
+        let failed = Self.noneRuns + "- octo/app#1 at a1b2c3d: \(Self.countsAFailure)\n" + Self.staysWatched
+        github(Self.rollup("FAILURE", runs: ["FAILURE": 1, "SUCCESS": 1], statuses: ["SUCCESS": 1]))
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+        try await readAndScan(0)
+        XCTAssertEqual(try taken(), failed)
+
+        // GitHub says the same, with its counts in another order.
+        github(Self.rollup("FAILURE", runs: ["FAILURE": 1, "SUCCESS": 1], statuses: ["SUCCESS": 1], reversed: true))
+        try await readAndScan(1)
+        XCTAssertNil(try taken())
+
+        // As many fail and pass, but the failure is a commit status's now: another reading in the same state.
+        github(Self.rollup("FAILURE", runs: ["SUCCESS": 2], statuses: ["FAILURE": 1]))
+        try await readAndScan(2)
+        XCTAssertEqual(try taken(), failed)
+
+        // A workflow runs again and passes, beside its older run: one more success in the same state.
+        github(Self.rollup("FAILURE", runs: ["SUCCESS": 3], statuses: ["FAILURE": 1]))
+        try await readAndScan(3)
+        XCTAssertEqual(try taken(), failed)
+
+        // A new head whose checks say what the last head's said.
+        github(Self.rollup("FAILURE", runs: ["SUCCESS": 3], statuses: ["FAILURE": 1]), head: Self.nextHead)
+        try await readAndScan(4)
+        XCTAssertEqual(
+            try taken(), Self.noneRuns + "- octo/app#1 at e5f6a7b: \(Self.countsAFailure)\n" + Self.staysWatched)
+        XCTAssertEqual(
+            toldOfChecks, [["octo/app#1": "\(Self.nextHead) FAILURE runs:SUCCESS=3 statuses:FAILURE=1"]])
+    }
+
+    func testNewsOfAStateGoesFirstAndAloneAndTheChecksFollow() async throws {
+        answer(["first": ["octo/app#1": "OPEN", "octo/dep#7": "OPEN"]])
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1 octo/dep#7")
+        answer(
+            ["first": ["octo/app#1": "OPEN", "octo/dep#7": "MERGED"]],
+            heads: ["octo/app#1": Self.head(Self.oneHead, Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))])
+        try await readAndScan(0)
+        XCTAssertEqual(try taken(), Self.told + "- octo/dep#7 merged\n" + Self.asksToRead)
+        XCTAssertEqual(toldOfChecks, [nil], "it is not told of the checks in that prompt")
+
+        try await track(after: 10)
+        XCTAssertEqual(try taken(), Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
+    }
+
+    func testOnlyAWatchedPullRequestIsAskedForItsChecksAndAHeadWithNoneIsReadAndNotTold() async throws {
+        // One head has no check, and GitHub leaves the counts of another out.
+        let noCounts = #"{"state":"SUCCESS","contexts":{"checkRunCountsByState":null,"statusContextCountsByState":null}}"#
+        answer(
+            ["first": ["octo/app#1": "OPEN", "octo/dep#7": "OPEN", "octo/lib#8": "OPEN", "octo/web#9": "OPEN"]],
+            heads: [
+                "octo/lib#8": Self.head(Self.oneHead, noCounts),
+                "octo/web#9": Self.head(Self.nextHead, Self.rollup("SUCCESS", runs: ["SUCCESS": 1])),
+            ])
+        try startModel([["octo/app#1"]])
+        _ = await watch("s0", "octo/dep#7 octo/lib#8 octo/web#9")
+        XCTAssertEqual(asked.all.first?.query.contains("statusCheckRollup"), false, "the command asks for the states")
+        try await readAndScan(0)
+
+        let query = try XCTUnwrap(asked.all.last?.query)
+        XCTAssertEqual(asked.all.last?.keys, ["octo/app#1", "octo/dep#7", "octo/lib#8", "octo/web#9"], "one request")
+        XCTAssertTrue(
+            query.contains("p0: repository(owner: $o0, name: $r0) { pullRequest(number: $n0) { state } } p1:"),
+            "the one the session holds and does not watch is asked for its state alone")
+        XCTAssertEqual(query.components(separatedBy: "statusCheckRollup").count, 4, "each watched one for its checks")
+        XCTAssertEqual(
+            model.pullRequestStates,
+            ["octo/app#1": .open, "octo/dep#7": .open, "octo/lib#8": .open, "octo/web#9": .open],
+            "a head with no check costs no pull request of the request its state")
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/web#9 at e5f6a7b: none failed\n" + Self.staysWatched)
+    }
+
+    func testAClosedPullRequestAndOneASessionHasJustNamedAreNotToldOfTheirChecks() async throws {
+        let atRest = Self.head(Self.oneHead, Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        answer(
+            ["first": ["octo/app#1": "OPEN", "octo/dep#7": "CLOSED"]],
+            heads: ["octo/app#1": atRest, "octo/dep#7": atRest])
+        try startModel([[], []])
+        _ = await watch("s0", "octo/app#1 octo/dep#7")
+        // The app reads both while the first session is in a turn.
+        try await track(after: 0, turn: true)
+        XCTAssertEqual(model.pullRequestChecks.keys.sorted(), ["octo/app#1", "octo/dep#7"])
+
+        // The other session names the open one, so the app holds no state of it: what it read of the checks
+        // before can be of a head that session has replaced since.
+        _ = await watch("s1", "octo/app#1")
+        try await track(after: 5)
+        try await track("s1", after: 5)
+        XCTAssertNil(try handed())
+        XCTAssertNil(try handed("s1"))
+
+        // The next read began after. Both are told of the open one, and none of the closed one.
+        try await track(after: 16 * minutes)
+        try await track("s1", after: 16 * minutes)
+        let open = Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched
+        XCTAssertEqual(try handed()?.prompt, open)
+        XCTAssertEqual(try handed("s1")?.prompt, open)
+    }
+
+    func testASessionWhoseTrackerDoesNotTakeTheChecksIsToldThemAtALaterScan() async throws {
+        try startWatching(["octo/a#1": "open"], states: ["octo/a#1": .open])
+        model.pullRequestChecks = ["octo/a#1": PullRequestChecks(head: Self.oneHead, state: "SUCCESS", reading: "read")]
+        // Another prompt lies in the tracker's slot, so the send is refused.
+        let another = Data(#"{"operationId":"another"}"#.utf8)
+        try another.write(to: slot("s0"))
+        try await track(after: 0)
+        XCTAssertEqual(try Data(contentsOf: slot("s0")), another)
+        XCTAssertEqual(toldOfChecks[0], nil, "it was not told")
+
+        try FileManager.default.removeItem(at: slot("s0"))
+        try await track(after: 5)
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/a#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+        XCTAssertEqual(toldOfChecks[0], ["octo/a#1": "read"])
+    }
+
+    func testAPromptNamesTheChecksOfAtMostTwentyFiveHeadsAndTheRestFollow() async throws {
+        // Twenty-six of the longest names GitHub allows, each in the longest words.
+        let keys = (2_147_483_601...2_147_483_626).map {
+            String(repeating: "o", count: 39) + "/" + String(repeating: "r", count: 100) + "#\($0)"
+        }
+        try startWatching(
+            Dictionary(uniqueKeysWithValues: keys.map { ($0, "open") }),
+            states: Dictionary(uniqueKeysWithValues: keys.map { ($0, .open) }))
+        model.pullRequestChecks = Dictionary(uniqueKeysWithValues: keys.map {
+            ($0, PullRequestChecks(head: Self.oneHead, state: "FAILURE", reading: "read"))
+        })
+        try await track(after: 0)
+        let lines = keys.map { "- \($0) at a1b2c3d: \(Self.countsAFailure)\n" }
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + lines.prefix(25).joined() + Self.staysWatched)
+        XCTAssertGreaterThan(
+            (Self.noneRuns + lines.joined() + Self.staysWatched).utf8.count, SessionInputValidation.maximumPromptBytes,
+            "a session takes no prompt as long as one that named them all")
+        XCTAssertEqual(toldOfChecks[0]?.count, 25)
+
+        // The tracker takes the prompt, and the one left follows at the next scan that finds the session free.
+        try FileManager.default.removeItem(at: slot("s0"))
+        try await track(after: 5)
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + lines[25] + Self.staysWatched)
+        XCTAssertEqual(toldOfChecks[0]?.count, 26, "what it was told before stays")
     }
 
     // MARK: - the row
