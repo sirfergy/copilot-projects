@@ -54,11 +54,13 @@ extension AppModel {
     static let pullRequestStateReadInterval: TimeInterval = 900
 
     /// Asks GitHub for the state of every pull request a session holds or watches, but for those known to be
-    /// merged, which stay so, and for the checks of the head of each watched one. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads
-    /// only when there is one to ask for, and starts no read while another runs. A failed read leaves what was
-    /// known, and one that left a pull request unreached leaves `pullRequestStatesReadAt` as it was. Only a
+    /// merged, which stay so. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads
+    /// only when there is one to ask for, and starts no read while another runs. A failed read leaves the states
+    /// it knew, and one that left a pull request unreached leaves `pullRequestStatesReadAt` as it was. Only a
     /// read stores a state, and it does not store its answer for a pull request that a session began to watch
     /// while it ran: `watch-pull-requests` drops what the app held of that one.
+    /// The same request asks for the checks of the head of each watched one, and each read replaces all of
+    /// `pullRequestChecks` with what it read of them: a failed read with nothing.
     /// At each look it forgets the state of a pull request that no session holds, which is not read while none
     /// does: a session that took it up later would show that state as if it had just been read.
     /// Each request of a read ends when its connection is silent for `GitHubGraphQL`'s timeout, and each `gh`

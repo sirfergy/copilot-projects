@@ -697,13 +697,14 @@ ends as it did is not told: GitHub then says what it said.
 These are the limits. A commit status never holds the prompt back, because one that waits
 for a person does not end by itself: so a service that reports by commit status and still
 runs is told as "still waits" where nothing failed, and the session is told again when it
-ends. A check run that a service leaves in progress until a person acts holds the prompt
-back for good. A read in the moment between two jobs of one workflow, when one has ended and
-the next does not exist yet, finds no check run running and tells early; the session is told
-again when the later job changes a count. A head with no check is not told. A pull request
-that a session has just named is told of its checks after the app's next read, which can be
-15 minutes, also when they came to rest long before. A session that must not miss the end of
-the checks keeps a slow scheduled prompt of its own.
+ends, and before that at each read by which more of its statuses have ended. A check run
+that a service leaves in progress until a person acts holds the prompt back for good. A read
+in the moment between two jobs of one workflow, when one has ended and the next does not
+exist yet, finds no check run running and tells early; the session is told again when the
+later job changes a count. A head with no check is not told. A pull request that a session
+has just named is told of its checks after the app's next read, which can be 15 minutes,
+also when they came to rest long before. A session that must not miss the end of the checks
+keeps a slow scheduled prompt of its own.
 
 The pull requests a prompt names count as told once the app has handed the prompt to the
 session's tracker: it is not sent again, also when Copilot then does not take it. A session

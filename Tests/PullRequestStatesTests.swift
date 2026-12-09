@@ -1144,6 +1144,14 @@ final class PullRequestStatesTests: XCTestCase {
         try await readAndScan(2)
         XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
         XCTAssertNil(try handed())
+
+        // It stays when the watch ends: a session that watches the pull request again is not told the same.
+        _ = await watch("s0", off: true)
+        XCTAssertEqual(toldOfChecks, told)
+        _ = await watch("s0", "octo/app#1")
+        try await readAndScan(3)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try handed())
     }
 
     func testACheckRunThatIsQueuedInProgressOrPendingHoldsTheTellingBack() async throws {
