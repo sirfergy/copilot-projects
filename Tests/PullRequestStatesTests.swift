@@ -1175,6 +1175,26 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
     }
 
+    func testAFailedReadDropsWhatTheAppReadOfTheChecksAndKeepsTheStateItKnew() async throws {
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        try startModel([[]])
+        _ = await watch("s0", "octo/app#1")
+        try await track(after: 0, turn: true)
+        XCTAssertEqual(model.pullRequestChecks["octo/app#1"]?.state, "SUCCESS")
+
+        // GitHub does not answer the next read, so what it said of the checks before may be so no longer.
+        answer([:])
+        try await track(after: 16 * minutes, turn: true)
+        try await track(after: 16 * minutes + 5)
+        XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
+        XCTAssertNil(try handed())
+
+        // The read after that is answered, and the session is told what it says.
+        github(Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        try await readAndScan(2)
+        XCTAssertEqual(try handed()?.prompt, Self.noneRuns + "- octo/app#1 at a1b2c3d: none failed\n" + Self.staysWatched)
+    }
+
     func testACommitStatusThatIsPendingAndACheckRunThatWaitsDoNotHoldTheTellingBack() async throws {
         github(Self.rollup("PENDING", runs: ["SUCCESS": 2, "WAITING": 1], statuses: ["PENDING": 1]))
         try startModel([[]])

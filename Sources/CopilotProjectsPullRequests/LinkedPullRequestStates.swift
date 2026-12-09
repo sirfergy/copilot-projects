@@ -43,6 +43,7 @@ public struct LinkedPullRequestStates: Sendable {
             }
             let pullRequest: PullRequest?
         }
+        // GitHub gives a pull request the rollup of its head's checks as a field of its own.
         let checksOfHead = " headRefOid statusCheckRollup { state contexts { "
             + "checkRunCountsByState { state count } statusContextCountsByState { state count } } }"
         var states: [String: LinkedPullRequestState] = [:]

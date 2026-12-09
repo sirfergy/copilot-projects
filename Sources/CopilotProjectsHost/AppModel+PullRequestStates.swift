@@ -103,6 +103,7 @@ extension AppModel {
             // The checks of a head are told when there is no such news, each reading once, and only of a pull
             // request the last read found open: one the session has just named has no state until a read that
             // began after, and what the app read of its checks before can be of a head the session has replaced.
+            // As many as always fit a prompt in the longest words; the rest follow.
             let checks = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key] != .open ? nil : pullRequestChecks[key].flatMap {
                     $0.reading == session.pullRequestChecksTold?[key] ? nil : (key: key, checks: $0)
