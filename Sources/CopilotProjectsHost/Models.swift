@@ -31,10 +31,16 @@ struct Session: Identifiable, Codable, Equatable {
     var ask: String?
     /// The pull requests `watch-pull-requests` has the session told about, each by its key with the state the
     /// session was last told, in the word `list-status --json` prints. Persisted only while set.
-    var pullRequestWatch: [String: String]?
+    var pullRequestWatch: [String: String]? {
+        // What the session was told of a pull request's checks is kept only while it watches the pull request.
+        didSet {
+            let told = pullRequestChecksTold?.filter { pullRequestWatch?[$0.key] != nil }
+            pullRequestChecksTold = told?.isEmpty == false ? told : nil
+        }
+    }
     /// What the session was last told of the checks of a watched pull request's head, by its key: the reading
-    /// as `PullRequestChecks` writes it. It stays when the watch ends, that of a merged pull request too, so
-    /// that one watched again is not told what the session was told. Persisted only while set.
+    /// as `PullRequestChecks` writes it. An entry goes when its pull request leaves the watch. Persisted only
+    /// while set.
     var pullRequestChecksTold: [String: String]?
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?

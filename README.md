@@ -716,9 +716,10 @@ The watch is saved with the session, each pull request with the state the sessio
 so it is there after the app restarts, and a change from while the app was not running is
 told after its first read. `list-status --json` has it as `pullRequestWatch`. What the
 session was last told of the checks of each pull request's head is saved with the session
-too, so a restart does not tell it again, and it stays when the watch ends: a pull request
-that is watched again is not told what the session was told already. `list-status --json`
-does not print it. The watch
+too, so a restart does not tell it again. The app keeps it while the session watches that
+pull request and forgets it when the watch of it ends: a pull request that is watched again
+is told its head's reading once more, exactly as one that is watched for the first time is.
+`list-status --json` does not print it. The watch
 belongs to the session in the app, not to its Copilot conversation: it stays when the
 conversation changes, as with Copilot's `/new` or `/resume`, and the prompt then reaches a
 conversation that did not ask, as it does when another session set the watch with

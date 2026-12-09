@@ -651,6 +651,14 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(response.code, "persistence-unavailable")
         XCTAssertEqual(response.error, "The workspace could not be saved, so the watch is as it was.")
         XCTAssertEqual(watched, [nil])
+
+        // An `--off` that cannot be saved leaves the watch, and what the session was told of its checks.
+        model.projects[0].sessions[0].pullRequestWatch = ["octo/app#1": "open"]
+        model.projects[0].sessions[0].pullRequestChecksTold = ["octo/app#1": "read"]
+        let off = await watch("s0", off: true)
+        XCTAssertEqual(off.code, "persistence-unavailable")
+        XCTAssertEqual(watched, [["octo/app#1": "open"]])
+        XCTAssertEqual(toldOfChecks, [["octo/app#1": "read"]])
     }
 
     func testASessionThatEndsWhileGitHubIsAskedIsNotWatchedForAndNoOtherIs() async throws {
@@ -1090,13 +1098,8 @@ final class PullRequestStatesTests: XCTestCase {
     private static let oneHead = "a1b2c3d" + String(repeating: "0", count: 33)
     private static let nextHead = "e5f6a7b" + String(repeating: "0", count: 33)
 
-    /// What each session was last told of the checks of its watched heads, as the app holds it and as the saved
-    /// workspace does.
+    /// What each session was last told of the checks of its watched heads.
     private var toldOfChecks: [[String: String]?] { model.projects[0].sessions.map(\.pullRequestChecksTold) }
-    private func savedToldOfChecks() throws -> [[String: String]?] {
-        try JSONDecoder().decode(PersistedState.self, from: Data(contentsOf: root.appendingPathComponent("state.json")))
-            .projects[0].sessions.map(\.pullRequestChecksTold)
-    }
 
     /// Has GitHub say that one pull request is open, with this head and this rollup of its checks.
     private func github(_ rollup: String, head: String = oneHead, of key: String = "octo/app#1") {
@@ -1131,7 +1134,6 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(watched, [["octo/app#1": "open"], nil], "it stays watched")
         let told = [["octo/app#1": "\(Self.oneHead) SUCCESS runs:SKIPPED=1,SUCCESS=3 statuses:"], nil]
         XCTAssertEqual(toldOfChecks, told)
-        XCTAssertEqual(try savedToldOfChecks(), told)
 
         // The tracker takes the prompt. No later scan tells it again, and no later read that says the same.
         XCTAssertNotNil(try taken())
@@ -1145,13 +1147,50 @@ final class PullRequestStatesTests: XCTestCase {
         XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
         XCTAssertNil(try handed())
 
-        // It stays when the watch ends: a session that watches the pull request again is not told the same.
-        _ = await watch("s0", off: true)
-        XCTAssertEqual(toldOfChecks, told)
+        // The session names it again while it watches it, which leaves what it was told: it is not told again.
         _ = await watch("s0", "octo/app#1")
+        XCTAssertEqual(toldOfChecks, told)
         try await readAndScan(3)
         XCTAssertEqual(model.pullRequestStates, ["octo/app#1": .open])
         XCTAssertNil(try handed())
+    }
+
+    func testWhatASessionWasToldOfTheChecksGoesWhenThePullRequestLeavesItsWatch() async throws {
+        let keys = ["octo/a#1", "octo/b#2", "octo/c#3", "octo/d#4"]
+        let atRest = Self.head(Self.oneHead, Self.rollup("SUCCESS", runs: ["SUCCESS": 1]))
+        func github(_ states: [String]) {
+            answer(
+                ["first": Dictionary(uniqueKeysWithValues: zip(keys, states))],
+                heads: Dictionary(uniqueKeysWithValues: keys.map { ($0, atRest) }))
+        }
+        github(["OPEN", "OPEN", "OPEN", "OPEN"])
+        try startModel([[]])
+        _ = await watch("s0", keys.joined(separator: " "))
+        try await readAndScan(0)
+        XCTAssertNotNil(try taken())
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), keys)
+
+        // One is merged and one is closed. The prompt that says so ends the watch of both.
+        github(["MERGED", "CLOSED", "OPEN", "OPEN"])
+        try await readAndScan(1)
+        XCTAssertEqual(
+            try taken(), Self.told + "- octo/a#1 merged\n- octo/b#2 closed without merging\n" + Self.asksToRead)
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), ["octo/c#3", "octo/d#4"])
+
+        // Another is merged before the session names it again: the command refuses it, and it is watched no longer.
+        github(["MERGED", "CLOSED", "MERGED", "OPEN"])
+        let refused = await watch("s0", "octo/c#3")
+        XCTAssertEqual(refused.code, "invalid")
+        XCTAssertEqual(toldOfChecks[0]?.keys.sorted(), ["octo/d#4"])
+
+        // `--off` ends the watch of the last one.
+        _ = await watch("s0", off: true)
+        XCTAssertEqual(toldOfChecks, [nil])
+
+        // Watched again, it is told its head's reading once more, as one that is watched for the first time is.
+        _ = await watch("s0", "octo/d#4")
+        try await readAndScan(2)
+        XCTAssertEqual(try taken(), Self.noneRuns + "- octo/d#4 at a1b2c3d: none failed\n" + Self.staysWatched)
     }
 
     func testACheckRunThatIsQueuedInProgressOrPendingHoldsTheTellingBack() async throws {

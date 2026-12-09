@@ -91,8 +91,9 @@ extension AppModel {
     /// prompt with no more of them than always fit one, in fixed words that hold nothing a third party wrote, as
     /// a steer to a session that `takesPullRequestNews` and is not parked. Any other session keeps its watch
     /// and is tried again at each later scan, and one whose send is refused too. A pull request the session is
-    /// told of is watched no longer. A session with no such news is told in the same way of the checks of its
-    /// watched heads, each reading of `pullRequestChecks` once, and those stay watched. Runs with every tracker scan.
+    /// told of is watched no longer. A session with no such news is told in the same way of the checks of each
+    /// watched head whose reading in `pullRequestChecks` is not the one it was last told, and those stay
+    /// watched. Runs with every tracker scan.
     func tellPullRequestWatches(now: Date) {
         for session in projects.flatMap(\.sessions) {
             guard let watch = session.pullRequestWatch else { continue }
@@ -100,9 +101,10 @@ extension AppModel {
             let news = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key].flatMap { $0.rawValue == watch[key] ? nil : (key: key, state: $0) }
             }.prefix(40)
-            // The checks of a head are told when there is no such news, each reading once, and only of a pull
-            // request the last read found open: one the session has just named has no state until a read that
-            // began after, and what the app read of its checks before can be of a head the session has replaced.
+            // The checks of a head are told when there is no such news and their reading is not the one the
+            // session was last told, and only of a pull request the last read found open: one the session has
+            // just named has no state until a read that began after, and what the app read of its checks before
+            // can be of a head the session has replaced.
             // As many as always fit a prompt in the longest words; the rest follow.
             let checks = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key] != .open ? nil : pullRequestChecks[key].flatMap {
@@ -151,7 +153,8 @@ extension AppModel {
     }
 
     /// `watch-pull-requests`: has a session told when a pull request it names is merged, is closed or is opened
-    /// again, and with `--off` ends the session's watch. With no name it takes the session's own pull requests.
+    /// again, and when the checks of its head come to rest, and with `--off` ends the session's watch. With no
+    /// name it takes the session's own pull requests.
     /// It asks GitHub for each once. One that is open or closed is watched from then on, with that state as the
     /// one the session was told, which the answer prints; it joins those the session watches already, and the
     /// app holds no state of it until a read that begins after. One that is merged, or that no account can
@@ -195,15 +198,16 @@ extension AppModel {
         }
         // The session can have ended while GitHub was asked, and another moved to its place.
         guard let location = locateIndex(sessionId) else { return .failure("The session has ended.", code: "gone") }
-        let before = projects[location.p].sessions[location.s].pullRequestWatch
+        let before = projects[location.p].sessions[location.s]
         // One that was watched and is refused now is watched no longer, as the answer says.
-        let joined = (before ?? [:]).filter { !keys.contains($0.key) }.merging(watch) { _, new in new }
+        let joined = (before.pullRequestWatch ?? [:]).filter { !keys.contains($0.key) }.merging(watch) { _, new in new }
         projects[location.p].sessions[location.s].pullRequestWatch = request.action == "off" || joined.isEmpty ? nil : joined
         // A watch that is not saved is lost when the app starts again, so the command does not report it.
         do { try persistWorkspace() }
         catch {
             NSLog("copilot-projects: failed to save workspace state: \(error)")
-            projects[location.p].sessions[location.s].pullRequestWatch = before
+            // The session as it was: what it was told of the checks of a pull request left with its watch.
+            projects[location.p].sessions[location.s] = before
             return .failure("The workspace could not be saved, so the watch is as it was.", code: "persistence-unavailable")
         }
         if request.action == "off" { pullRequestWatchesEnded[sessionId, default: 0] += 1 }
