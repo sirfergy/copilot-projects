@@ -701,10 +701,12 @@ ends, and before that at each read by which more of its statuses have ended. A c
 that a service leaves in progress until a person acts holds the prompt back for good. A read
 in the moment between two jobs of one workflow, when one has ended and the next does not
 exist yet, finds no check run running and tells early; the session is told again when the
-later job changes a count. A head with no check is not told. A pull request that a session
-has just named is told of its checks after the app's next read, which can be 15 minutes,
-also when they came to rest long before. A session that must not miss the end of the checks
-keeps a slow scheduled prompt of its own.
+later job changes a count. A head with no check is not told. The checks are read as the
+account that reads the pull request's state: where that account may not read checks, the
+session is not told of them, also when another account that `gh` is signed in to could read
+them. A pull request that a session has just named is told of its checks after the app's
+next read, which can be 15 minutes, also when they came to rest long before. A session that
+must not miss the end of the checks keeps a slow scheduled prompt of its own.
 
 The pull requests a prompt names count as told once the app has handed the prompt to the
 session's tracker: it is not sent again, also when Copilot then does not take it. A session
