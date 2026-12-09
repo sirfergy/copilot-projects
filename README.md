@@ -661,12 +661,14 @@ can be about 15 minutes old, so the prompt can come that long after the merge, a
 while the app's reads fail (see `pullRequestStatesReadAt` below).
 
 The app also tells the session when the checks of a watched pull request's head have come to
-rest. With each read it asks GitHub about each watched pull request, in the same request, for
-its head commit, GitHub's one state for all the head's checks, and how many check runs and
-how many commit statuses GitHub counts in each state. It lists no check, so it reads no name.
-Once GitHub counts no check run of the head as queued, in progress or pending, and the pull
-request is open, the app sends the session a prompt of another kind, at a reading where it
-has no news of a state for that session:
+rest. Every watch does: there is no way to hear of a merge or a close alone, and a watch that
+was saved before the app told of checks is told of them too. With each read it asks GitHub
+about each watched pull request, in the same request, for its head commit, GitHub's one
+state for all the head's checks, and how many check runs and how many commit statuses GitHub
+counts in each state. It lists no check, so it reads no name. Once GitHub counts no check run
+of the head as queued, in progress or pending, and the pull request is open, the app sends
+the session a prompt of another kind, at a reading where it has no news of a state for that
+session:
 
 ```text
 [Copilot Projects, pull request watch] GitHub last told the app that no check run of these heads is queued or running:
