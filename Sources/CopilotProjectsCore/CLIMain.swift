@@ -953,7 +953,7 @@ public enum CLIMain {
               [--add] [URL | OWNER/REPO#N ...] [--session ID]
           copilot-projects ask-user "<one line>"   Leave the user a line on a session's row, or take it back
               | --clear   [--session ID]
-          copilot-projects watch-pull-requests     Have a session told when a pull request is merged or closed
+          copilot-projects watch-pull-requests     Have a session told of a pull request's checks, merge or close
               [URL | OWNER/REPO#N ...] | --off   [--session ID]
           copilot-projects list-status (ls)        List per-session status + ids, or each session's facts as JSON
               [--json]

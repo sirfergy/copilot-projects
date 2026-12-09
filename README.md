@@ -597,8 +597,9 @@ An open one looks like one whose state the app does not know. VoiceOver says the
 each pill it knows, `open` too, with the session's status. How the app learns the states,
 and how old one can be, is under `pullRequestStates` below.
 
-A session that waits for a pull request can ask to be told when it is merged or closed, in
-place of a scheduled prompt that looks at it: `copilot-projects watch-pull-requests`, run
+A session that waits for a pull request can ask to be told when it is merged or closed, and
+when the checks of its head come to rest, in place of a scheduled prompt that looks at it:
+`copilot-projects watch-pull-requests`, run
 inside the session, with the pull requests' URLs or `owner/repo#N` (add `--session <id>`
 for another session). With no name it takes the session's own pull requests. The app asks
 GitHub for each one once, with the accounts `gh` is signed in to, and watches those that are
@@ -659,6 +660,51 @@ longer stays watched and is not told; `pullRequestStates` keeps the last state r
 can be about 15 minutes old, so the prompt can come that long after the merge, and later
 while the app's reads fail (see `pullRequestStatesReadAt` below).
 
+The app also tells the session when the checks of a watched pull request's head have come to
+rest. With each read it asks GitHub about each watched pull request, in the same request, for
+its head commit, GitHub's one state for all the head's checks, and how many check runs and
+how many commit statuses GitHub counts in each state. It lists no check, so it reads no name.
+Once GitHub counts no check run of the head as queued, in progress or pending, and the pull
+request is open, the app sends the session a prompt of another kind, at a reading where it
+has no news of a state for that session:
+
+```text
+[Copilot Projects, pull request watch] GitHub last told the app that no check run of these heads is queued or running:
+- owner/repo#12 at 1a2b3c4: none failed
+- owner/repo#15 at 9f8e7d6: none failed, and at least one check still waits, for a person or for a service that still runs
+- owner/repo#18 at 5e6f7a8: GitHub counts at least one check as failed or cancelled, which can be an older run of a check that has passed since, and another can still wait
+This session was to be told. It is all the app knows: read the pull request before you act. These stay watched: this session is told again when the checks of a head come to rest in another way, and of a new head.
+```
+
+Each line has the pull request, the first seven characters of its head commit, and one of
+those three sentences, by GitHub's state for the checks together: the first for success, the
+second for pending or expected, the third for failure or error. The prompt holds nothing
+that anyone wrote on GitHub. GitHub's state counts every run of a check on the head: when a
+workflow has run again as a new run, the run before it that failed or was cancelled still
+makes the state a failure, though the check has passed since, so the third sentence claims
+no more than GitHub does. A job that is run again within its workflow run takes the place of
+its earlier attempt. One prompt names 25 heads at most, with the rest in a prompt that
+follows once the session is free again.
+
+A pull request the session is told of in this way stays watched. The session is told again
+when what GitHub says is no longer what the session was last told for that pull request: a
+new head, or another state or other counts for the same head. So it hears of a check that is
+run again and passes, of a job that began after the others had ended, and of a person's
+approval. It also hears of a workflow that a label or a review request starts again, once
+that ends, also when it ends as it did before. A job run again within its workflow run that
+ends as it did is not told: GitHub then says what it said.
+
+These are the limits. A commit status never holds the prompt back, because one that waits
+for a person does not end by itself: so a service that reports by commit status and still
+runs is told as "still waits" where nothing failed, and the session is told again when it
+ends. A check run that a service leaves in progress until a person acts holds the prompt
+back for good. A read in the moment between two jobs of one workflow, when one has ended and
+the next does not exist yet, finds no check run running and tells early; the session is told
+again when the later job changes a count. A head with no check is not told. A pull request
+that a session has just named is told of its checks after the app's next read, which can be
+15 minutes, also when they came to rest long before. A session that must not miss the end of
+the checks keeps a slow scheduled prompt of its own.
+
 The pull requests a prompt names count as told once the app has handed the prompt to the
 session's tracker: it is not sent again, also when Copilot then does not take it. A session
 can be told twice of the same change in two cases. Where the app cannot tell whether the
@@ -667,7 +713,11 @@ between handing a prompt over and saving the shorter watch sends it again when i
 
 The watch is saved with the session, each pull request with the state the session was told,
 so it is there after the app restarts, and a change from while the app was not running is
-told after its first read. `list-status --json` has it as `pullRequestWatch`. The watch
+told after its first read. `list-status --json` has it as `pullRequestWatch`. What the
+session was last told of the checks of each pull request's head is saved with the session
+too, so a restart does not tell it again, and it stays when the watch ends: a pull request
+that is watched again is not told what the session was told already. `list-status --json`
+does not print it. The watch
 belongs to the session in the app, not to its Copilot conversation: it stays when the
 conversation changes, as with Copilot's `/new` or `/resume`, and the prompt then reaches a
 conversation that did not ask, as it does when another session set the watch with
@@ -675,9 +725,11 @@ conversation that did not ask, as it does when another session set the watch wit
 `copilot-projects watch-pull-requests --off` ends the session's watch of every pull request
 and takes no name; ending the session ends it too. An older build of the app does not read
 the watch and drops it the next time it saves the workspace, with nothing said: after going
-back to one, run the command again once a build that knows it runs. An app left running
-from before it learned the command answers `unknown command`, so restart the app after
-updating.
+back to one, run the command again once a build that knows it runs. A build that reads the
+watch and tells no checks keeps the watch and drops what the session was told of the checks:
+back on a build that tells them, the session is told once more of each head at rest. An app
+left running from before it learned the command answers `unknown command`, so restart the
+app after updating.
 
 A session can leave you one line to decide on without stopping for it:
 `copilot-projects ask-user "<one line>"`, run inside the session. Unlike a question Copilot

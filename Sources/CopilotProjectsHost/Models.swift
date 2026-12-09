@@ -32,6 +32,10 @@ struct Session: Identifiable, Codable, Equatable {
     /// The pull requests `watch-pull-requests` has the session told about, each by its key with the state the
     /// session was last told, in the word `list-status --json` prints. Persisted only while set.
     var pullRequestWatch: [String: String]?
+    /// What the session was last told of the checks of a watched pull request's head, by its key: the reading
+    /// as `PullRequestChecks` writes it. It stays when the watch ends, so that a pull request watched again is
+    /// not told what the session was told. Persisted only while set.
+    var pullRequestChecksTold: [String: String]?
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
 
@@ -340,7 +344,7 @@ struct Session: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
         case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked, ask
-        case answersChildQuestions, pullRequestsAreSet, pullRequestWatch
+        case answersChildQuestions, pullRequestsAreSet, pullRequestWatch, pullRequestChecksTold
         case runningStartedAtMilliseconds, runningRequestIdentity
         case manuallyMarkedUnread = "markedUnread"
     }
@@ -404,6 +408,7 @@ struct Session: Identifiable, Codable, Equatable {
         self.parked = try? container.decodeIfPresent(ParkedSession.self, forKey: .parked)
         self.ask = try container.decodeIfPresent(String.self, forKey: .ask)
         self.pullRequestWatch = try container.decodeIfPresent([String: String].self, forKey: .pullRequestWatch)
+        self.pullRequestChecksTold = try container.decodeIfPresent([String: String].self, forKey: .pullRequestChecksTold)
         self.runningStartedAtMilliseconds = try container.decodeIfPresent(Int64.self, forKey: .runningStartedAtMilliseconds)
         self.runningRequestIdentity = try container.decodeIfPresent(String.self, forKey: .runningRequestIdentity)
     }
@@ -429,6 +434,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(parked, forKey: .parked)
         try container.encodeIfPresent(ask, forKey: .ask)
         try container.encodeIfPresent(pullRequestWatch, forKey: .pullRequestWatch)
+        try container.encodeIfPresent(pullRequestChecksTold, forKey: .pullRequestChecksTold)
         try container.encodeIfPresent(runningStartedAtMilliseconds, forKey: .runningStartedAtMilliseconds)
         try container.encodeIfPresent(runningRequestIdentity, forKey: .runningRequestIdentity)
     }

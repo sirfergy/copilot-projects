@@ -32,12 +32,29 @@ private extension LinkedPullRequestState {
     }
 }
 
+private extension PullRequestChecks {
+    /// What a session is told of a head, by GitHub's one state for all its checks. That state is of failure or
+    /// error whenever GitHub counts a check as failed or cancelled, an older run of one that ran again too: so
+    /// "none failed" is true of the other states. A check that is pending can wait for a person or for a
+    /// service that still runs, and GitHub does not say which.
+    var news: String {
+        switch state {
+        case "SUCCESS": "none failed"
+        case "PENDING", "EXPECTED":
+            "none failed, and at least one check still waits, for a person or for a service that still runs"
+        default:
+            "GitHub counts at least one check as failed or cancelled, which can be an older run of a check that "
+                + "has passed since, and another can still wait"
+        }
+    }
+}
+
 extension AppModel {
     /// The least time from the start of one read of the sessions' pull requests to the start of the next.
     static let pullRequestStateReadInterval: TimeInterval = 900
 
     /// Asks GitHub for the state of every pull request a session holds or watches, but for those known to be
-    /// merged, which stay so. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads
+    /// merged, which stay so, and for the checks of the head of each watched one. Runs with every tracker scan: it looks once in `pullRequestStateReadInterval`, reads
     /// only when there is one to ask for, and starts no read while another runs. A failed read leaves what was
     /// known, and one that left a pull request unreached leaves `pullRequestStatesReadAt` as it was. Only a
     /// read stores a state, and it does not store its answer for a pull request that a session began to watch
@@ -51,16 +68,18 @@ extension AppModel {
         guard let reader = pullRequestStateReader, now >= nextPullRequestStateRead else { return }
         let next = now.addingTimeInterval(Self.pullRequestStateReadInterval)
         let sessions = projects.flatMap(\.sessions)
-        let held = Set(sessions.flatMap(\.effectivePullRequestKeys) + sessions.flatMap { ($0.pullRequestWatch ?? [:]).keys })
+        let watched = Set(sessions.flatMap { ($0.pullRequestWatch ?? [:]).keys })
+        let held = watched.union(sessions.flatMap(\.effectivePullRequestKeys))
         pullRequestStates = pullRequestStates.filter { held.contains($0.key) }
         let keys = held.filter { pullRequestStates[$0] != .merged }
         nextPullRequestStateRead = keys.isEmpty ? next : .distantFuture
         guard !keys.isEmpty else { return }
         pullRequestKeysWatchedSinceRead = []
         Task { @MainActor [weak self] in
-            let read = await reader.read(keys.sorted())
-            let watched = self?.pullRequestKeysWatchedSinceRead ?? []
-            self?.pullRequestStates.merge(read.states.filter { !watched.contains($0.key) }) { _, new in new }
+            let read = await reader.read(keys.sorted(), checksOf: watched)
+            let since = self?.pullRequestKeysWatchedSinceRead ?? []
+            self?.pullRequestStates.merge(read.states.filter { !since.contains($0.key) }) { _, new in new }
+            self?.pullRequestChecks = read.checks
             if read.unreached.isEmpty { self?.pullRequestStatesReadAt = now }
             self?.nextPullRequestStateRead = next
         }
@@ -70,7 +89,8 @@ extension AppModel {
     /// prompt with no more of them than always fit one, in fixed words that hold nothing a third party wrote, as
     /// a steer to a session that `takesPullRequestNews` and is not parked. Any other session keeps its watch
     /// and is tried again at each later scan, and one whose send is refused too. A pull request the session is
-    /// told of is watched no longer. Runs with every tracker scan.
+    /// told of is watched no longer. A session with no such news is told in the same way of the checks of its
+    /// watched heads, each reading of `pullRequestChecks` once, and those stay watched. Runs with every tracker scan.
     func tellPullRequestWatches(now: Date) {
         for session in projects.flatMap(\.sessions) {
             guard let watch = session.pullRequestWatch else { continue }
@@ -78,11 +98,26 @@ extension AppModel {
             let news = watch.keys.sorted().compactMap { key in
                 pullRequestStates[key].flatMap { $0.rawValue == watch[key] ? nil : (key: key, state: $0) }
             }.prefix(40)
+            // The checks of a head are told when there is no such news, each reading once, and only of a pull
+            // request the last read found open: one the session has just named has no state until a read that
+            // began after, and what the app read of its checks before can be of a head the session has replaced.
+            let checks = watch.keys.sorted().compactMap { key in
+                pullRequestStates[key] != .open ? nil : pullRequestChecks[key].flatMap {
+                    $0.reading == session.pullRequestChecksTold?[key] ? nil : (key: key, checks: $0)
+                }
+            }.prefix(25)
             // A send to a parked session would start its Copilot again, so it is asked for none.
-            guard !news.isEmpty, session.parked == nil,
+            guard !news.isEmpty || !checks.isEmpty, session.parked == nil,
                   ownedActivity(session)?.takesPullRequestNews(at: now) == true else { continue }
             // A pull request is named by its key: its URL in a prompt would make it one of the session's own.
-            let prompt = "[Copilot Projects, pull request watch] What GitHub last told the app:\n"
+            let prompt = news.isEmpty
+                ? "[Copilot Projects, pull request watch] GitHub last told the app that no check run of these "
+                    + "heads is queued or running:\n"
+                    + checks.map { "- \($0.key) at \($0.checks.head.prefix(7)): \($0.checks.news)\n" }.joined()
+                    + "This session was to be told. It is all the app knows: read the pull request before you act. "
+                    + "These stay watched: this session is told again when the checks of a head come to rest "
+                    + "in another way, and of a new head."
+                : "[Copilot Projects, pull request watch] What GitHub last told the app:\n"
                 + news.map { "- \($0.key) \($0.state.news)\n" }.joined()
                 + "This session was to be told. It is all the app knows: read the pull request before you act. "
                 + "These are no longer watched. If a schedule in this session still polls them, stop it."
@@ -93,6 +128,10 @@ extension AppModel {
             ).ok, let location = locateIndex(session.id) else { continue }
             let left = watch.filter { entry in !news.contains { $0.key == entry.key } }
             projects[location.p].sessions[location.s].pullRequestWatch = left.isEmpty ? nil : left
+            if news.isEmpty {
+                projects[location.p].sessions[location.s].pullRequestChecksTold = checks.reduce(
+                    into: session.pullRequestChecksTold ?? [:]) { $0[$1.key] = $1.checks.reading }
+            }
             save()
         }
     }
