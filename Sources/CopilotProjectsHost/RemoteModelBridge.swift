@@ -247,6 +247,14 @@ final class RemoteModelBridge: SessionHost {
         )
     }
 
+    /// Off the main actor: it reads files and asks the model for nothing.
+    nonisolated func savedTranscript(sessionId: String, limit: Int?) async -> Data? {
+        guard let snapshot = TranscriptController.loadRemoteSnapshotIfSettled(sessionId: sessionId) else {
+            return nil
+        }
+        return TranscriptResponse.encodedResponse(snapshot: snapshot, images: [], limit: limit)
+    }
+
     func answerUserInput(
         sessionId: String,
         answer: RemoteUserInputAnswer,
