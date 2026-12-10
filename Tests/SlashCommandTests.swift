@@ -315,30 +315,31 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertEqual(f.sent.count, 0)
     }
 
-    /// A session row's Restart Session, in a window that stays open across the test.
-    private func rowWindow(for session: Session, in model: AppModel) -> NSWindow {
+    /// The sessions pane, in a window that stays open across the test.
+    private func paneWindow(for model: AppModel) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: -20_000, y: -20_000, width: 120, height: 40),
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 320, height: 400),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
-        window.contentView = NSHostingView(rootView: Text("row").frame(width: 120, height: 40).contextMenu {
-            RestartSessionMenuItem(model: model, sessionId: session.id)
-        })
+        window.contentView = NSHostingView(
+            rootView: SessionBrowser(model: model, menu: model.menuState, showsProjects: .constant(true)))
         return window
     }
 
-    /// The menu AppKit builds for a right-click on that row now.
+    /// The menu AppKit builds for a right-click on the pane's last row now.
     private func rowMenu(in window: NSWindow) throws -> NSMenu {
         window.contentView?.layoutSubtreeIfNeeded()
-        let point = NSPoint(x: 60, y: 20)
-        let click = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        var view = window.contentView?.hitTest(point)
-        while let candidate = view {
-            if let menu = candidate.menu(for: click) { return menu }
-            view = candidate.superview
+        for y in stride(from: CGFloat(2), to: 400, by: 4) {
+            let point = NSPoint(x: 160, y: y)
+            let click = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            var view = window.contentView?.hitTest(point)
+            while let candidate = view {
+                if let menu = candidate.menu(for: click) { return menu }
+                view = candidate.superview
+            }
         }
         return try XCTUnwrap(nil as NSMenu?)
     }
@@ -347,13 +348,13 @@ final class SlashCommandTests: XCTestCase {
         let f = try Fixture()
         defer { f.close() }
         XCTAssertEqual(f.model.globalSelectedSessionId, f.session.id)
-        let row = rowWindow(for: f.other, in: f.model)
+        let row = paneWindow(for: f.model)
 
-        // The other row's item is enabled, and choosing it asks that row's tracker only.
+        // The other row is the last. Its item is enabled, and choosing it asks that row's tracker only.
         let menu = try rowMenu(in: row)
-        XCTAssertEqual(menu.items.map(\.title), ["Restart Session"])
-        XCTAssertTrue(menu.items[0].isEnabled)
-        menu.performActionForItem(at: 0)
+        let restart = try XCTUnwrap(menu.item(withTitle: "Restart Session"))
+        XCTAssertTrue(restart.isEnabled)
+        menu.performActionForItem(at: menu.index(of: restart))
         let requestedInRow = await f.restartRequested(of: f.other)
         XCTAssertTrue(requestedInRow)
         let requestedOnScreen = await f.restartRequested(of: f.session)
@@ -361,17 +362,17 @@ final class SlashCommandTests: XCTestCase {
 
         // The row's item follows what the model publishes about its session.
         f.model.setStatus(.running, sessionId: f.other.id)
-        XCTAssertFalse(try rowMenu(in: row).items[0].isEnabled)
+        XCTAssertEqual(try rowMenu(in: row).item(withTitle: "Restart Session")?.isEnabled, false)
         f.model.setStatus(.idle, sessionId: f.other.id)
-        XCTAssertTrue(try rowMenu(in: row).items[0].isEnabled)
+        XCTAssertEqual(try rowMenu(in: row).item(withTitle: "Restart Session")?.isEnabled, true)
 
         // A heartbeat that only refreshes the tracker's observation is not published, so an
         // item judged while it was stale is judged again by the publish a right-click makes.
         f.model.projects[0].sessions[1].agentActivity?.workflow?.observedAtMilliseconds -= 16_000
-        XCTAssertFalse(try rowMenu(in: row).items[0].isEnabled)
+        XCTAssertEqual(try rowMenu(in: row).item(withTitle: "Restart Session")?.isEnabled, false)
         try f.heartbeat(f.other)
         f.model.objectWillChange.send()
-        XCTAssertTrue(try rowMenu(in: row).items[0].isEnabled)
+        XCTAssertEqual(try rowMenu(in: row).item(withTitle: "Restart Session")?.isEnabled, true)
 
         // The Session menu's item follows the session on screen.
         f.model.syncMenuState(includeRuntimeAttention: true)
