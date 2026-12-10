@@ -1250,27 +1250,6 @@ struct SessionBrowser: View {
     }
 }
 
-/// A row's menu items. SwiftUI rewrites an open menu's items each time a body that builds them
-/// runs, and AppKit then closes the submenu that is open. So items held for a tracking are not
-/// built again until it ends: an open menu keeps its items, whatever the sessions do. They are
-/// held for one tracking, not for any, as a menu can open as another closes, before SwiftUI has
-/// updated. They are built when the row's menu is, not for every row each time the list renders.
-private struct HeldMenuItems<Items: View>: View, Equatable {
-    let heldFor: UUID?
-    @ViewBuilder let items: () -> Items
-
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.heldFor != nil && lhs.heldFor == rhs.heldFor }
-
-    var body: some View { items() }
-}
-
-private extension View {
-    /// A context menu of `HeldMenuItems`.
-    func heldContextMenu<Items: View>(heldFor: UUID?, @ViewBuilder items: @escaping () -> Items) -> some View {
-        contextMenu { HeldMenuItems(heldFor: heldFor, items: items).equatable() }
-    }
-}
-
 private struct SessionList: View {
     let model: AppModel
     let project: Project
@@ -1280,8 +1259,6 @@ private struct SessionList: View {
     @AppStorage(SessionParking.settingKey) private var parkIdleSessions = SessionParking.off
     @State private var draggedSession: Session?
     @State private var dropTarget: SessionDropTarget?
-    /// The menu AppKit is tracking, which may be a row's: a value of its own for each tracking.
-    @State private var trackedMenu: UUID?
 
     var body: some View {
         let displayItems = project.sessionDisplayItems(
@@ -1324,7 +1301,7 @@ private struct SessionList: View {
                         )
                         .equatable()
                         .id(session.id)
-                        .heldContextMenu(heldFor: trackedMenu) {
+                        .heldContextMenu {
                             if item.childSummary != nil {
                                 Button(item.isExpanded ? "Collapse Children" : "Expand Children") {
                                     // The label can be older than the state: do what it says, or nothing.
@@ -1427,12 +1404,6 @@ private struct SessionList: View {
             }
         }
         .accessibilityLabel("Sessions in \(project.name)")
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
-            trackedMenu = UUID()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
-            trackedMenu = nil
-        }
     }
 
     private var insertionBar: some View {
