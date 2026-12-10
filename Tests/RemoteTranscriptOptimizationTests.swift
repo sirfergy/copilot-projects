@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CopilotProjectsHost
 import CopilotProjectsCore
@@ -488,6 +489,44 @@ final class RemoteTranscriptOptimizationTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(snapshot)
+    }
+
+    /// A reader that shows no terminal gets the conversation from the session's files, and the
+    /// session is given no terminal for it: one made for a session with no shell would start
+    /// its shell, and can start Copilot again where one is recorded.
+    @MainActor
+    func testTheSavedTranscriptIsReadWithoutMakingTheSessionsTerminal() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var restore: [() -> Void] = [{ try? FileManager.default.removeItem(at: root) }]
+        defer { restore.reversed().forEach { $0() } }
+        // Nothing here may reach a Copilot Projects that is running on this Mac.
+        for (name, value) in ["COPILOT_PROJECTS_STATE_DIR": root.path, "COPILOT_PROJECTS_DTACH": nil, "SHELL": "/bin/cat"] {
+            let saved = ProcessInfo.processInfo.environment[name]
+            if let value { setenv(name, value, 1) } else { unsetenv(name) }
+            restore.append { if let saved { setenv(name, saved, 1) } else { unsetenv(name) } }
+        }
+        let session = Session(title: "Session", cwd: root.path)
+        let project = Project(name: "Project", cwd: root.path, sessions: [session])
+        // Another project is the selected one, so the session has no terminal yet.
+        let selected = Project(name: "Selected", cwd: root.path)
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [project, selected], selectedProjectId: selected.id))
+        let model = AppModel(
+            stateRepository: repository, isAppActive: { false },
+            agentActivityDirectory: root, resumeMarkerDirectory: root,
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
+        restore.append { model.beginTermination() }
+        Paths.ensureStateDir()
+        try writeTranscript(try encoded(fixtureSnapshot(turnCount: 3)), sessionId: session.id)
+
+        let bridge = RemoteModelBridge(model: model)
+        let response = await bridge.savedTranscript(sessionId: session.id, limit: 2)
+        let saved = try decode(try XCTUnwrap(response))
+        XCTAssertEqual(saved.turns.map(\.id), ["turn-1", "turn-2"])
+        XCTAssertEqual(saved.totalTurns, 3)
+        XCTAssertNil(model.terminalView(for: session.id))
     }
 
     /// Clients treat a response with no conversation id as authoritative and
