@@ -345,8 +345,9 @@ final class RemoteModelBridge: SessionHost {
 
     /// The exact bytes for `(imageId, version)`: a capture retained from `sessionId`'s
     /// terminal, or an image its event log holds. `.notYet` while the terminal's captures
-    /// are still restoring from disk, or the transcript kept changing under the read: the
-    /// image may be there, so the answer is not `.absent`.
+    /// are still restoring from disk, while the model makes no terminal for a session it has, or
+    /// when the transcript kept changing under the read: the image may be there, so the answer
+    /// is not `.absent`.
     func terminalImageData(
         sessionId: String,
         imageId: UInt32,
@@ -354,11 +355,16 @@ final class RemoteModelBridge: SessionHost {
     ) async -> TerminalImageData {
         // A capture's id fits 24 bits. The id of an event-log image is above them.
         guard imageId > 0xFF_FFFF else {
-            let view = model?.controller(for: sessionId)?.terminalView
-            if let data = view?.kittyImageCapture.imageData(imageId: imageId, version: version) {
+            guard let view = model?.controller(for: sessionId)?.terminalView else {
+                // The model makes no terminal for a session it has while the session is parked
+                // and is not being resumed, or while the app is closing. A capture still on disk
+                // can come back with the session's next terminal.
+                return hasSession(sessionId) ? .notYet : .absent
+            }
+            if let data = view.kittyImageCapture.imageData(imageId: imageId, version: version) {
                 return .found(data)
             }
-            return view?.isRestoringImages == true ? .notYet : .absent
+            return view.isRestoringImages ? .notYet : .absent
         }
         guard let loaded = await logImages.load(sessionId: sessionId) else { return .notYet }
         return loaded.images.data(imageId: imageId, version: version).map(TerminalImageData.found) ?? .absent
