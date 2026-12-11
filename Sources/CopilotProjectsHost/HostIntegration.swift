@@ -69,6 +69,12 @@ public protocol SessionHost: AnyObject, Sendable {
     func transcript(sessionId: String, limit: Int?) async -> Data?
     /// The transcript response for a client that sent a `TranscriptCursor`.
     func transcript(sessionId: String, limit: Int?, after cursor: TranscriptCursor?) async -> Data?
+    /// The `/transcript` response for a reader that shows no terminal: the session's
+    /// conversation as its files hold it, with no images. Unlike `transcript`, it never
+    /// asks for the session's terminal, which the host makes on demand and which starts a
+    /// shell, and can start Copilot again where one is recorded, when the session has none
+    /// running. `nil` as for `transcript`.
+    func savedTranscript(sessionId: String, limit: Int?) async -> Data?
     func terminalImageData(sessionId: String, imageId: UInt32, version: UInt64) async -> TerminalImageData
     func performControl(_ message: RemoteClientMessage, perform: () -> RemoteControlResult) -> RemoteControlResult
     func sendInput(sessionId: String, value: String) -> RemoteTerminalInputResult
@@ -190,6 +196,10 @@ public extension SessionHost {
     var supportsReopenClosedSession: Bool { false }
 
     func reopenClosedSession(id: String?) -> RemoteReopenSessionResult { .unsupported }
+
+    /// A conformer that has not said how to read a transcript without its terminal
+    /// cannot serve one: falling back to `transcript` would start what this must not.
+    func savedTranscript(sessionId: String, limit: Int?) async -> Data? { nil }
 
     /// Hosts without incremental support send their usual response. Clients
     /// merge by turn id, so ignoring the cursor costs only bandwidth.

@@ -780,7 +780,7 @@ struct NotificationsView: View {
             isReviewing: model.reviewingThreads.contains(item.id),
             onReviewInCopilot: canReview ? { projectId in model.reviewInCopilot(item, projectId: projectId) } : nil
         )
-        .contextMenu { menu(item) }
+        .heldContextMenu { menu(item) }
         .id(item.id)
         if !reduceMotion && !placeholder {
             chip.matchedGeometryEffect(id: item.id, in: chips)
@@ -789,24 +789,41 @@ struct NotificationsView: View {
         }
     }
 
+    /// A row's menu items stand while it is open, so each acts on the thread as the model has it now, not on
+    /// the copy the menu was built with; on that copy only when the model no longer has the thread.
+    private func latest(_ item: NotificationItem) -> NotificationItem {
+        model.allItems.first { $0.id == item.id } ?? item
+    }
+
+    /// Starts a review from a row's menu. Its items stand while it is open, so a thread that got a session
+    /// meanwhile, or that can no longer be reviewed, starts none.
+    private func review(_ item: NotificationItem, in projectId: String?) {
+        guard let current = model.items.first(where: { $0.id == item.id }),
+              model.canReviewInCopilot(current) else { return }
+        model.reviewInCopilot(current, projectId: projectId)
+    }
+
     @ViewBuilder
     private func menu(_ item: NotificationItem) -> some View {
-        Button("Open on GitHub") { model.open(item) }
-        if let session = item.session, model.isConnected {
-            Button("Go to Session") { model.goToSession(session, for: item) }
+        Button("Open on GitHub") { model.open(latest(item)) }
+        if item.session != nil, model.isConnected {
+            Button("Go to Session") {
+                let current = latest(item)
+                if let session = current.session { model.goToSession(session, for: current) }
+            }
         } else if model.canReviewInCopilot(item) {
             let reviewing = model.reviewingThreads.contains(item.id)
             let preferredId = model.preferredProjectId(for: item.thread)
             let preferredName = model.projects.first { $0.id == preferredId }?.name ?? "Copilot Projects"
             Button(reviewing ? "Starting Review…" : "Review in \(preferredName)") {
-                model.reviewInCopilot(item, projectId: preferredId)
+                review(item, in: preferredId)
             }
             .disabled(reviewing)
             if model.projects.count > 1 {
                 Menu("Review in Project") {
                     ForEach(model.projects, id: \.id) { project in
                         Button(project.name) {
-                            model.reviewInCopilot(item, projectId: project.id)
+                            review(item, in: project.id)
                         }
                     }
                 }
@@ -815,18 +832,18 @@ struct NotificationsView: View {
         }
         Divider()
         if item.thread.unread {
-            Button("Mark as Read") { model.markRead([item]) }
+            Button("Mark as Read") { model.markRead([latest(item)]) }
         }
         Button("Mark as Done") {
             if selection == item.id { selection = nil }
-            model.markDone([item])
+            model.markDone([latest(item)])
         }
         Button("Unsubscribe") {
             if selection == item.id { selection = nil }
-            model.unsubscribe(item)
+            model.unsubscribe(latest(item))
         }
         Divider()
-        Button("Copy Link") { model.copyLink(item) }
+        Button("Copy Link") { model.copyLink(latest(item)) }
     }
 
     /// Three quiet lanes under the real stage row while the first read runs.

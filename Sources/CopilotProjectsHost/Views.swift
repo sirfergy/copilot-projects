@@ -1250,30 +1250,6 @@ struct SessionBrowser: View {
     }
 }
 
-/// A row's Restart Session, disabled while that session can't be restarted.
-/// A view of its own, so that is judged when the row's menu is built rather
-/// than for every row each time the list renders.
-struct RestartSessionMenuItem: View {
-    @ObservedObject var model: AppModel
-    let sessionId: String
-
-    var body: some View {
-        Button("Restart Session") { Task { await model.restartSession(sessionId) } }
-            .disabled(model.restartBlockedReason(sessionId: sessionId) != nil)
-    }
-}
-
-/// A row's Rename, disabled while that session's tracker can't be asked to rename it.
-struct RenameSessionMenuItem: View {
-    @ObservedObject var model: AppModel
-    let sessionId: String
-
-    var body: some View {
-        Button("Rename…") { Task { await model.renameSessionInteractive(sessionId) } }
-            .disabled(model.renameBlockedReason(sessionId: sessionId) != nil)
-    }
-}
-
 private struct SessionList: View {
     let model: AppModel
     let project: Project
@@ -1325,10 +1301,13 @@ private struct SessionList: View {
                         )
                         .equatable()
                         .id(session.id)
-                        .contextMenu {
+                        .heldContextMenu {
                             if item.childSummary != nil {
                                 Button(item.isExpanded ? "Collapse Children" : "Expand Children") {
-                                    model.toggleParentSessionExpanded(session.id)
+                                    // The label can be older than the state: do what it says, or nothing.
+                                    if model.isParentSessionExpanded(session.id) == item.isExpanded {
+                                        model.toggleParentSessionExpanded(session.id)
+                                    }
                                 }
                                 Divider()
                             }
@@ -1383,9 +1362,11 @@ private struct SessionList: View {
                                 Button("Mark as Unread") { model.markSessionUnread(sessionId: session.id) }
                             }
                             Divider()
-                            RenameSessionMenuItem(model: model, sessionId: session.id)
+                            Button("Rename…") { Task { await model.renameSessionInteractive(session.id) } }
+                                .disabled(model.renameBlockedReason(sessionId: session.id) != nil)
                             // The Session menu's items, for this row rather than the selected one.
-                            RestartSessionMenuItem(model: model, sessionId: session.id)
+                            Button("Restart Session") { Task { await model.restartSession(session.id) } }
+                                .disabled(model.restartBlockedReason(sessionId: session.id) != nil)
                             if parkIdleSessions != SessionParking.off {
                                 Button("Park Session") { model.requestParkSession(session) }
                                     .disabled(session.parked != nil)
