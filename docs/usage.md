@@ -431,8 +431,8 @@ no Release run is running or waiting: an earlier queued release may publish the
 requested version first, causing the manual request to be rejected. Publishing with
 `scripts/release.sh --publish` likewise refuses a version dated after today. The
 workflow runs validation and tests before entering the protected `release`
-environment for signing and publishing. Signing and publishing run on a runner of
-their own, labelled `release`, so they do not wait behind pull request CI.
+environment for signing and publishing. Signing and publishing use the dedicated
+`release` role and share host VM capacity with CI.
 
 #### Local builds and fallback publishing
 
