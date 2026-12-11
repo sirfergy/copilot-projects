@@ -33,10 +33,10 @@ struct GitHubAccount: Equatable, Sendable {
 }
 
 /// Reads the accounts the user already signed in to with the GitHub CLI.
-enum GitHubCLI {
+public enum GitHubCLI {
     static let host = "github.com"
 
-    static func executable(
+    public static func executable(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         fileManager: FileManager = .default
     ) -> String? {
@@ -70,33 +70,53 @@ enum GitHubCLI {
         return ordered.compactMap(\.login).filter { seen.insert($0.lowercased()).inserted }
     }
 
+    /// The accounts signed in to github.com, the active one first. An empty login
+    /// stands for the active account of an older gh that cannot list them.
+    public static func logins(
+        executable: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) async throws -> [String] {
+        let status = try await run(
+            ["auth", "status", "--hostname", host, "--json", "hosts"], executable, environment)
+        let logins = logins(fromStatus: Data(status.output.utf8))
+        // Older gh without `--json`: the active account is still usable.
+        return logins.isEmpty && (status.status != 0 || status.output.isEmpty) ? [""] : logins
+    }
+
+    /// The token gh holds for `login`; nil when it gives none.
+    public static func token(
+        login: String,
+        executable: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) async throws -> String? {
+        var arguments = ["auth", "token", "--hostname", host]
+        if !login.isEmpty { arguments += ["--user", login] }
+        let result = try await run(arguments, executable, environment)
+        let token = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.status == 0, !token.isEmpty, !token.contains(where: \.isWhitespace) else { return nil }
+        return token
+    }
+
     static func accounts(
         executable: String,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws -> [GitHubAccount] {
-        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        func run(_ arguments: [String]) async throws -> GitHubCLIProcess.Result {
-            try await GitHubCLIProcess.run(
-                executable: executable, arguments: arguments, environment: environment,
-                directory: home, timeout: 20
-            )
-        }
-        let status = try await run(["auth", "status", "--hostname", host, "--json", "hosts"])
-        var logins = logins(fromStatus: Data(status.output.utf8))
-        if logins.isEmpty, status.status != 0 || status.output.isEmpty {
-            // Older gh without `--json`: the active account is still usable.
-            logins = [""]
-        }
         var accounts: [GitHubAccount] = []
-        for login in logins {
-            var arguments = ["auth", "token", "--hostname", host]
-            if !login.isEmpty { arguments += ["--user", login] }
-            let result = try await run(arguments)
-            let token = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard result.status == 0, !token.isEmpty, !token.contains(where: \.isWhitespace) else { continue }
+        for login in try await logins(executable: executable, environment: environment) {
+            guard let token = try await token(login: login, executable: executable, environment: environment)
+            else { continue }
             accounts.append(GitHubAccount(login: login, token: token))
         }
         return accounts
+    }
+
+    private static func run(
+        _ arguments: [String], _ executable: String, _ environment: [String: String]
+    ) async throws -> GitHubCLIProcess.Result {
+        try await GitHubCLIProcess.run(
+            executable: executable, arguments: arguments, environment: environment,
+            directory: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), timeout: 20
+        )
     }
 }
 
