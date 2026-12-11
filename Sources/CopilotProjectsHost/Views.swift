@@ -605,6 +605,7 @@ struct SplitViewAutosaver: NSViewRepresentable {
 
 struct SidebarView: View {
     @ObservedObject var model: AppModel
+    var updates = UpdateChecker.shared
     @State private var dropTargetProjectId: String?
 
     var body: some View {
@@ -686,6 +687,7 @@ struct SidebarView: View {
                 Text("v\(CLIMain.versionNumber)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(StudioStyle.secondaryText)
+                updates.map { UpdateIndicator(updates: $0) }
             }
             .padding(12)
             .background(StudioStyle.sidebar)
