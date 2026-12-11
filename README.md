@@ -192,12 +192,19 @@ discards it. Closing the view or switching sessions dismisses that preview.
   SSH host discovered from `~/.ssh/config`, or hosts registered manually in
   **SSH Hosts**. Set a default host per project or choose a host when starting a
   session.
-- **Update notices.** A published build asks the repository that published it for
-  its latest release shortly after launch and every few hours. When a newer one is
-  out, a line under the version in the project column names it and opens its
-  release page. **Copilot Projects ▸ Check for Updates…** asks at once and says
-  what it found. Releases that need an account are read with the accounts signed
-  in to `gh`.
+- **Updates.** A published build asks the repository that published it for its
+  latest release shortly after launch and every few hours. When a newer one is
+  out, a line under the version in the project column names it, and that line or
+  **Copilot Projects ▸ Check for Updates…** offers to install it. Installing
+  downloads the release's disk image and checks the copy in it: the image's size
+  and SHA-256, the publisher, the version, the running app's own Developer ID
+  signature, and notarization. Then the app quits, and Copilot Pull Requests and
+  Copilot Notifications with it; the copy takes its place and opens as from the
+  Dock, without the variables of a shell that started the app; sessions keep
+  running. A failure before the new version runs leaves the installed app in
+  place, or puts it back, and says why. Where the app or its folder can't be
+  changed, the offer opens the release page instead. Releases that need an
+  account are read with the accounts signed in to `gh`.
 
 A local tracker supplies automatic status and session details. Other
 command-line tools work as ordinary terminal sessions.

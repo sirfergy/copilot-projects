@@ -258,7 +258,9 @@ button; session creation stays in the Sessions header's trailing split control.
 When the build's publisher has a newer release, the rail's footer adds one line
 under the version, a borderless button with the `arrow.down.circle` symbol and
 "v2026.12.11.2 available" in caption2 secondary ink with monospaced digits and the
-control hover, that opens the release's page.
+control hover, that offers the release in an alert; while an install runs the line
+is disabled and reads "Downloading update…", "Verifying update…", then
+"Installing update…".
 
 **Transcript and details:** user text receives the message fill; assistant text
 uses the drawer surface. A prompt that a schedule sent is collapsed behind a

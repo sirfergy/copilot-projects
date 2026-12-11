@@ -8,6 +8,17 @@ struct AvailableUpdate: Equatable {
     let version: String
     /// The release's page on github.com.
     let page: URL
+    /// The release's disk image.
+    let image: Image
+
+    /// A release's asset, as GitHub states it.
+    struct Image: Equatable, Decodable {
+        let id: Int
+        let name: String
+        let size: Int
+        /// `sha256:` and the file's digest. GitHub states none for older uploads.
+        let digest: String?
+    }
 }
 
 enum UpdateCheckResult: Equatable {
@@ -23,6 +34,8 @@ struct UpdateCheck {
     /// The running build's version.
     let version: String
     var fetch: (URLRequest) async throws -> (Data, URLResponse) = { try await UpdateCheck.session.data(for: $0) }
+    /// Downloads to a file. A redirect is the answer: it is not followed.
+    var download: (URLRequest, URL) async throws -> URLResponse = UpdateCheck.downloader(in: UpdateCheck.downloads)
     /// The accounts gh is signed in to, and the token of one. gh is asked only once
     /// GitHub has refused the request that carries no token.
     var logins: () async throws -> [String] = {
@@ -56,27 +69,11 @@ struct UpdateCheck {
     private static let refusals = [401, 403, 404, 429]
 
     func run() async -> UpdateCheckResult {
-        var request = URLRequest(
-            url: URL(string: "https://api.github.com/repos")!.appending(path: "\(repository)/releases/latest"))
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("copilot-projects", forHTTPHeaderField: "User-Agent")
         do {
-            var (data, status) = try await send(request)
-            if Self.refusals.contains(status) {
-                // The publisher's releases may need an account. Each is read from gh only
-                // when the one before it was refused, so a slow gh loses that account alone.
-                for login in try await logins() {
-                    guard let token = try? await token(login) else { continue }
-                    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                    (data, status) = try await send(request)
-                    if !Self.refusals.contains(status) { break }
-                }
-            }
-            guard status == 200 else {
-                let answer = "GitHub answered HTTP \(status) for the latest release of \(repository)."
-                return .failed(Self.refusals.contains(status)
-                    ? answer + " Its releases may need an account. Run gh auth login as one that can read them."
-                    : answer)
+            let (data, response) = try await ask(
+                request("releases/latest", accepting: "application/vnd.github+json"), by: fetch)
+            guard Self.status(response) == 200 else {
+                return .failed(refusal(Self.status(response), of: "the latest release of \(repository)"))
             }
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -86,15 +83,49 @@ struct UpdateCheck {
         }
     }
 
-    private func send(_ request: URLRequest) async throws -> (Data, Int) {
-        let (data, response) = try await fetch(request)
-        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    /// A request to this repository at GitHub's API.
+    func request(_ path: String, accepting type: String) -> URLRequest {
+        var request = URLRequest(
+            url: URL(string: "https://api.github.com/repos")!.appending(path: "\(repository)/\(path)"))
+        request.setValue(type, forHTTPHeaderField: "Accept")
+        request.setValue("copilot-projects", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// GitHub's answer to a request: asked with no token and, where that is refused, as the
+    /// accounts of gh. The publisher's releases may need one. Each is read from gh only
+    /// when the one before it was refused, so a slow gh loses that account alone.
+    func ask<Answer>(
+        _ request: URLRequest, by send: (URLRequest) async throws -> (Answer, URLResponse)
+    ) async throws -> (Answer, URLResponse) {
+        var request = request
+        var answer = try await send(request)
+        if Self.refusals.contains(Self.status(answer.1)) {
+            for login in try await logins() {
+                guard let token = try? await token(login) else { continue }
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                answer = try await send(request)
+                if !Self.refusals.contains(Self.status(answer.1)) { break }
+            }
+        }
+        return answer
+    }
+
+    static func status(_ response: URLResponse) -> Int {
+        (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
+    /// What GitHub answered in place of `subject`, with the next step where it refused.
+    func refusal(_ status: Int, of subject: String) -> String {
+        let answer = "GitHub answered HTTP \(status) for \(subject)."
+        return Self.refusals.contains(status)
+            ? answer + " Its releases may need an account. Run gh auth login as one that can read them."
+            : answer
     }
 
     private struct Release: Decodable {
-        struct Asset: Decodable { let name: String }
         let tagName: String
-        let assets: [Asset]
+        let assets: [AvailableUpdate.Image]
     }
 
     /// The release as an update: its tag is `v` and a version after the running one, and
@@ -104,9 +135,12 @@ struct UpdateCheck {
         let latest = String(release.tagName.dropFirst())
         guard release.tagName.range(of: "^v[0-9]+(\\.[0-9]+)*$", options: .regularExpression) != nil,
               latest.compare(version, options: .numeric) == .orderedDescending,
-              release.assets.contains(where: { $0.name == "Copilot-Projects-\(latest).dmg" }) else { return nil }
+              let image = release.assets.first(where: { $0.name == "Copilot-Projects-\(latest).dmg" }) else {
+            return nil
+        }
         return AvailableUpdate(
             version: latest,
-            page: URL(string: "https://github.com")!.appending(path: "\(repository)/releases/tag/\(release.tagName)"))
+            page: URL(string: "https://github.com")!.appending(path: "\(repository)/releases/tag/\(release.tagName)"),
+            image: image)
     }
 }
