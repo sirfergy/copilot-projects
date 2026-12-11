@@ -404,7 +404,8 @@ Releases run one at a time. Later merges and manual dispatches queue without
 replacing pending runs or cancelling an active release. Each eligible run releases
 the commit that triggered it, with notes covering every merge since the previous
 release. GitHub orders runs by when they start waiting on the concurrency group,
-not dispatch time; a commit already included in a published release is skipped.
+not dispatch time; a merge-triggered run whose commit is already included in a
+published release is skipped.
 
 Versions are `YYYY.M.D.N`, tagged `vYYYY.M.D.N`: the date in Pacific time
 (`America/Los_Angeles`) when the workflow computes the version, then the release's
