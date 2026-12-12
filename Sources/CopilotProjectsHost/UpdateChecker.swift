@@ -139,8 +139,16 @@ final class UpdateChecker: ObservableObject {
         phase = .downloading
         do {
             let staged = try await installer.stage(update, from: check) { self.phase = .verifying }
-            try installer.start(staged)
-            phase = .installing
+            // The installer waits a limited time for the quit, from its own start. Started while a
+            // menu or a dialog is up it could give up before the quit is asked for, and the app would
+            // then quit with nothing to open it again. So it starts where the quit follows at once.
+            try await onRunLoop {
+                Result {
+                    try self.installer.start(staged)
+                    self.phase = .installing
+                    quit()
+                }
+            }.get()
         } catch {
             phase = nil
             let alert = NSAlert()
@@ -149,9 +157,7 @@ final class UpdateChecker: ObservableObject {
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Open Release Page")
             if await onRunLoop({ present(alert) }) == .alertSecondButtonReturn { open(update.page) }
-            return
         }
-        await onRunLoop(quit)
     }
 
     /// Reads what the installer wrote, once: an install that failed, or the session
