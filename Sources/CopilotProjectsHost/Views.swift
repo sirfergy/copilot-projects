@@ -2170,8 +2170,9 @@ struct SessionRow: View, Equatable {
                     TapGesture(count: 1)
                         .onEnded(onSelect)
                         .simultaneously(with: TapGesture(count: 2).onEnded {
-                            // Finish the second click's selection before removing its row.
-                            DispatchQueue.main.async(execute: onClose)
+                            // Behind what the main queue holds, so that the second click's selection finishes first.
+                            // Then from the run loop, because ending can ask first: see `onRunLoop`.
+                            DispatchQueue.main.async { RunLoop.main.perform(onClose) }
                         })
                 )
                 if let childSummary {

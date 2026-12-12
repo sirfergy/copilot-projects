@@ -15,6 +15,8 @@ final class SessionParkingTests: XCTestCase {
         var masterChecks = 0
         /// The title of each alert the model raised.
         var alerts: [String] = []
+        /// What an alert does while it is up.
+        var whileAlertIsUp: () -> Void = {}
         /// The time each wait before a remote client's park was to end.
         var waits: [Date] = []
         /// The sessions each ending was to stop.
@@ -72,6 +74,7 @@ final class SessionParkingTests: XCTestCase {
                 forcedSessionDestroyer: { _ in },
                 alertPresenter: {
                     processes.alerts.append($0.messageText)
+                    processes.whileAlertIsUp()
                     return .alertFirstButtonReturn
                 },
                 defaults: defaults
@@ -687,6 +690,17 @@ final class SessionParkingTests: XCTestCase {
         XCTAssertEqual(f.model.parkedState(f.id), .parked)
         XCTAssertNil(f.model.parkedState(other.id))
         XCTAssertEqual(f.processes.alerts.count, 1, "a park that goes through says nothing")
+    }
+
+    func testAParkRefusalIsRunWhereTheMainQueueIsStillServed() async throws {
+        // The other session has no Copilot, so its park is refused.
+        let other = Session(title: "Other", cwd: "/tmp")
+        let f = try Fixture(others: [other])
+        var served = false
+        f.processes.whileAlertIsUp = { served = nestedRunLoopServesTheMainQueue() }
+        await f.model.requestParkSession(other).value
+        XCTAssertEqual(f.processes.alerts, ["Couldn't Park \"Other\""])
+        XCTAssertTrue(served, "the main queue is served while the alert is up")
     }
 
     func testARemoteClientIsOfferedParkOnlyWhileTheMacOffersItAndIsToldWhyAParkWasRefused() async throws {

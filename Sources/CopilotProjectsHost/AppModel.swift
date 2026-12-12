@@ -2862,13 +2862,13 @@ final class AppModel: ObservableObject {
 
     /// Asks for a name, as a project's Rename does, and has Copilot rename the session to it.
     func renameSessionInteractive(_ sessionId: String) async {
-        guard let name = promptForText(
+        guard let name = await onRunLoop({ self.promptForText(
             title: "Rename Session", message: "Enter a new name for this session.",
             confirmTitle: "Rename", initialText: ""
-        ) else { return }
+        ) }) else { return }
         let result = await renameSession(sessionId, to: name)
         if result.state != .applied, let reason = result.message {
-            presentAlert(title: "Couldn't Rename Session", message: reason)
+            await onRunLoop { self.presentAlert(title: "Couldn't Rename Session", message: reason) }
         }
     }
 
