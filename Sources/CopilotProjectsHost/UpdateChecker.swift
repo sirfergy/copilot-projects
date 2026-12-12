@@ -94,7 +94,7 @@ final class UpdateChecker: ObservableObject {
     ) async -> Bool {
         // The page a failed check's alert leads to is the one known as the alert is built: a
         // check that ends while it is up may name another release, or none.
-        let (chosen, page) = await Self.onRunLoop {
+        let (chosen, page) = await onRunLoop {
             let page = self.available?.page
             return (present(self.alert(for: result, obstacle)), page)
         }
@@ -148,10 +148,10 @@ final class UpdateChecker: ObservableObject {
             alert.informativeText = error.localizedDescription
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Open Release Page")
-            if await Self.onRunLoop({ present(alert) }) == .alertSecondButtonReturn { open(update.page) }
+            if await onRunLoop({ present(alert) }) == .alertSecondButtonReturn { open(update.page) }
             return
         }
-        await Self.onRunLoop(quit)
+        await onRunLoop(quit)
     }
 
     /// Reads what the installer wrote, once: an install that failed, or the session
@@ -178,18 +178,7 @@ final class UpdateChecker: ObservableObject {
         default:
             return
         }
-        _ = await Self.onRunLoop { present(alert) }
-    }
-
-    /// Runs `body` from the run loop. After an await, the code of this class is a job of the
-    /// main queue, and a nested run loop started from one (a modal alert, or the wait for
-    /// the app's answer to a quit) holds that queue, and with it terminal output, the
-    /// control socket and the app's own main-actor tasks, until it ends. Started from the
-    /// run loop it holds none of them.
-    private static func onRunLoop<Value>(_ body: @escaping @MainActor () -> Value) async -> Value {
-        await withCheckedContinuation { continuation in
-            RunLoop.main.perform { continuation.resume(returning: MainActor.assumeIsolated(body)) }
-        }
+        _ = await onRunLoop { present(alert) }
     }
 }
 

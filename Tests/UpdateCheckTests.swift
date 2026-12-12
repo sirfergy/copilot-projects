@@ -759,18 +759,14 @@ final class UpdateCheckTests: XCTestCase {
         let github = GitHubStandIn()
         github.answer = { _ in (200, latestRelease()) }
         let checker = UpdateChecker(check: github.check(), installer: idle)
-        // Terminal output and control commands reach the app on its main queue. The stand-in
-        // for the alert does what a modal alert does while it is up: it runs the run loop.
-        let served = NSCountedSet()
+        var served = false
         await checker.checkAndAnswer(
             present: { _ in
-                DispatchQueue.main.async { served.add("a block of the main queue") }
-                let limit = Date().addingTimeInterval(2)
-                while served.count == 0, Date() < limit { CFRunLoopRunInMode(.defaultMode, 0.01, true) }
+                served = nestedRunLoopServesTheMainQueue()
                 return .alertSecondButtonReturn
             },
             open: { _ in })
-        XCTAssertEqual(served.count, 1, "the main queue is served while the alert is up")
+        XCTAssertTrue(served, "the main queue is served while the alert is up")
     }
 
     @available(*, deprecated, message: "sets an attribute of the app with AppKit's older accessibility calls")

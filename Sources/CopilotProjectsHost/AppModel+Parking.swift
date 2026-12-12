@@ -471,7 +471,7 @@ extension AppModel {
     func requestParkSession(_ session: Session) -> Task<Void, Never> {
         Task { @MainActor [weak self] in
             guard let self, let reason = await self.parkSession(session.id) else { return }
-            self.presentAlert(title: "Couldn't Park \"\(session.title)\"", message: reason)
+            await onRunLoop { self.presentAlert(title: "Couldn't Park \"\(session.title)\"", message: reason) }
         }
     }
 

@@ -23,6 +23,8 @@ final class SlashCommandTests: XCTestCase {
             var name: String?
             var opened: [String] = []
             var refused: [String] = []
+            /// What the dialog or the refusal, named by its title, does while it is up.
+            var whileUp: (String) -> Void = { _ in }
         }
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -63,6 +65,7 @@ final class SlashCommandTests: XCTestCase {
                 remotePromptLiveSessions: { _ in copilot.live },
                 kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")),
                 alertPresenter: { alert in
+                    renameDialog.whileUp(alert.messageText)
                     guard let field = alert.accessoryView as? NSTextField else {
                         renameDialog.refused.append(alert.informativeText)
                         return .alertSecondButtonReturn
@@ -500,6 +503,21 @@ final class SlashCommandTests: XCTestCase {
             XCTAssertFalse(requested)
         }
         XCTAssertEqual(f.sent.count, 0)
+    }
+
+    func testARowsRenameRunsItsDialogAndItsRefusalWhereTheMainQueueIsStillServed() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        var served: [String] = []
+        f.renameDialog.whileUp = { title in
+            if nestedRunLoopServesTheMainQueue() { served.append(title) }
+        }
+        // The row's button starts a task. The other row has no terminal, so its rename is refused.
+        f.renameDialog.name = "Row name"
+        await Task { await f.model.renameSessionInteractive(f.other.id) }.value
+        XCTAssertEqual(f.renameDialog.refused, ["This session has no terminal"])
+        XCTAssertEqual(
+            served, ["Rename Session", "Couldn't Rename Session"], "the main queue is served while each is up")
     }
 
     func testAutopilotAsksTheSessionsTrackerWhichWayWhileCopilotWorksAndAnObjectiveIsAMessage() async throws {

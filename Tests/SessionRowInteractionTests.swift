@@ -13,6 +13,8 @@ final class SessionRowInteractionTests: XCTestCase {
         var closes = 0
         var toggles = 0
         var events: [String] = []
+        /// What closing does before it returns.
+        var whileClosing: () -> Void = {}
     }
 
     private struct RowFixture: View {
@@ -40,6 +42,7 @@ final class SessionRowInteractionTests: XCTestCase {
                     actions.events.append("close")
                     actions.closes += 1
                     actions.isActive = false
+                    actions.whileClosing()
                 })
         }
     }
@@ -80,6 +83,34 @@ final class SessionRowInteractionTests: XCTestCase {
             XCTAssertEqual(actions.closes, 1)
             XCTAssertEqual(actions.events.last, "close")
             XCTAssertFalse(actions.isActive)
+        }
+    }
+
+    @MainActor
+    func testADoubleClickClosesWhereTheMainQueueIsStillServed() async throws {
+        try await withRow { window, actions in
+            // Ending a session that is working asks first, in a modal alert.
+            var served: Bool?
+            actions.whileClosing = { served = nestedRunLoopServesTheMainQueue() }
+            try click(window, at: NSPoint(x: 100, y: 40), count: 1)
+            try await Task.sleep(for: .milliseconds(20))
+            try click(window, at: NSPoint(x: 100, y: 40), count: 2)
+            // The close comes after the click, and this test can run again while the alert is up.
+            for _ in 0..<150 where served == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(served, true, "the main queue is served while the alert is up")
+        }
+    }
+
+    @MainActor
+    func testADoubleClickClosesAfterWhatTheMainQueueAlreadyHolds() async throws {
+        try await withRow { window, actions in
+            try click(window, at: NSPoint(x: 100, y: 40), count: 1)
+            try await Task.sleep(for: .milliseconds(20))
+            // News of a session, such as that it is working again, reaches the model in a job of the main queue.
+            Task { @MainActor in actions.events.append("queued before the click") }
+            try click(window, at: NSPoint(x: 100, y: 40), count: 2)
+            for _ in 0..<150 where actions.closes == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(actions.events.suffix(2), ["queued before the click", "close"])
         }
     }
 
