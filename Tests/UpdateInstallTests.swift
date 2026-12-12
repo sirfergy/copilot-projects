@@ -22,6 +22,7 @@ private final class StandIns: @unchecked Sendable {
     let sessions: URL
     private let lock = NSLock()
     private var called: [[String]] = []
+    private var returned: [[String]] = []
     private var started: (helpers: [String], values: [String: String])?
     private(set) var installer: Process?
     /// What hdiutil says when it cannot open the image, and whether the image holds the app.
@@ -40,6 +41,8 @@ private final class StandIns: @unchecked Sendable {
     /// Whether starting the installer runs the script, is only written down, or fails.
     var runsTheInstaller = true
     var installerDoesNotStart = false
+    /// Called as the installer is started.
+    var whenStarted: () -> Void = {}
     /// The process the installer is told is the app, where it is not the one that runs as the app's executable.
     var process: pid_t?
 
@@ -49,6 +52,8 @@ private final class StandIns: @unchecked Sendable {
     var backup: URL { folder.appendingPathComponent("Previous.app") }
     /// The tools that were run, each with its arguments, in order.
     var calls: [[String]] { lock.withLock { called } }
+    /// The tools that have returned or thrown, each with its arguments, in the order they did.
+    var returns: [[String]] { lock.withLock { returned } }
     /// What the installer was started with, when it has been.
     var launched: (helpers: [String], values: [String: String])? { lock.withLock { started } }
 
@@ -164,6 +169,7 @@ private final class StandIns: @unchecked Sendable {
                     tools.appendingPathComponent("open").path),
             tool: { [self] path, arguments, values in
                 lock.withLock { called.append([path] + arguments) }
+                defer { lock.withLock { returned.append([path] + arguments) } }
                 switch (path, arguments[0]) {
                 case ("/usr/bin/hdiutil", "attach"):
                     if let hdiutilFails { return (1, hdiutilFails) }
@@ -194,6 +200,7 @@ private final class StandIns: @unchecked Sendable {
             launch: { [self] script, helpers, values in
                 if installerDoesNotStart { throw UpdateFailure("The installer could not be started.") }
                 lock.withLock { started = (helpers, values) }
+                whenStarted()
                 if runsTheInstaller { installer = try UpdateInstall.startDetached(script, helpers, values) }
             })
     }
@@ -798,6 +805,45 @@ final class UpdateInstallTests: XCTestCase {
                 while served.count < 2, Date() < limit { CFRunLoopRunInMode(.defaultMode, 0.01, true) }
             })
         XCTAssertEqual(served.count, 2, "the app's reply to the quit can run")
+    }
+
+    @MainActor
+    func testTheInstallerIsStartedOnlyWhereTheQuitIsAskedForAtOnce() async throws {
+        let checker = try checker()
+        // The installer waits a limited time for the quit, from its own start: nothing the main
+        // queue holds may come between the two.
+        let events = NSMutableArray()
+        world.whenStarted = {
+            events.add("the installer is started")
+            DispatchQueue.main.async { events.add("the main queue's next job") }
+        }
+        // What a dialog opened from a menu item does while it is up: it runs the run loop in the
+        // modal panel's mode, where the main queue is served and the quit, which waits for the
+        // default mode, is not asked for. This one comes up at the choice. It is dismissed a
+        // second after the last step of the staging returned, or once the installer started under
+        // it: the second is what such a start is given to show, and the order does not hang on it.
+        let dialog: @MainActor () -> Void = {
+            func run(for seconds: TimeInterval, until done: () -> Bool) {
+                let limit = Date().addingTimeInterval(seconds)
+                while !done(), Date() < limit {
+                    CFRunLoopRunInMode(CFRunLoopMode(RunLoop.Mode.modalPanel.rawValue as CFString), 0.01, true)
+                }
+            }
+            run(for: 10) { self.world.returns.last?.last == "alone" }
+            XCTAssertEqual(self.world.returns.last?.last, "alone", "the staging ends while the dialog is up")
+            run(for: 1) { events.count > 0 }
+            XCTAssertEqual(checker.phase, .verifying, "the line still reads “Verifying update…” while the install waits")
+            events.add("the dialog is dismissed")
+        }
+        await checker.checkAndAnswer(
+            present: { _ in
+                Task { await onRunLoop(dialog) }
+                return .alertFirstButtonReturn
+            },
+            open: { _ in }, quit: { events.add("the quit is asked for") })
+        XCTAssertEqual(events as? [String], [
+            "the dialog is dismissed", "the installer is started", "the quit is asked for", "the main queue's next job",
+        ])
     }
 
     @MainActor
