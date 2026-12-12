@@ -140,6 +140,11 @@ private struct WorkspaceCommands: Commands {
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(hasSheet)
         }
+        CommandGroup(after: .appInfo) {
+            if let updates = UpdateChecker.shared {
+                Button("Check for Updates…") { Task { await updates.checkAndAnswer() } }
+            }
+        }
         CommandGroup(after: .appSettings) {
             Toggle("Keep Running When Window Closes", isOn: $keepRunning)
             Toggle("Start Notifications with Copilot Projects", isOn: $startsNotifications)
@@ -366,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         registerDeepLinkHelper()
         NotificationsSummaryWatcher.shared.start()
+        UpdateChecker.shared?.start()
         NotificationsAppLauncher.startInBackgroundIfWanted()
 
         NSApp.activate(ignoringOtherApps: true)

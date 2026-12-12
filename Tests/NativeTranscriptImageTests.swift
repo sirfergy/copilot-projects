@@ -1644,4 +1644,54 @@ final class NativeTranscriptImageTests: XCTestCase {
         )
         XCTAssertEqual(unknown, .absent)
     }
+
+    func testACaptureOfASessionWithNoTerminalMayStillBeThere() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessionId = UUID().uuidString
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(
+            projects: [Project(
+                id: "pid", name: "Project", cwd: root.path,
+                sessions: [Session(id: sessionId, title: "Test Session", cwd: root.path)]
+            )],
+            selectedProjectId: "pid"
+        ))
+        let model = AppModel(
+            stateRepository: repository,
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            kittyImageDiskStore: RemoteKittyImageDiskStore(
+                root: root.appendingPathComponent("kitty-images", isDirectory: true)
+            )
+        )
+        let bridge = RemoteModelBridge(model: model, logImages: RemoteLogImages(copilotHome: root.path))
+
+        // The model makes no terminal for a session in these states. A client that was told "absent"
+        // would take the capture for gone, and it can be back once the session has a terminal again.
+        for state in [ParkedSession.State.parking, .parked, .failed] {
+            model.projects[0].sessions[0].parked = ParkedSession(state: state, sinceMilliseconds: 1)
+            let capture = await bridge.terminalImageData(sessionId: sessionId, imageId: 1, version: 1)
+            XCTAssertEqual(capture, .notYet, "\(state)")
+        }
+        XCTAssertNil(model.controllers[sessionId], "asking must not make a parked session a terminal")
+
+        // The event log is read with or without a terminal, and this session's holds no image.
+        let logImage = await bridge.terminalImageData(sessionId: sessionId, imageId: 1 << 24, version: 1)
+        XCTAssertEqual(logImage, .absent)
+
+        // The model does not have this session, so nothing says a capture of it may come back.
+        let unknown = await bridge.terminalImageData(sessionId: UUID().uuidString, imageId: 1, version: 1)
+        XCTAssertEqual(unknown, .absent)
+
+        // While the app is closing the model makes no terminal for any session, parked or not.
+        model.beginTermination()
+        model.projects[0].sessions[0].parked = nil
+        let closing = await bridge.terminalImageData(sessionId: sessionId, imageId: 1, version: 1)
+        XCTAssertEqual(closing, .notYet)
+        XCTAssertNil(model.controllers[sessionId], "asking must not make a terminal while closing")
+    }
 }

@@ -255,6 +255,10 @@ words as its tooltip and accessibility label. Names, counts, and idle labels inh
 List ink, with no custom selected-row foreground switch. Cross-project session
 drop requires Projects to be shown. New Project remains a borderless native
 button; session creation stays in the Sessions header's trailing split control.
+When the build's publisher has a newer release, the rail's footer adds one line
+under the version, a borderless button with the `arrow.down.circle` symbol and
+"v2026.12.11.2 available" in caption2 secondary ink with monospaced digits and the
+control hover, that opens the release's page.
 
 **Transcript and details:** user text receives the message fill; assistant text
 uses the drawer surface. A prompt that a schedule sent is collapsed behind a

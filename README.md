@@ -192,6 +192,12 @@ discards it. Closing the view or switching sessions dismisses that preview.
   SSH host discovered from `~/.ssh/config`, or hosts registered manually in
   **SSH Hosts**. Set a default host per project or choose a host when starting a
   session.
+- **Update notices.** A published build asks the repository that published it for
+  its latest release shortly after launch and every few hours. When a newer one is
+  out, a line under the version in the project column names it and opens its
+  release page. **Copilot Projects ▸ Check for Updates…** asks at once and says
+  what it found. Releases that need an account are read with the accounts signed
+  in to `gh`.
 
 A local tracker supplies automatic status and session details. Other
 command-line tools work as ordinary terminal sessions.
