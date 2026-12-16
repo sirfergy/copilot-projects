@@ -1179,6 +1179,14 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     /// when a template is saved.
     private(set) var selectedPromptTemplate: PromptTemplate?
     private(set) var promptTemplatePopUpButton: NSPopUpButton?
+    /// The models a new session on a host can be started on, by the host's id.
+    private let launchModels: @MainActor (String?) -> [RemoteAvailableModel]
+    /// "Default", which names no model, then the chosen host's models.
+    let modelPopUpButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// The model the session starts on, or nil for the one a start that names none gets.
+    var selectedModel: RemoteModelSelection? {
+        (modelPopUpButton.selectedItem?.representedObject as? String).map { RemoteModelSelection(modelId: $0) }
+    }
     let autopilotCheckbox = NSButton(checkboxWithTitle: "Start in autopilot", target: nil, action: nil)
     var startsInAutopilot: Bool { autopilotCheckbox.state == .on }
     private let instructions = "Write the first prompt for an interactive Copilot session. "
@@ -1188,9 +1196,11 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     init(
         availableHosts: [RemoteHostInfo] = [.local],
         selectedHostId: String? = nil,
-        promptTemplates: [PromptTemplate] = []
+        promptTemplates: [PromptTemplate] = [],
+        launchModels: @escaping @MainActor (String?) -> [RemoteAvailableModel] = { _ in [] }
     ) {
         self.availableHosts = availableHosts
+        self.launchModels = launchModels
         self.selectedHostId = selectedHostId ?? availableHosts.first?.id
         let (scrollView, textView) = Self.makePromptEditorScrollView(
             initialText: "",
@@ -1257,6 +1267,9 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
             self.promptTemplatePopUpButton = popUp
             rows.append([label("Template:"), popUp])
         }
+        modelPopUpButton.setAccessibilityLabel("Model")
+        reloadModels()
+        rows.append([label("Model:"), modelPopUpButton])
         rows.append([autopilotCheckbox])
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 184 + 30 * rows.count))
         for (index, row) in rows.reversed().enumerated() {
@@ -1280,6 +1293,24 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         if let hostId = sender.selectedItem?.representedObject as? String {
             selectedHostId = hostId
         }
+        reloadModels()
+    }
+
+    /// Lists the chosen host's models after "Default", and keeps the chosen one if that host lists it.
+    private func reloadModels() {
+        let chosen = selectedModel?.modelId
+        modelPopUpButton.removeAllItems()
+        modelPopUpButton.addItem(withTitle: "Default")
+        // `addItem(withTitle:)` removes an item with the same title, and a model can be named "Default".
+        for model in launchModels(selectedHostId) {
+            let item = NSMenuItem(title: model.name, action: nil, keyEquivalent: "")
+            item.representedObject = model.id
+            modelPopUpButton.menu?.addItem(item)
+        }
+        modelPopUpButton.selectItem(at: max(0, modelPopUpButton.indexOfItem(withRepresentedObject: chosen)))
+        modelPopUpButton.isEnabled = modelPopUpButton.numberOfItems > 1
+        modelPopUpButton.toolTip = modelPopUpButton.isEnabled
+            ? nil : "Models are listed once a Copilot session is running on this host."
     }
 
     @objc private func promptTemplateChanged(_ sender: NSPopUpButton) {

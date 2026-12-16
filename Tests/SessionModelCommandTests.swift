@@ -330,4 +330,72 @@ final class SessionModelCommandTests: XCTestCase {
         XCTAssertEqual(remoteArguments(prompt: nil), ["--model=gpt-5.4", "--reasoning-effort=high"])
         XCTAssertEqual(remoteArguments(copilot: false), [])
     }
+
+    @MainActor
+    func testStartWithPromptOffersAHostsModelsAndStartsOnTheChosenOne() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let builder = RemoteHostInfo(id: "builder", displayName: "Builder", sshTarget: "builder.example")
+        let sessions = [
+            Session(id: "withheld", title: "Copilot", cwd: "/tmp"),
+            Session(id: "first", title: "Copilot", cwd: "/tmp"),
+            Session(id: "second", title: "Copilot", cwd: "/tmp"),
+            Session(id: "away", title: "Copilot", cwd: "/tmp", hostId: "builder"),
+        ]
+        let project = Project(id: "p1", name: "First", cwd: "/tmp", sessions: sessions, selectedSessionId: "first")
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
+        // The form is answered once, with `choice` as its model and a prompt, and cancelled if it comes back.
+        var choice = "Default"
+        var shown = 0
+        let model = AppModel(
+            stateRepository: repository,
+            isAppActive: { false },
+            agentActivityDirectory: root,
+            resumeMarkerDirectory: root,
+            remoteCopilotExecutable: { "/opt/copilot/bin/copilot" },
+            remoteSessionBackendAvailable: { true },
+            availableHostsProvider: { [.local, builder] },
+            remoteSessionLauncher: { _, _, _ in },
+            alertPresenter: { alert in
+                shown += 1
+                guard shown == 1 else { return .alertSecondButtonReturn }
+                let views = alert.accessoryView?.subviews ?? []
+                let models = views.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Model" }
+                XCTAssertEqual(models?.itemTitles, ["Default", "Fast"])
+                models?.selectItem(withTitle: choice)
+                views.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first?.string = "Review it"
+                return .alertFirstButtonReturn
+            }
+        )
+        func report(_ models: TrackedAvailableModel...) -> AgentActivitySnapshot {
+            AgentActivitySnapshot(
+                schemaVersion: 1, updatedAt: Date().ISO8601Format(), foregroundTurnActive: false,
+                scheduledTurnActive: false, activeSubagents: [], schedules: [], idleGeneration: 0,
+                lastIdleAborted: false, lastIdleTurnKind: nil, error: nil, availableModels: models)
+        }
+        let fast = TrackedAvailableModel(id: "fixture-fast", name: "Fast")
+        let withheld = TrackedAvailableModel(id: "fixture-withheld", name: "Withheld", disabled: true)
+        model.projects[0].sessions[0].agentActivity = report(withheld)
+        model.projects[0].sessions[1].agentActivity = report(withheld, fast)
+        model.projects[0].sessions[2].agentActivity = report(TrackedAvailableModel(id: "fixture-slow", name: "Slow"))
+        model.projects[0].sessions[3].agentActivity = report(TrackedAvailableModel(id: "fixture-away", name: "Away"))
+
+        // A host's models are those of its first session with one to choose, without the ones it withholds.
+        XCTAssertEqual(model.launchModels(hostId: RemoteHostInfo.localId).map(\.id), ["fixture-fast"])
+        XCTAssertEqual(model.launchModels(hostId: "builder").map(\.id), ["fixture-away"])
+        XCTAssertEqual(model.launchModels(hostId: "retired-host"), [])
+
+        // The form lists them, and the session is launched on the one chosen in it.
+        func start(choosing title: String) throws -> RemoteModelSelection? {
+            (choice, shown) = (title, 0)
+            model.addCopilotSessionInteractive(toProjectId: "p1", withPrompt: true)
+            return model.capturedLaunchModels[try XCTUnwrap(model.projects[0].sessions.last).id]
+        }
+        XCTAssertEqual(try start(choosing: "Fast"), RemoteModelSelection(modelId: "fixture-fast"))
+        XCTAssertNil(try start(choosing: "Default"))
+    }
 }

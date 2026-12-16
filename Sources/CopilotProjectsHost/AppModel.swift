@@ -1609,14 +1609,16 @@ final class AppModel: ObservableObject {
                 let composer = CopilotPromptComposer(
                     availableHosts: hosts,
                     selectedHostId: initialHostId,
-                    promptTemplates: PromptTemplates.load(from: defaults)
+                    promptTemplates: PromptTemplates.load(from: defaults),
+                    launchModels: launchModels(hostId:)
                 )
-                let outcome = composer.run { prompt in
+                let outcome = composer.run(present: runAlert) { prompt in
                     try self.addCopilotSession(
                         toProjectId: pid,
                         initialPrompt: prompt,
                         hostId: composer.selectedHostId,
                         promptTemplate: composer.selectedPromptTemplate?.name,
+                        model: composer.selectedModel,
                         autopilot: composer.startsInAutopilot
                     )
                 }
@@ -1651,6 +1653,7 @@ final class AppModel: ObservableObject {
         initialPrompt: String? = nil,
         hostId: String? = nil,
         promptTemplate: String? = nil,
+        model: RemoteModelSelection? = nil,
         autopilot: Bool = false
     ) throws -> String {
         // Revalidate after the composer: its modal run loop permits project changes.
@@ -1694,7 +1697,8 @@ final class AppModel: ObservableObject {
         projects[pi].selectedSessionId = session.id
         // No modal or suspension between appending and creating the launch controller:
         // a view update must not lazily create a plain shell for this tab.
-        launchSession(session.id, executable: executable, initialPrompt: launchPrompt, autopilot: autopilot)
+        launchSession(
+            session.id, executable: executable, initialPrompt: launchPrompt, model: model, autopilot: autopilot)
         if remoteSessionLauncher == nil, controllers[session.id]?.terminalView.process?.running != true {
             controllers[session.id] = nil
             projects[pi].sessions.removeAll { $0.id == session.id }
