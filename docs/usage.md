@@ -92,7 +92,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   is read when **Start with Prompt…** opens and when Host changes, and with none the pop-up is
   disabled, with **Default** alone. A chosen model is passed to Copilot as `--model` and
   nothing else: Copilot takes the reasoning effort and context size from its settings on that
-  host, and both can be changed in the session afterwards. The list is another session's.
+  host, and either can be changed in the session afterwards where the model offers it. The
+  list is another session's.
   Copilot refuses a model it does not offer the new session when it starts, and does not run
   the prompt; and a listed model can still fail to answer, for instance one too small for the
   session's instructions and tools, as it would when switched to in a running session.
