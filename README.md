@@ -461,10 +461,11 @@ is saved (**Copilot Projects ▸ Prompt Templates**), a **Template** pop-up that
 **None**. With a template chosen, Copilot is sent the template's text, a blank line and your
 prompt, the prompt may be as long as the template leaves room for, and the session's starting
 prompt is your prompt alone.
-Its **Model** pop-up starts at **Default** each time, which starts the session as any new
-session is started. The other items are the models a Copilot session running on the chosen
-host reports, so the pop-up is disabled until one runs there. [docs/usage.md](docs/usage.md)
-says what a chosen model sets, and what happens with one Copilot does not offer.
+The composer's **Model** pop-up starts at **Default** each time, which starts the session as
+any new session is started. The other items are the models a Copilot session running on the
+chosen host reports, read when the composer opens and when Host changes; with none, the
+pop-up is disabled. [docs/usage.md](docs/usage.md) says what a chosen model sets, and what
+happens with one Copilot does not offer.
 To change the review prompt, choose **Copilot Projects ▸ Pull Request Review Prompt…**.
 Put `{url}` where the pull request URL goes. **Restore Default** returns the built-in
 adversarial-review prompt. Copilot Notifications and the CLI use that

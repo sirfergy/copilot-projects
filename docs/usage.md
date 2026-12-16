@@ -88,14 +88,15 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
 - **A session's model:** **Start with Prompt…** has a **Model** pop-up that starts at
   **Default** each time. **Default** starts the session as any new session is started; see
   [Copilot CLI integration](#copilot-cli-integration-automatic-status). The other items are the
-  models that a Copilot session running on the chosen host reports it can switch to, so the
-  pop-up is disabled, with **Default** alone, until one runs there. A chosen model is passed to
-  Copilot as `--model` and nothing else: Copilot takes the reasoning effort and context size
-  from its settings on that host, a repository's included, and both can be changed in the
-  session afterwards. The list is another session's. Copilot refuses a model it does not offer
-  the new session when it starts, and does not run the prompt; and a listed model can still
-  fail to answer, for instance one too small for the session's instructions and tools, as it
-  would when switched to in a running session. **Copy Starting Prompt** recovers the prompt.
+  models that a Copilot session running on the chosen host reports it can switch to. The list
+  is read when **Start with Prompt…** opens and when Host changes, and with none the pop-up is
+  disabled, with **Default** alone. A chosen model is passed to Copilot as `--model` and
+  nothing else: Copilot takes the reasoning effort and context size from its settings on that
+  host, and both can be changed in the session afterwards. The list is another session's.
+  Copilot refuses a model it does not offer the new session when it starts, and does not run
+  the prompt; and a listed model can still fail to answer, for instance one too small for the
+  session's instructions and tools, as it would when switched to in a running session.
+  **Copy Starting Prompt** recovers the prompt.
 - **Local PR reviews:** choose **Review Pull Request…** from the **+** split button's
   dropdown, paste a GitHub pull request URL, and open a new Copilot CLI session in the
   current project. The session starts with the prompt from **Copilot Projects ▸ Pull

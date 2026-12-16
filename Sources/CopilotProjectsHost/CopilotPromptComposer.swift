@@ -1179,7 +1179,7 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     /// when a template is saved.
     private(set) var selectedPromptTemplate: PromptTemplate?
     private(set) var promptTemplatePopUpButton: NSPopUpButton?
-    /// The models a new session on a host can be started on, by the host's id.
+    /// The models offered for a new session on a host, by the host's id.
     private let launchModels: @MainActor (String?) -> [RemoteAvailableModel]
     /// "Default", which names no model, then the chosen host's models.
     let modelPopUpButton = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -1309,8 +1309,9 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         }
         modelPopUpButton.selectItem(at: max(0, modelPopUpButton.indexOfItem(withRepresentedObject: chosen)))
         modelPopUpButton.isEnabled = modelPopUpButton.numberOfItems > 1
-        modelPopUpButton.toolTip = modelPopUpButton.isEnabled
-            ? nil : "Models are listed once a Copilot session is running on this host."
+        modelPopUpButton.toolTip = modelPopUpButton.isEnabled ? nil
+            : "Models come from a Copilot session running on this host. "
+                + "None had listed any when this panel last looked."
     }
 
     @objc private func promptTemplateChanged(_ sender: NSPopUpButton) {

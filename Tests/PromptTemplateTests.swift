@@ -226,7 +226,8 @@ final class PromptTemplateTests: XCTestCase {
         XCTAssertEqual(bare.modelPopUpButton.itemTitles, ["Default"])
         XCTAssertFalse(bare.modelPopUpButton.isEnabled)
         XCTAssertEqual(
-            bare.modelPopUpButton.toolTip, "Models are listed once a Copilot session is running on this host.")
+            bare.modelPopUpButton.toolTip,
+            "Models come from a Copilot session running on this host. None had listed any when this panel last looked.")
         XCTAssertNil(bare.selectedModel)
         XCTAssertTrue(bare.modelPopUpButton.isDescendant(of: try XCTUnwrap(bare.alert.accessoryView)))
         XCTAssertEqual(bare.modelPopUpButton.accessibilityLabel(), "Model")

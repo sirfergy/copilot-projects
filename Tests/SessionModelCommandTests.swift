@@ -372,10 +372,9 @@ final class SessionModelCommandTests: XCTestCase {
             }
         )
         func report(_ models: TrackedAvailableModel...) -> AgentActivitySnapshot {
-            AgentActivitySnapshot(
-                schemaVersion: 1, updatedAt: Date().ISO8601Format(), foregroundTurnActive: false,
-                scheduledTurnActive: false, activeSubagents: [], schedules: [], idleGeneration: 0,
-                lastIdleAborted: false, lastIdleTurnKind: nil, error: nil, availableModels: models)
+            var snapshot = AgentActivitySnapshot.tracker(processing: nil)
+            snapshot.availableModels = models
+            return snapshot
         }
         let fast = TrackedAvailableModel(id: "fixture-fast", name: "Fast")
         let withheld = TrackedAvailableModel(id: "fixture-withheld", name: "Withheld", disabled: true)
