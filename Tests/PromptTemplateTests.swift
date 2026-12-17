@@ -220,6 +220,56 @@ final class PromptTemplateTests: XCTestCase {
         XCTAssertNil(named.selectedPromptTemplate)
     }
 
+    func testPromptFormOffersTheChosenHostsModelsAfterDefault() throws {
+        // With no list the pop-up holds "Default" alone and cannot be opened.
+        let bare = CopilotPromptComposer()
+        XCTAssertEqual(bare.modelPopUpButton.itemTitles, ["Default"])
+        XCTAssertFalse(bare.modelPopUpButton.isEnabled)
+        XCTAssertEqual(
+            bare.modelPopUpButton.toolTip,
+            "Models come from a Copilot session running on this host. None had listed any when this panel last looked.")
+        XCTAssertNil(bare.selectedModel)
+        XCTAssertTrue(bare.modelPopUpButton.isDescendant(of: try XCTUnwrap(bare.alert.accessoryView)))
+        XCTAssertEqual(bare.modelPopUpButton.accessibilityLabel(), "Model")
+
+        let builder = RemoteHostInfo(id: "builder", displayName: "Builder", sshTarget: "builder.example")
+        let spare = RemoteHostInfo(id: "spare", displayName: "Spare")
+        let fast = RemoteAvailableModel(id: "fixture-fast", name: "Fast")
+        // A model with the first item's name keeps that item beside it.
+        let namesake = RemoteAvailableModel(id: "fixture-namesake", name: "Default")
+        let lists = [RemoteHostInfo.localId: [fast], "builder": [namesake, fast]]
+        let composer = CopilotPromptComposer(availableHosts: [.local, builder, spare]) { lists[$0 ?? ""] ?? [] }
+        let models = composer.modelPopUpButton
+        XCTAssertEqual(models.itemTitles, ["Default", "Fast"])
+        XCTAssertTrue(models.isEnabled)
+        XCTAssertNil(models.toolTip)
+        XCTAssertEqual(models.indexOfSelectedItem, 0)
+        XCTAssertNil(composer.selectedModel)
+        models.selectItem(at: 1)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-fast"))
+
+        let hosts = try XCTUnwrap(
+            composer.alert.accessoryView?.subviews.compactMap { $0 as? NSPopUpButton }
+                .first { $0.accessibilityLabel() == "Execution host" })
+        func choose(host index: Int) {
+            hosts.selectItem(at: index)
+            _ = hosts.sendAction(hosts.action, to: hosts.target)
+        }
+        // Another host lists its own models, and the chosen one stays chosen where it is listed.
+        choose(host: 1)
+        XCTAssertEqual(models.itemTitles, ["Default", "Default", "Fast"])
+        XCTAssertEqual(models.indexOfSelectedItem, 2)
+        models.selectItem(at: 1)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-namesake"))
+        // Where it is not listed the choice returns to "Default".
+        choose(host: 0)
+        XCTAssertEqual(models.itemTitles, ["Default", "Fast"])
+        XCTAssertEqual(models.indexOfSelectedItem, 0)
+        choose(host: 2)
+        XCTAssertEqual(models.itemTitles, ["Default"])
+        XCTAssertFalse(models.isEnabled)
+    }
+
     private func makeDefaults() throws -> UserDefaults {
         let suite = "PromptTemplateTests.\(UUID().uuidString)"
         suites.append(suite)

@@ -1765,6 +1765,18 @@ extension AppModel {
         return snapshot.remoteAvailableModels() ?? []
     }
 
+    /// The models offered to a new session on `hostId`: what the first session on that host with a
+    /// model it can switch to reports, less the models it cannot. Empty when no session there has one.
+    func launchModels(hostId: String?) -> [RemoteAvailableModel] {
+        guard let host = resolvedRemoteHost(hostId: hostId) else { return [] }
+        let remoteHostId = host.isLocal ? nil : host.id
+        for session in projects.flatMap(\.sessions) {
+            let models = sessionAvailableModels(sessionId: session.id).filter { $0.disabled != true }
+            if !models.isEmpty, resolvedRemoteHost(for: session)?.id == remoteHostId { return models }
+        }
+        return []
+    }
+
     func sessionPendingUserInputs(sessionId: String) -> [RemoteUserInputRequest] {
         guard let location = locateIndex(sessionId),
               let snapshot = projects[location.p].sessions[location.s].agentActivity,
