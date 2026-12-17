@@ -348,8 +348,10 @@ final class SessionModelCommandTests: XCTestCase {
         let project = Project(id: "p1", name: "First", cwd: "/tmp", sessions: sessions, selectedSessionId: "first")
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         try repository.save(PersistedState(projects: [project], selectedProjectId: project.id))
-        // The form is answered once, with `choice` as its model and a prompt, and cancelled if it comes back.
+        // The form is answered once and cancelled if it comes back: with `choice` as its model, with `level`,
+        // if one is given, as its effort and the long-context box ticked, and with a prompt.
         var choice = "Default"
+        var level: String?
         var shown = 0
         let model = AppModel(
             stateRepository: repository,
@@ -364,9 +366,16 @@ final class SessionModelCommandTests: XCTestCase {
                 shown += 1
                 guard shown == 1 else { return .alertSecondButtonReturn }
                 let views = alert.accessoryView?.subviews ?? []
-                let models = views.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Model" }
+                let popUps = views.compactMap { $0 as? NSPopUpButton }
+                let models = popUps.first { $0.accessibilityLabel() == "Model" }
                 XCTAssertEqual(models?.itemTitles, ["Default", "Fast"])
                 models?.selectItem(withTitle: choice)
+                _ = models.map { $0.sendAction($0.action, to: $0.target) }
+                if let level {
+                    popUps.first { $0.accessibilityLabel() == "Reasoning effort" }?.selectItem(withTitle: level)
+                    views.compactMap { $0 as? NSButton }.first { $0.title.hasPrefix("Request long context") }?
+                        .performClick(nil)
+                }
                 views.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first?.string = "Review it"
                 return .alertFirstButtonReturn
             }
@@ -376,7 +385,8 @@ final class SessionModelCommandTests: XCTestCase {
             snapshot.availableModels = models
             return snapshot
         }
-        let fast = TrackedAvailableModel(id: "fixture-fast", name: "Fast")
+        let fast = TrackedAvailableModel(
+            id: "fixture-fast", name: "Fast", supportedReasoningEfforts: ["low", "high"], longContextAvailable: true)
         let withheld = TrackedAvailableModel(id: "fixture-withheld", name: "Withheld", disabled: true)
         model.projects[0].sessions[0].agentActivity = report(withheld)
         model.projects[0].sessions[1].agentActivity = report(withheld, fast)
@@ -388,13 +398,17 @@ final class SessionModelCommandTests: XCTestCase {
         XCTAssertEqual(model.launchModels(hostId: "builder").map(\.id), ["fixture-away"])
         XCTAssertEqual(model.launchModels(hostId: "retired-host"), [])
 
-        // The form lists them, and the session is launched on the one chosen in it.
-        func start(choosing title: String) throws -> RemoteModelSelection? {
-            (choice, shown) = (title, 0)
+        // The form lists them, and the session is launched on the one chosen in it, with the effort and the
+        // long context chosen for it. A model alone and "Default" start as they did.
+        func start(choosing title: String, effort: String? = nil) throws -> RemoteModelSelection? {
+            (choice, level, shown) = (title, effort, 0)
             model.addCopilotSessionInteractive(toProjectId: "p1", withPrompt: true)
             return model.capturedLaunchModels[try XCTUnwrap(model.projects[0].sessions.last).id]
         }
         XCTAssertEqual(try start(choosing: "Fast"), RemoteModelSelection(modelId: "fixture-fast"))
+        XCTAssertEqual(
+            try start(choosing: "Fast", effort: "High"),
+            RemoteModelSelection(modelId: "fixture-fast", reasoningEffort: "high", contextTier: "long_context"))
         XCTAssertNil(try start(choosing: "Default"))
     }
 }

@@ -1183,9 +1183,19 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     private let launchModels: @MainActor (String?) -> [RemoteAvailableModel]
     /// "Default", which names no model, then the chosen host's models.
     let modelPopUpButton = NSPopUpButton(frame: .zero, pullsDown: false)
-    /// The model the session starts on, or nil for the one a start that names none gets.
+    /// "Default", which names no effort, then the levels the chosen model lists.
+    let effortPopUpButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Off each time. Unticked, no context size is named and Copilot's settings decide it.
+    let longContextCheckbox = NSButton(
+        checkboxWithTitle: "Request long context (otherwise use Copilot settings)", target: nil, action: nil)
+    /// The model the session starts on with the effort and long context chosen for it, or nil where none is named.
     var selectedModel: RemoteModelSelection? {
-        (modelPopUpButton.selectedItem?.representedObject as? String).map { RemoteModelSelection(modelId: $0) }
+        (modelPopUpButton.selectedItem?.representedObject as? RemoteAvailableModel).map {
+            RemoteModelSelection(
+                modelId: $0.id,
+                reasoningEffort: effortPopUpButton.selectedItem?.representedObject as? String,
+                contextTier: longContextCheckbox.state == .on ? "long_context" : nil)
+        }
     }
     let autopilotCheckbox = NSButton(checkboxWithTitle: "Start in autopilot", target: nil, action: nil)
     var startsInAutopilot: Bool { autopilotCheckbox.state == .on }
@@ -1267,9 +1277,17 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
             self.promptTemplatePopUpButton = popUp
             rows.append([label("Template:"), popUp])
         }
+        modelPopUpButton.target = self
+        modelPopUpButton.action = #selector(modelChanged)
         modelPopUpButton.setAccessibilityLabel("Model")
+        effortPopUpButton.setAccessibilityLabel("Reasoning effort")
+        effortPopUpButton.toolTip = "Choose a model that lists effort levels. Default leaves effort to Copilot. "
+            + "None turns reasoning off."
+        longContextCheckbox.toolTip = "Choose a model that lists long context. Long-context pricing may apply."
         reloadModels()
         rows.append([label("Model:"), modelPopUpButton])
+        rows.append([label("Effort:"), effortPopUpButton])
+        rows.append([longContextCheckbox])
         rows.append([autopilotCheckbox])
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 184 + 30 * rows.count))
         for (index, row) in rows.reversed().enumerated() {
@@ -1299,19 +1317,39 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
     /// Lists the chosen host's models after "Default", and keeps the chosen one if that host lists it.
     private func reloadModels() {
         let chosen = selectedModel?.modelId
+        let models = launchModels(selectedHostId)
         modelPopUpButton.removeAllItems()
         modelPopUpButton.addItem(withTitle: "Default")
         // `addItem(withTitle:)` removes an item with the same title, and a model can be named "Default".
-        for model in launchModels(selectedHostId) {
+        for model in models {
             let item = NSMenuItem(title: model.name, action: nil, keyEquivalent: "")
-            item.representedObject = model.id
+            item.representedObject = model
             modelPopUpButton.menu?.addItem(item)
         }
-        modelPopUpButton.selectItem(at: max(0, modelPopUpButton.indexOfItem(withRepresentedObject: chosen)))
+        modelPopUpButton.selectItem(at: 1 + (models.firstIndex { $0.id == chosen } ?? -1))
         modelPopUpButton.isEnabled = modelPopUpButton.numberOfItems > 1
         modelPopUpButton.toolTip = modelPopUpButton.isEnabled ? nil
             : "Models come from a Copilot session running on this host. "
                 + "None had listed any when this panel last looked."
+        modelChanged()
+    }
+
+    /// Offers what the chosen model lists: its effort levels after "Default", keeping the chosen level if
+    /// it is one of them, and long context. What it does not list cannot be chosen, so it is not passed.
+    @objc private func modelChanged() {
+        let model = modelPopUpButton.selectedItem?.representedObject as? RemoteAvailableModel
+        let chosen = effortPopUpButton.selectedItem?.representedObject as? String
+        effortPopUpButton.removeAllItems()
+        effortPopUpButton.addItem(withTitle: "Default")
+        for level in model?.supportedReasoningEfforts ?? [] {
+            let item = NSMenuItem(title: level.capitalized, action: nil, keyEquivalent: "")
+            item.representedObject = level
+            effortPopUpButton.menu?.addItem(item)
+        }
+        effortPopUpButton.selectItem(at: max(0, effortPopUpButton.indexOfItem(withRepresentedObject: chosen)))
+        effortPopUpButton.isEnabled = effortPopUpButton.numberOfItems > 1
+        longContextCheckbox.isEnabled = model?.longContextAvailable == true
+        if !longContextCheckbox.isEnabled { longContextCheckbox.state = .off }
     }
 
     @objc private func promptTemplateChanged(_ sender: NSPopUpButton) {

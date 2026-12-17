@@ -464,7 +464,9 @@ prompt is your prompt alone.
 The composer's **Model** pop-up starts at **Default** each time, which starts the session as
 any new session is started. The other items are the models a Copilot session running on the
 chosen host reports, read when the composer opens and when Host changes; with none, the
-pop-up is disabled. [docs/usage.md](docs/usage.md) says what a chosen model sets, and what
+pop-up is disabled. Under it, an **Effort** pop-up and a **Request long context (otherwise use
+Copilot settings)** checkbox offer what that list gives for the chosen model, and name nothing
+until you choose. [docs/usage.md](docs/usage.md) says what each choice sets, and what
 happens with one Copilot does not offer.
 To change the review prompt, choose **Copilot Projects ▸ Pull Request Review Prompt…**.
 Put `{url}` where the pull request URL goes. **Restore Default** returns the built-in

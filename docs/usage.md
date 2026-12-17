@@ -90,14 +90,26 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   [Copilot CLI integration](#copilot-cli-integration-automatic-status). The other items are the
   models that a Copilot session running on the chosen host reports it can switch to. The list
   is read when **Start with Prompt…** opens and when Host changes, and with none the pop-up is
-  disabled, with **Default** alone. A chosen model is passed to Copilot as `--model` and
-  nothing else: Copilot takes the reasoning effort and context size from its settings on that
-  host, and either can be changed in the session afterwards where the model offers it. The
-  list is another session's.
+  disabled, with **Default** alone. Under it are an **Effort** pop-up, which lists **Default**
+  and then the levels that list gives for the chosen model, and a **Request long context
+  (otherwise use Copilot settings)** checkbox, for a model that list reports long context for.
+  Both start unchosen each time, and are disabled while Model is **Default** and where the
+  list gives the chosen model nothing to choose.
+  Three choices send a flag: a chosen model sends `--model`, a chosen level
+  `--reasoning-effort` (**None** is a level, the one that turns reasoning off), and the ticked
+  box `--context=long_context`. The other two send nothing: with a model chosen, **Effort** on
+  **Default** and the unticked box leave the reasoning effort and the context size to Copilot's
+  settings on that host, so an unticked box does not turn off a long context saved there.
+  Switching the model or Host keeps a chosen level, and the ticked box, only if the list still
+  gives it for the model chosen then. Either can be changed in the session afterwards where
+  the model offers it. The list is another session's.
   Copilot refuses a model it does not offer the new session when it starts, and does not run
   the prompt; and a listed model can still fail to answer, for instance one too small for the
   session's instructions and tools, as it would when switched to in a running session.
-  **Copy Starting Prompt** recovers the prompt.
+  **Copy Starting Prompt** recovers the prompt. In non-interactive runs of Copilot CLI 1.0.128,
+  an effort the model does not have was refused without running the prompt, and a request for
+  long context on one model the list gave none for was accepted. A start from this panel is
+  interactive.
 - **Local PR reviews:** choose **Review Pull Request…** from the **+** split button's
   dropdown, paste a GitHub pull request URL, and open a new Copilot CLI session in the
   current project. The session starts with the prompt from **Copilot Projects ▸ Pull
