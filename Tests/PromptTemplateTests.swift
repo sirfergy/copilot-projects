@@ -279,7 +279,6 @@ final class PromptTemplateTests: XCTestCase {
         let long = RemoteAvailableModel(id: "fixture-long", name: "Long", longContextAvailable: true)
         let plain = RemoteAvailableModel(
             id: "fixture-plain", name: "Plain", supportedReasoningEfforts: [], longContextAvailable: false)
-        // The other host lists the first model too, with one level and without long context.
         let fullAway = RemoteAvailableModel(
             id: "fixture-full", name: "Full", supportedReasoningEfforts: ["high"], longContextAvailable: false)
         let lists = [RemoteHostInfo.localId: [full, levels, long, plain], "builder": [fullAway]]
