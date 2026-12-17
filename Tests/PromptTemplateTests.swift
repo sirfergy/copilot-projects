@@ -276,9 +276,9 @@ final class PromptTemplateTests: XCTestCase {
             id: "fixture-full", name: "Full", supportedReasoningEfforts: ["none", "low", "high"],
             longContextAvailable: true)
         let levels = RemoteAvailableModel(id: "fixture-levels", name: "Levels", supportedReasoningEfforts: ["low"])
-        let long = RemoteAvailableModel(
-            id: "fixture-long", name: "Long", supportedReasoningEfforts: [], longContextAvailable: true)
-        let plain = RemoteAvailableModel(id: "fixture-plain", name: "Plain", longContextAvailable: false)
+        let long = RemoteAvailableModel(id: "fixture-long", name: "Long", longContextAvailable: true)
+        let plain = RemoteAvailableModel(
+            id: "fixture-plain", name: "Plain", supportedReasoningEfforts: [], longContextAvailable: false)
         // The other host lists the first model too, with one level and without long context.
         let fullAway = RemoteAvailableModel(id: "fixture-full", name: "Full", supportedReasoningEfforts: ["high"])
         let lists = [RemoteHostInfo.localId: [full, levels, long, plain], "builder": [fullAway]]
@@ -319,7 +319,7 @@ final class PromptTemplateTests: XCTestCase {
         choose(models, 2)
         XCTAssertFalse(box.isEnabled)
         XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-levels", reasoningEffort: "low"))
-        // Long context alone, for an empty list of levels: the level is dropped.
+        // Long context alone, for a model that lists no levels: the level is dropped.
         choose(models, 3)
         XCTAssertFalse(effort.isEnabled)
         box.performClick(nil)
@@ -339,7 +339,7 @@ final class PromptTemplateTests: XCTestCase {
         choose(hosts, 0)
         XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-full", reasoningEffort: "high"))
 
-        // A model that lists neither offers neither, and "Default" names nothing.
+        // A model with an empty list of levels and no long context offers neither, and "Default" names nothing.
         choose(models, 4)
         XCTAssertFalse(effort.isEnabled || box.isEnabled)
         XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-plain"))

@@ -467,7 +467,7 @@ chosen host reports, read when the composer opens and when Host changes; with no
 pop-up is disabled. Under it, an **Effort** pop-up and a **Request long context (otherwise use
 Copilot settings)** checkbox offer what that list gives for the chosen model, and name nothing
 until you choose. [docs/usage.md](docs/usage.md) says what each choice sets, and what
-happens with one Copilot does not offer.
+happens with a model Copilot does not offer.
 To change the review prompt, choose **Copilot Projects ▸ Pull Request Review Prompt…**.
 Put `{url}` where the pull request URL goes. **Restore Default** returns the built-in
 adversarial-review prompt. Copilot Notifications and the CLI use that
