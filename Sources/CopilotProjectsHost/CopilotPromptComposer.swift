@@ -1281,9 +1281,9 @@ final class CopilotPromptComposer: NSObject, NSTextViewDelegate {
         modelPopUpButton.action = #selector(modelChanged)
         modelPopUpButton.setAccessibilityLabel("Model")
         effortPopUpButton.setAccessibilityLabel("Reasoning effort")
-        effortPopUpButton.toolTip = "Choose a model that lists effort levels. Default leaves effort to Copilot. "
-            + "None turns reasoning off."
-        longContextCheckbox.toolTip = "Choose a model that lists long context. Long-context pricing may apply."
+        effortPopUpButton.toolTip = "Available when the selected model lists effort levels. "
+            + "Default lets Copilot choose. None, when offered, turns reasoning off."
+        longContextCheckbox.toolTip = "Availability depends on the selected model. Long-context pricing may apply."
         reloadModels()
         rows.append([label("Model:"), modelPopUpButton])
         rows.append([label("Effort:"), effortPopUpButton])

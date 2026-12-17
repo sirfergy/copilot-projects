@@ -95,11 +95,10 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   (otherwise use Copilot settings)** checkbox, for a model that list reports long context for.
   Both start unchosen each time, and are disabled while Model is **Default** and where the
   list gives the chosen model nothing to choose.
-  Three choices send a flag: a chosen model sends `--model`, a chosen level
-  `--reasoning-effort` (**None** is a level, the one that turns reasoning off), and the ticked
-  box `--context=long_context`. The other two send nothing: with a model chosen, **Effort** on
-  **Default** and the unticked box leave the reasoning effort and the context size to Copilot's
-  settings on that host, so an unticked box does not turn off a long context saved there.
+  Choosing a model passes `--model`. A specific effort adds `--reasoning-effort`; **None**
+  turns reasoning off, while **Default** adds no effort flag. Checking the box adds
+  `--context=long_context`. Leaving it unchecked sends no context flag and does not force the
+  standard size.
   Switching the model or Host keeps a chosen level, and the ticked box, only if the list still
   gives it for the model chosen then. Either can be changed in the session afterwards where
   the model offers it. The list is another session's.
