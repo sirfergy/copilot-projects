@@ -105,10 +105,7 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   Copilot refuses a model it does not offer the new session when it starts, and does not run
   the prompt; and a listed model can still fail to answer, for instance one too small for the
   session's instructions and tools, as it would when switched to in a running session.
-  **Copy Starting Prompt** recovers the prompt. In non-interactive runs of Copilot CLI 1.0.128,
-  an effort the model does not have was refused without running the prompt, and a request for
-  long context on one model the list gave none for was accepted. A start from this panel is
-  interactive.
+  **Copy Starting Prompt** recovers the prompt.
 - **Local PR reviews:** choose **Review Pull Request…** from the **+** split button's
   dropdown, paste a GitHub pull request URL, and open a new Copilot CLI session in the
   current project. The session starts with the prompt from **Copilot Projects ▸ Pull
