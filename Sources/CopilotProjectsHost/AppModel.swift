@@ -1058,7 +1058,7 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func resolvedRemoteHost(for session: Session, in hosts: [RemoteHostInfo]? = nil) -> RemoteHostInfo? {
+    func recordedRemoteHostId(for session: Session) -> String? {
         let explicit = session.hostId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidate = (explicit?.isEmpty == false ? explicit : nil)
             ?? resumeMarkerValue(sessionId: session.id, suffix: "remote-host")?
@@ -1067,6 +1067,11 @@ final class AppModel: ObservableObject {
               candidate.caseInsensitiveCompare(RemoteHostInfo.localId) != .orderedSame else {
             return nil
         }
+        return candidate
+    }
+
+    func resolvedRemoteHost(for session: Session, in hosts: [RemoteHostInfo]? = nil) -> RemoteHostInfo? {
+        guard let candidate = recordedRemoteHostId(for: session) else { return nil }
         return SSHHostCatalog.resolve(hostId: candidate, in: hosts ?? availableHosts)
             ?? RemoteHostInfo(id: candidate, displayName: candidate, sshTarget: candidate, isLocal: false)
     }

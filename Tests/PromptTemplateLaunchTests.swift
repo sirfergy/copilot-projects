@@ -312,9 +312,9 @@ final class PromptTemplateLaunchTests: XCTestCase {
         func request(
             _ selection: RemoteModelSelection? = choice,
             hostId: String? = "local", kind: RemoteSessionKind? = .copilot, prompt: String? = "Ship it.",
-            url: String? = nil
+            url: String? = nil, requestId: UUID = id
         ) -> RemoteCreateSessionRequest {
-            .init(requestId: id, projectId: "p1", pullRequestURL: url, kind: kind,
+            .init(requestId: requestId, projectId: "p1", pullRequestURL: url, kind: kind,
                   initialPrompt: prompt, hostId: hostId, model: selection)
         }
         let url = "https://github.com/fixture/sample/pull/1"
@@ -351,8 +351,22 @@ final class PromptTemplateLaunchTests: XCTestCase {
         XCTAssertEqual(model.projects[0].sessions.map(\.id), ["existing"])
         XCTAssertTrue(fixture.launches().isEmpty)
         XCTAssertNil(try model.sessionCreationLedger.record(for: id))
-        guard case .created = host.createSessionWithModel(request()) else { return XCTFail("expected a session") }
+        model.addManualSSHHost(sshTarget: "other@builder")
+        model.projects[0].sessions[0].hostId = "builder"
+        let pinned = request(hostId: "builder")
+        guard case .created(let response) = host.createSessionWithModel(pinned) else { return XCTFail("expected a session") }
         XCTAssertEqual(model.capturedLaunchModels[id.uuidString], choice)
+
+        model.removeManualSSHHost(id: "builder")
+        XCTAssertEqual(host.launchModels(hostId: "other@builder"), [])
+        model.projects[0].sessions[0].hostId = "other@builder"
+        XCTAssertEqual(host.launchModels(hostId: "other@builder").first?.id, choice.modelId)
+        XCTAssertEqual(host.launchModels(hostId: "builder"), [])
+        XCTAssertEqual(host.createSessionWithModel(pinned), .existing(response))
+        let fresh = request(hostId: "builder", requestId: UUID())
+        XCTAssertEqual(host.createSessionWithModel(fresh), .badRequest)
+        XCTAssertNil(try model.sessionCreationLedger.record(for: fresh.requestId))
+        XCTAssertEqual(fixture.launches().map(\.id), [id.uuidString])
     }
 
     @MainActor
@@ -382,15 +396,14 @@ final class PromptTemplateLaunchTests: XCTestCase {
             agentActivityDirectory: root,
             resumeMarkerDirectory: root,
             remoteCopilotExecutable: { "/opt/copilot/bin/copilot" },
+            remoteWrapperExecutable: { "/fixture/wrapper" },
             remoteReposDirectory: { repos.path },
             remoteSessionBackendAvailable: { true },
-            availableHostsProvider: {
-                [.local, RemoteHostInfo(id: "builder", displayName: "Builder", sshTarget: "builder.example")]
-            },
             remoteSessionLauncher: { id, _, prompt in launches.all.append((id, prompt ?? "")) },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             defaults: defaults
         )
+        model.addManualSSHHost(sshTarget: "builder")
         return (model, defaults, { launches.all })
     }
 }

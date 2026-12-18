@@ -503,19 +503,16 @@ extension AppModel {
         }
 
         guard let pi = projectIndex(request.projectId) else { return .unknownProject }
-        if let normalizedRequestedHostId,
-           resolvedRemoteHost(hostId: normalizedRequestedHostId) == nil {
-            return .badRequest
-        }
         guard let resolvedHost = resolvedRemoteHost(
             hostId: normalizedRequestedHostId,
             projectDefaultHostId: projects[pi].defaultHostId
         ) else {
-            return .unavailable
+            return normalizedRequestedHostId == nil ? .unavailable : .badRequest
         }
         // Only a fresh remote choice depends on another session still offering it.
         if let selection = request.model {
-            guard let target = launchModels(hostId: resolvedHost.id).first(where: { $0.id == selection.modelId }),
+            let models = remoteLaunchModels(on: resolvedHost, requestedId: normalizedRequestedHostId)
+            guard let target = models.first(where: { $0.id == selection.modelId }),
                   selection.reasoningEffort.map({ target.supportedReasoningEfforts?.contains($0) == true }) ?? true,
                   selection.contextTier == nil || target.longContextAvailable == true else {
                 return .badRequest
@@ -1790,9 +1787,19 @@ extension AppModel {
     func launchModels(hostId: String?) -> [RemoteAvailableModel] {
         guard let host = resolvedRemoteHost(hostId: hostId) else { return [] }
         let remoteHostId = host.isLocal ? nil : host.id
+        return launchModels { resolvedRemoteHost(for: $0)?.id == remoteHostId }
+    }
+
+    func remoteLaunchModels(on host: RemoteHostInfo, requestedId: String?) -> [RemoteAvailableModel] {
+        let id = host.id.lowercased()
+        guard requestedId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == id else { return [] }
+        return launchModels { (recordedRemoteHostId(for: $0) ?? RemoteHostInfo.localId).lowercased() == id }
+    }
+
+    private func launchModels(where matches: (Session) -> Bool) -> [RemoteAvailableModel] {
         for session in projects.flatMap(\.sessions) {
             let models = sessionAvailableModels(sessionId: session.id).filter { $0.disabled != true }
-            if !models.isEmpty, resolvedRemoteHost(for: session)?.id == remoteHostId { return models }
+            if !models.isEmpty, matches(session) { return models }
         }
         return []
     }
