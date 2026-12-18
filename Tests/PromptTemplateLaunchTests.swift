@@ -253,17 +253,16 @@ final class PromptTemplateLaunchTests: XCTestCase {
 
     @MainActor
     func testRemotePromptBindsTheModelButDoesNotNeedTheCatalogAgainToReplay() throws {
-        let fixture = try makeModel()
-        let model = fixture.model
+        let (model, defaults, launches) = try makeModel()
         let host: any SessionHost = RemoteModelBridge(model: model)
-        PromptTemplates.save([PromptTemplate(name: "Plan", text: "Plan first.")], to: fixture.defaults)
+        PromptTemplates.save([PromptTemplate(name: "Plan", text: "Plan first.")], to: defaults)
         var report = AgentActivitySnapshot.tracker(processing: nil)
-        report.availableModels = [
-            TrackedAvailableModel(
-                id: "swift-bird", name: "Swift", supportedReasoningEfforts: ["none", "high"], longContextAvailable: true),
-            TrackedAvailableModel(id: "resting", name: "Resting", disabled: true),
-        ]
+        report.availableModels = [.init(id: "bad\tid", name: "Invalid")]
         model.projects[0].sessions[0].agentActivity = report
+        model.projects[0].sessions.append(Session(title: "Second", cwd: "/tmp"))
+        report.availableModels = [TrackedAvailableModel(
+            id: "swift-bird", name: "Swift", supportedReasoningEfforts: ["none", "high"], longContextAvailable: true)]
+        model.projects[0].sessions[1].agentActivity = report
         model.projects[0].defaultHostId = "builder"
         XCTAssertEqual(host.launchModels(hostId: "local").map(\.id), ["swift-bird"])
         XCTAssertEqual(host.launchModels(hostId: "builder"), [])
@@ -276,17 +275,17 @@ final class PromptTemplateLaunchTests: XCTestCase {
              "model":{"modelId":"swift-bird","reasoningEffort":"none","contextTier":"long_context"}}
             """.utf8))
         XCTAssertEqual(host.createConfiguredSession(request), .badRequest)
-        guard case .created(let response) = host.createSessionWithModel(request) else {
-            return XCTFail("expected a prompted session")
-        }
+        let response = RemoteCreateSessionResponse(requestId: id, projectId: "p1", sessionId: id.uuidString)
+        XCTAssertEqual(host.createSessionWithModel(request), .created(response))
         XCTAssertNil(model.projects[0].sessions.last?.hostId)
-        XCTAssertEqual(fixture.launches().map(\.prompt), ["Plan first.\n\nShip it.\nToday."])
+        XCTAssertEqual(launches().map(\.prompt), ["Plan first.\n\nShip it.\nToday."])
         XCTAssertTrue(model.capturedAutopilotLaunches.contains(id.uuidString))
         XCTAssertEqual(
             model.capturedLaunchModels[id.uuidString],
             RemoteModelSelection(modelId: "swift-bird", reasoningEffort: "none", contextTier: "long_context"))
 
         model.projects[0].sessions[0].agentActivity = nil
+        model.projects[0].sessions[1].agentActivity = nil
         XCTAssertEqual(host.createSessionWithModel(request), .existing(response))
         for changed in [
             RemoteModelSelection(modelId: "other", reasoningEffort: "none", contextTier: "long_context"),
@@ -299,13 +298,12 @@ final class PromptTemplateLaunchTests: XCTestCase {
         }
         model.projects[0].sessions.removeLast()
         XCTAssertEqual(host.createSessionWithModel(request), .gone)
-        XCTAssertEqual(fixture.launches().count, 1)
+        XCTAssertEqual(launches().count, 1)
     }
 
     @MainActor
     func testRemoteModelRequiresAPromptAndAnOfferOnTheNamedHostBeforeCreatingAnything() throws {
-        let fixture = try makeModel()
-        let model = fixture.model
+        let (model, _, launches) = try makeModel()
         let host: any SessionHost = RemoteModelBridge(model: model)
         let id = UUID()
         let choice = RemoteModelSelection(modelId: "swift-bird")
@@ -349,7 +347,7 @@ final class PromptTemplateLaunchTests: XCTestCase {
             XCTAssertEqual(host.createSessionWithModel(input), .badRequest, "\(input)")
         }
         XCTAssertEqual(model.projects[0].sessions.map(\.id), ["existing"])
-        XCTAssertTrue(fixture.launches().isEmpty)
+        XCTAssertTrue(launches().isEmpty)
         XCTAssertNil(try model.sessionCreationLedger.record(for: id))
         model.addManualSSHHost(sshTarget: "other@builder")
         model.projects[0].sessions[0].hostId = "builder"
@@ -366,7 +364,7 @@ final class PromptTemplateLaunchTests: XCTestCase {
         let fresh = request(hostId: "builder", requestId: UUID())
         XCTAssertEqual(host.createSessionWithModel(fresh), .badRequest)
         XCTAssertNil(try model.sessionCreationLedger.record(for: fresh.requestId))
-        XCTAssertEqual(fixture.launches().map(\.id), [id.uuidString])
+        XCTAssertEqual(launches().map(\.id), [id.uuidString])
     }
 
     @MainActor

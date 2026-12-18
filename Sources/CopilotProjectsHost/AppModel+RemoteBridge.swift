@@ -1793,12 +1793,17 @@ extension AppModel {
     func remoteLaunchModels(on host: RemoteHostInfo, requestedId: String?) -> [RemoteAvailableModel] {
         let id = host.id.lowercased()
         guard requestedId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == id else { return [] }
-        return launchModels { (recordedRemoteHostId(for: $0) ?? RemoteHostInfo.localId).lowercased() == id }
+        return launchModels(accepting: { SessionInputValidation.isValidLaunchValue($0) }) {
+            (recordedRemoteHostId(for: $0) ?? RemoteHostInfo.localId).lowercased() == id
+        }
     }
 
-    private func launchModels(where matches: (Session) -> Bool) -> [RemoteAvailableModel] {
+    private func launchModels(
+        accepting validId: (String) -> Bool = { _ in true },
+        where matches: (Session) -> Bool
+    ) -> [RemoteAvailableModel] {
         for session in projects.flatMap(\.sessions) {
-            let models = sessionAvailableModels(sessionId: session.id).filter { $0.disabled != true }
+            let models = sessionAvailableModels(sessionId: session.id).filter { $0.disabled != true && validId($0.id) }
             if !models.isEmpty, matches(session) { return models }
         }
         return []

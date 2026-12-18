@@ -14,10 +14,10 @@ public enum RemoteSessionContract {
     public static let configuredCreatePath = "sessions/create-configured"
 
     /// GET with query parameter `hostId` returns a bare `[RemoteAvailableModel]` array.
+    /// Both calls take the canonical `RemoteHostInfo.id` as `hostId` (`local` for This Mac).
     public static let launchModelsPath = "sessions/launch-models"
 
-    /// POST a `RemoteCreateSessionRequest` with `model` here so older hosts
-    /// reject the request instead of silently starting on the default model.
+    /// POST a `RemoteCreateSessionRequest` with `model` here so older hosts cannot ignore the choice.
     public static let createWithModelPath = "sessions/create-with-model"
 
     /// Response header carrying a stable machine-readable creation error code.
