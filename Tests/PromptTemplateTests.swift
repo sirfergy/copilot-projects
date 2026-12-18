@@ -270,6 +270,83 @@ final class PromptTemplateTests: XCTestCase {
         XCTAssertFalse(models.isEnabled)
     }
 
+    func testPromptFormOffersTheEffortLevelsAndLongContextTheChosenModelLists() throws {
+        let builder = RemoteHostInfo(id: "builder", displayName: "Builder", sshTarget: "builder.example")
+        let full = RemoteAvailableModel(
+            id: "fixture-full", name: "Full", supportedReasoningEfforts: ["none", "low", "high"],
+            longContextAvailable: true)
+        let levels = RemoteAvailableModel(id: "fixture-levels", name: "Levels", supportedReasoningEfforts: ["low"])
+        let long = RemoteAvailableModel(id: "fixture-long", name: "Long", longContextAvailable: true)
+        let plain = RemoteAvailableModel(
+            id: "fixture-plain", name: "Plain", supportedReasoningEfforts: [], longContextAvailable: false)
+        let fullAway = RemoteAvailableModel(
+            id: "fixture-full", name: "Full", supportedReasoningEfforts: ["high"], longContextAvailable: false)
+        let lists = [RemoteHostInfo.localId: [full, levels, long, plain], "builder": [fullAway]]
+        let composer = CopilotPromptComposer(availableHosts: [.local, builder]) { lists[$0 ?? ""] ?? [] }
+        let (models, effort, box) = (
+            composer.modelPopUpButton, composer.effortPopUpButton, composer.longContextCheckbox)
+        let panel = try XCTUnwrap(composer.alert.accessoryView)
+        let hosts = try XCTUnwrap(
+            panel.subviews.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Execution host" })
+        func choose(_ popUp: NSPopUpButton, _ index: Int) {
+            popUp.selectItem(at: index)
+            _ = popUp.sendAction(popUp.action, to: popUp.target)
+        }
+
+        // Both are in the panel under their names, and while Model is "Default" neither can be chosen.
+        XCTAssertTrue(effort.isDescendant(of: panel) && box.isDescendant(of: panel))
+        XCTAssertEqual(effort.accessibilityLabel(), "Reasoning effort")
+        XCTAssertEqual(box.title, "Request long context (otherwise use Copilot settings)")
+        XCTAssertEqual(effort.itemTitles, ["Default"])
+        XCTAssertFalse(effort.isEnabled || box.isEnabled)
+        XCTAssertNil(composer.selectedModel)
+
+        // A model that lists levels and long context offers both, and names neither until one is chosen.
+        choose(models, 1)
+        XCTAssertEqual(effort.itemTitles, ["Default", "None", "Low", "High"])
+        XCTAssertTrue(effort.isEnabled && box.isEnabled)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-full"))
+        // "None" is a level, passed as the model lists it, and the ticked box is long context.
+        effort.selectItem(at: 1)
+        XCTAssertEqual(composer.selectedModel?.reasoningEffort, "none")
+        effort.selectItem(at: 2)
+        box.performClick(nil)
+        XCTAssertEqual(
+            composer.selectedModel,
+            RemoteModelSelection(modelId: "fixture-full", reasoningEffort: "low", contextTier: "long_context"))
+
+        // Levels alone: the level this model lists too is kept, and the box it does not offer is cleared.
+        choose(models, 2)
+        XCTAssertFalse(box.isEnabled)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-levels", reasoningEffort: "low"))
+        // Long context alone, for a model that lists no levels: the level is dropped.
+        choose(models, 3)
+        XCTAssertFalse(effort.isEnabled)
+        box.performClick(nil)
+        XCTAssertEqual(
+            composer.selectedModel, RemoteModelSelection(modelId: "fixture-long", contextTier: "long_context"))
+        // The ticked box stays ticked for a model that offers long context too.
+        choose(models, 1)
+        XCTAssertEqual(box.state, .on)
+
+        // Another host can list the same model with less. What it does not list there is dropped,
+        effort.selectItem(at: 2)
+        choose(hosts, 1)
+        XCTAssertEqual(effort.itemTitles, ["Default", "High"])
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-full"))
+        // and a level both hosts list for it is kept.
+        effort.selectItem(at: 1)
+        choose(hosts, 0)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-full", reasoningEffort: "high"))
+
+        // A model with an empty list of levels and no long context offers neither, and "Default" names nothing.
+        choose(models, 4)
+        XCTAssertFalse(effort.isEnabled || box.isEnabled)
+        XCTAssertEqual(composer.selectedModel, RemoteModelSelection(modelId: "fixture-plain"))
+        choose(models, 0)
+        XCTAssertNil(composer.selectedModel)
+    }
+
     private func makeDefaults() throws -> UserDefaults {
         let suite = "PromptTemplateTests.\(UUID().uuidString)"
         suites.append(suite)
