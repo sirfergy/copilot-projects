@@ -227,7 +227,8 @@ extension AppModel {
         _ request: RemoteCreateSessionRequest,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
-        guard request.kind == nil, request.initialPrompt == nil, request.pullRequestURL == nil else {
+        guard request.kind == nil, request.initialPrompt == nil, request.pullRequestURL == nil,
+              request.model == nil else {
             return .badRequest
         }
         return createRemoteSession(
@@ -242,9 +243,19 @@ extension AppModel {
 
     func createRemoteConfiguredSession(
         _ request: RemoteCreateSessionRequest,
+        requiresModel: Bool = false,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
-        guard request.pullRequestURL == nil else { return .badRequest }
+        guard request.pullRequestURL == nil, (request.model != nil) == requiresModel else { return .badRequest }
+        if let selection = request.model {
+            guard request.kind == .copilot, request.initialPrompt != nil,
+                  let hostId = request.hostId, SessionInputValidation.isValidLaunchValue(hostId),
+                  SessionInputValidation.isValidLaunchValue(selection.modelId),
+                  selection.reasoningEffort.map({ SessionInputValidation.isValidLaunchValue($0, maxBytes: 64) }) ?? true,
+                  selection.contextTier == nil || selection.contextTier == "long_context" else {
+                return .badRequest
+            }
+        }
         let kind = request.kind ?? .copilot
         if let prompt = request.initialPrompt {
             guard kind == .copilot, SessionInputValidation.isValidPrompt(prompt) else {
@@ -305,7 +316,7 @@ extension AppModel {
             title: title,
             initialPrompt: prompt,
             parentSessionId: parentSessionId,
-            model: model,
+            localModel: model,
             promptTemplate: promptTemplate,
             autopilot: autopilot,
             workingDirectory: workingDirectory,
@@ -353,7 +364,7 @@ extension AppModel {
         _ request: RemoteCreateSessionRequest,
         now: Date = Date()
     ) -> RemoteSessionCreationOutcome {
-        guard request.kind == nil, request.initialPrompt == nil,
+        guard request.kind == nil, request.initialPrompt == nil, request.model == nil,
               let rawURL = request.pullRequestURL,
               let target = PullRequestReviewTarget.parse(rawURL),
               rawURL == target.url else {
@@ -392,7 +403,7 @@ extension AppModel {
         fingerprintOverride: String? = nil,
         pullRequestKeys: [String]? = nil,
         parentSessionId: String? = nil,
-        model: RemoteModelSelection? = nil,
+        localModel: RemoteModelSelection? = nil,
         promptTemplate: String? = nil,
         autopilot: Bool = false,
         workingDirectory: String? = nil,
@@ -408,6 +419,7 @@ extension AppModel {
             ? trimmedRequestedHostId?.lowercased()
             : nil
         let sessionId = request.requestId.uuidString
+        let model = request.model ?? localModel
         let fingerprint = fingerprintOverride ?? SessionCreationRecord.fingerprint(
             projectId: request.projectId,
             kind: kind,
@@ -500,6 +512,14 @@ extension AppModel {
             projectDefaultHostId: projects[pi].defaultHostId
         ) else {
             return .unavailable
+        }
+        // Only a fresh remote choice depends on another session still offering it.
+        if let selection = request.model {
+            guard let target = launchModels(hostId: resolvedHost.id).first(where: { $0.id == selection.modelId }),
+                  selection.reasoningEffort.map({ target.supportedReasoningEfforts?.contains($0) == true }) ?? true,
+                  selection.contextTier == nil || target.longContextAvailable == true else {
+                return .badRequest
+            }
         }
         // Looked up here, as the host is: a request that already made its session
         // is answered above, whatever has become of its template since.

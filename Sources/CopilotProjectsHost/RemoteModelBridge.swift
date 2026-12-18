@@ -62,6 +62,15 @@ final class RemoteModelBridge: SessionHost {
         model?.createRemoteConfiguredSession(request) ?? .unavailable
     }
 
+    func launchModels(hostId: String) -> [RemoteAvailableModel] {
+        guard SessionInputValidation.isValidLaunchValue(hostId) else { return [] }
+        return model?.launchModels(hostId: hostId) ?? []
+    }
+
+    func createSessionWithModel(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome {
+        model?.createRemoteConfiguredSession(request, requiresModel: true) ?? .unavailable
+    }
+
     func createAdversarialReviewSession(
         _ request: RemoteCreateSessionRequest
     ) -> RemoteSessionCreationOutcome {

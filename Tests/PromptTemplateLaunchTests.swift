@@ -236,17 +236,116 @@ final class PromptTemplateLaunchTests: XCTestCase {
         let request = RemoteCreateSessionRequest(
             requestId: UUID(), projectId: "p1", kind: .copilot, initialPrompt: "Ship it.",
             promptTemplate: "Review", autopilot: true)
-        let wire = try JSONDecoder().decode(
-            RemoteCreateSessionRequest.self, from: JSONEncoder().encode(request))
+        let data = try JSONEncoder().encode(request)
+        let wire = try JSONDecoder().decode(RemoteCreateSessionRequest.self, from: data)
         XCTAssertEqual(wire, request)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"model\""))
         let bare = try JSONDecoder().decode(
             RemoteCreateSessionRequest.self,
             from: Data(#"{"requestId":"\#(UUID().uuidString)","projectId":"p1"}"#.utf8))
         XCTAssertNil(bare.promptTemplate)
         XCTAssertNil(bare.autopilot)
+        XCTAssertNil(bare.model)
         let snapshot = try JSONDecoder().decode(
             RemoteWorkspaceSnapshot.self, from: Data(#"{"projects":[]}"#.utf8))
         XCTAssertNil(snapshot.promptTemplates)
+    }
+
+    @MainActor
+    func testRemotePromptBindsTheModelButDoesNotNeedTheCatalogAgainToReplay() throws {
+        let fixture = try makeModel()
+        let model = fixture.model
+        let host: any SessionHost = RemoteModelBridge(model: model)
+        PromptTemplates.save([PromptTemplate(name: "Plan", text: "Plan first.")], to: fixture.defaults)
+        var report = AgentActivitySnapshot.tracker(processing: nil)
+        report.availableModels = [
+            TrackedAvailableModel(
+                id: "swift-bird", name: "Swift", supportedReasoningEfforts: ["none", "high"], longContextAvailable: true),
+            TrackedAvailableModel(id: "resting", name: "Resting", disabled: true),
+        ]
+        model.projects[0].sessions[0].agentActivity = report
+        model.projects[0].defaultHostId = "builder"
+        XCTAssertEqual(host.launchModels(hostId: "local").map(\.id), ["swift-bird"])
+        XCTAssertEqual(host.launchModels(hostId: "builder"), [])
+        XCTAssertEqual(host.launchModels(hostId: " "), [])
+
+        let id = UUID()
+        let request = try JSONDecoder().decode(RemoteCreateSessionRequest.self, from: Data("""
+            {"requestId":"\(id)","projectId":"p1","kind":"copilot","hostId":"local",
+             "initialPrompt":"Ship it.\\r\\nToday.","promptTemplate":"Plan","autopilot":true,
+             "model":{"modelId":"swift-bird","reasoningEffort":"none","contextTier":"long_context"}}
+            """.utf8))
+        XCTAssertEqual(host.createConfiguredSession(request), .badRequest)
+        guard case .created(let response) = host.createSessionWithModel(request) else {
+            return XCTFail("expected a prompted session")
+        }
+        XCTAssertNil(model.projects[0].sessions.last?.hostId)
+        XCTAssertEqual(fixture.launches().map(\.prompt), ["Plan first.\n\nShip it.\nToday."])
+        XCTAssertTrue(model.capturedAutopilotLaunches.contains(id.uuidString))
+        XCTAssertEqual(
+            model.capturedLaunchModels[id.uuidString],
+            RemoteModelSelection(modelId: "swift-bird", reasoningEffort: "none", contextTier: "long_context"))
+
+        model.projects[0].sessions[0].agentActivity = nil
+        XCTAssertEqual(host.createSessionWithModel(request), .existing(response))
+        for changed in [
+            RemoteModelSelection(modelId: "other", reasoningEffort: "none", contextTier: "long_context"),
+            RemoteModelSelection(modelId: "swift-bird", reasoningEffort: "high", contextTier: "long_context"),
+            RemoteModelSelection(modelId: "swift-bird", reasoningEffort: "none"),
+        ] {
+            XCTAssertEqual(host.createSessionWithModel(.init(
+                requestId: id, projectId: "p1", kind: .copilot, initialPrompt: request.initialPrompt,
+                hostId: "local", promptTemplate: "Plan", autopilot: true, model: changed)), .conflict)
+        }
+        model.projects[0].sessions.removeLast()
+        XCTAssertEqual(host.createSessionWithModel(request), .gone)
+        XCTAssertEqual(fixture.launches().count, 1)
+    }
+
+    @MainActor
+    func testRemoteModelRequiresAPromptAndAnOfferOnTheNamedHostBeforeCreatingAnything() throws {
+        let fixture = try makeModel()
+        let model = fixture.model
+        let host: any SessionHost = RemoteModelBridge(model: model)
+        let id = UUID()
+        let choice = RemoteModelSelection(modelId: "swift-bird")
+        func request(
+            _ selection: RemoteModelSelection? = choice,
+            hostId: String? = "local", kind: RemoteSessionKind? = .copilot, prompt: String? = "Ship it.",
+            url: String? = nil
+        ) -> RemoteCreateSessionRequest {
+            .init(requestId: id, projectId: "p1", pullRequestURL: url, kind: kind,
+                  initialPrompt: prompt, hostId: hostId, model: selection)
+        }
+        let url = "https://github.com/fixture/sample/pull/1"
+        XCTAssertEqual(host.createSession(request(kind: nil, prompt: nil)), .badRequest)
+        XCTAssertEqual(host.createAdversarialReviewSession(request(kind: nil, prompt: nil, url: url)), .badRequest)
+        XCTAssertEqual(host.createSessionWithModel(request()), .badRequest)
+
+        let badIds = [" ", "bird\n", String(repeating: "x", count: 201)]
+        let badEfforts = ["", "a\tb", String(repeating: "x", count: 65)]
+        var report = AgentActivitySnapshot.tracker(processing: nil)
+        report.availableModels = [
+            TrackedAvailableModel(id: choice.modelId, name: "Swift", supportedReasoningEfforts: ["low"] + badEfforts),
+            TrackedAvailableModel(id: "resting", name: "Resting", disabled: true),
+        ] + badIds.map { TrackedAvailableModel(id: $0, name: "Malformed") }
+        model.projects[0].sessions[0].agentActivity = report
+        let invalid = [
+            request(nil), request(hostId: nil), request(hostId: " "), request(hostId: "local\n"),
+            request(hostId: "builder"), request(kind: nil), request(kind: .terminal), request(url: url),
+            request(prompt: nil), request(prompt: " "), request(.init(modelId: "resting")),
+            request(.init(modelId: choice.modelId, contextTier: "default")),
+            request(.init(modelId: choice.modelId, contextTier: "long_context")),
+        ] + badIds.map { request(.init(modelId: $0)) }
+            + (badEfforts + ["LOW"]).map { request(.init(modelId: choice.modelId, reasoningEffort: $0)) }
+        for input in invalid {
+            XCTAssertEqual(host.createSessionWithModel(input), .badRequest, "\(input)")
+        }
+        XCTAssertEqual(model.projects[0].sessions.map(\.id), ["existing"])
+        XCTAssertTrue(fixture.launches().isEmpty)
+        XCTAssertNil(try model.sessionCreationLedger.record(for: id))
+        guard case .created = host.createSessionWithModel(request()) else { return XCTFail("expected a session") }
+        XCTAssertEqual(model.capturedLaunchModels[id.uuidString], choice)
     }
 
     @MainActor
@@ -278,6 +377,9 @@ final class PromptTemplateLaunchTests: XCTestCase {
             remoteCopilotExecutable: { "/opt/copilot/bin/copilot" },
             remoteReposDirectory: { repos.path },
             remoteSessionBackendAvailable: { true },
+            availableHostsProvider: {
+                [.local, RemoteHostInfo(id: "builder", displayName: "Builder", sshTarget: "builder.example")]
+            },
             remoteSessionLauncher: { id, _, prompt in launches.all.append((id, prompt ?? "")) },
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             defaults: defaults
