@@ -11,6 +11,10 @@ public enum SessionInputValidation {
             && value.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    static func isValidLaunchEffort(_ value: String) -> Bool {
+        isValidLaunchValue(value, maxBytes: 64)
+    }
+
     public static func isValidPrompt(_ value: String) -> Bool {
         let normalized = value
             .replacingOccurrences(of: "\r\n", with: "\n")

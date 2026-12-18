@@ -13,10 +13,11 @@ public enum RemoteSessionContract {
     /// ignore a starting prompt or create Copilot instead of a plain terminal.
     public static let configuredCreatePath = "sessions/create-configured"
 
-    /// GET with `hostId` returns the models offered for a new session on that host.
+    /// GET with query parameter `hostId` returns a bare `[RemoteAvailableModel]` array.
     public static let launchModelsPath = "sessions/launch-models"
 
-    /// Older hosts must not silently start on the default model.
+    /// POST a `RemoteCreateSessionRequest` with `model` here so older hosts
+    /// reject the request instead of silently starting on the default model.
     public static let createWithModelPath = "sessions/create-with-model"
 
     /// Response header carrying a stable machine-readable creation error code.
@@ -49,7 +50,7 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
     /// needs one, and whether Copilot starts in autopilot.
     public let promptTemplate: String?
     public let autopilot: Bool?
-    /// Only on `createWithModelPath`, with an explicit host and a Copilot prompt.
+    /// Only on `createWithModelPath`, with `kind` set to `copilot`, `hostId` and `initialPrompt`.
     /// Omit unchosen options; the only explicit context tier at launch is `long_context`.
     public let model: RemoteModelSelection?
 

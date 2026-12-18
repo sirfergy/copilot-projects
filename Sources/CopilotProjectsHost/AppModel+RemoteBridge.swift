@@ -251,7 +251,7 @@ extension AppModel {
             guard request.kind == .copilot, request.initialPrompt != nil,
                   let hostId = request.hostId, SessionInputValidation.isValidLaunchValue(hostId),
                   SessionInputValidation.isValidLaunchValue(selection.modelId),
-                  selection.reasoningEffort.map({ SessionInputValidation.isValidLaunchValue($0, maxBytes: 64) }) ?? true,
+                  selection.reasoningEffort.map(SessionInputValidation.isValidLaunchEffort) ?? true,
                   selection.contextTier == nil || selection.contextTier == "long_context" else {
                 return .badRequest
             }

@@ -322,14 +322,21 @@ final class PromptTemplateLaunchTests: XCTestCase {
         XCTAssertEqual(host.createAdversarialReviewSession(request(kind: nil, prompt: nil, url: url)), .badRequest)
         XCTAssertEqual(host.createSessionWithModel(request()), .badRequest)
 
-        let badIds = [" ", "bird\n", String(repeating: "x", count: 201)]
+        let badIds = [" ", "bird\n", String(repeating: "\u{e9}", count: 101)]
         let badEfforts = ["", "a\tb", String(repeating: "x", count: 65)]
         var report = AgentActivitySnapshot.tracker(processing: nil)
         report.availableModels = [
-            TrackedAvailableModel(id: choice.modelId, name: "Swift", supportedReasoningEfforts: ["low"] + badEfforts),
+            TrackedAvailableModel(
+                id: choice.modelId, name: "Swift", supportedReasoningEfforts: ["low"] + badEfforts + ["none"],
+                defaultReasoningEffort: "a\tb", category: "Fast"),
             TrackedAvailableModel(id: "resting", name: "Resting", disabled: true),
+            TrackedAvailableModel(id: "kite", name: "Kite", defaultReasoningEffort: "high", longContextAvailable: true),
         ] + badIds.map { TrackedAvailableModel(id: $0, name: "Malformed") }
         model.projects[0].sessions[0].agentActivity = report
+        XCTAssertEqual(host.launchModels(hostId: "local"), [
+            RemoteAvailableModel(id: choice.modelId, name: "Swift", supportedReasoningEfforts: ["low", "none"], category: "Fast"),
+            RemoteAvailableModel(id: "kite", name: "Kite", defaultReasoningEffort: "high", longContextAvailable: true),
+        ])
         let invalid = [
             request(nil), request(hostId: nil), request(hostId: " "), request(hostId: "local\n"),
             request(hostId: "builder"), request(kind: nil), request(kind: .terminal), request(url: url),
