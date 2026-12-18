@@ -63,7 +63,7 @@ final class RemoteModelBridge: SessionHost {
     }
 
     func launchModels(hostId: String) -> [RemoteAvailableModel] {
-        guard let model, SessionInputValidation.isValidLaunchValue(hostId),
+        guard let model, SessionInputValidation.isValidLaunchValue(hostId, maxBytes: nil),
               let host = model.resolvedRemoteHost(hostId: hostId) else { return [] }
         return model.remoteLaunchModels(on: host, requestedId: hostId).map { offer in
             RemoteAvailableModel(

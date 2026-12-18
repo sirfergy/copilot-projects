@@ -263,7 +263,7 @@ final class PromptTemplateLaunchTests: XCTestCase {
         report.availableModels = [TrackedAvailableModel(
             id: "swift-bird", name: "Swift", supportedReasoningEfforts: ["none", "high"], longContextAvailable: true)]
         model.projects[0].sessions[1].agentActivity = report
-        model.projects[0].defaultHostId = "builder"
+        model.projects[0].defaultHostId = try XCTUnwrap(model.addManualSSHHost(sshTarget: "builder")).id
         XCTAssertEqual(host.launchModels(hostId: "local").map(\.id), ["swift-bird"])
         XCTAssertEqual(host.launchModels(hostId: "builder"), [])
         XCTAssertEqual(host.launchModels(hostId: " "), [])
@@ -305,6 +305,7 @@ final class PromptTemplateLaunchTests: XCTestCase {
     func testRemoteModelRequiresAPromptAndAnOfferOnTheNamedHostBeforeCreatingAnything() throws {
         let (model, _, launches) = try makeModel()
         let host: any SessionHost = RemoteModelBridge(model: model)
+        let builder = try XCTUnwrap(model.addManualSSHHost(sshTarget: String(repeating: "node.", count: 40) + "lab")).id
         let id = UUID()
         let choice = RemoteModelSelection(modelId: "swift-bird")
         func request(
@@ -337,7 +338,7 @@ final class PromptTemplateLaunchTests: XCTestCase {
         ])
         let invalid = [
             request(nil), request(hostId: nil), request(hostId: " "), request(hostId: "local\n"),
-            request(hostId: "builder"), request(kind: nil), request(kind: .terminal), request(url: url),
+            request(hostId: builder), request(kind: nil), request(kind: .terminal), request(url: url),
             request(prompt: nil), request(prompt: " "), request(.init(modelId: "resting")),
             request(.init(modelId: choice.modelId, contextTier: "default")),
             request(.init(modelId: choice.modelId, contextTier: "long_context")),
@@ -349,19 +350,19 @@ final class PromptTemplateLaunchTests: XCTestCase {
         XCTAssertEqual(model.projects[0].sessions.map(\.id), ["existing"])
         XCTAssertTrue(launches().isEmpty)
         XCTAssertNil(try model.sessionCreationLedger.record(for: id))
-        model.addManualSSHHost(sshTarget: "other@builder")
-        model.projects[0].sessions[0].hostId = "builder"
-        let pinned = request(hostId: "builder")
+        let other = try XCTUnwrap(model.addManualSSHHost(sshTarget: "other@\(builder)")).id
+        model.projects[0].sessions[0].hostId = builder
+        let pinned = request(hostId: builder)
         guard case .created(let response) = host.createSessionWithModel(pinned) else { return XCTFail("expected a session") }
         XCTAssertEqual(model.capturedLaunchModels[id.uuidString], choice)
 
-        model.removeManualSSHHost(id: "builder")
-        XCTAssertEqual(host.launchModels(hostId: "other@builder"), [])
-        model.projects[0].sessions[0].hostId = "other@builder"
-        XCTAssertEqual(host.launchModels(hostId: "other@builder").first?.id, choice.modelId)
-        XCTAssertEqual(host.launchModels(hostId: "builder"), [])
+        model.removeManualSSHHost(id: builder)
+        XCTAssertEqual(host.launchModels(hostId: other), [])
+        model.projects[0].sessions[0].hostId = other
+        XCTAssertEqual(host.launchModels(hostId: other).first?.id, choice.modelId)
+        XCTAssertEqual(host.launchModels(hostId: builder), [])
         XCTAssertEqual(host.createSessionWithModel(pinned), .existing(response))
-        let fresh = request(hostId: "builder", requestId: UUID())
+        let fresh = request(hostId: builder, requestId: UUID())
         XCTAssertEqual(host.createSessionWithModel(fresh), .badRequest)
         XCTAssertNil(try model.sessionCreationLedger.record(for: fresh.requestId))
         XCTAssertEqual(launches().map(\.id), [id.uuidString])
@@ -401,7 +402,6 @@ final class PromptTemplateLaunchTests: XCTestCase {
             sessionCreationLedger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
             defaults: defaults
         )
-        model.addManualSSHHost(sshTarget: "builder")
         return (model, defaults, { launches.all })
     }
 }

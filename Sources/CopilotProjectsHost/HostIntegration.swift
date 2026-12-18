@@ -6,9 +6,9 @@ public enum SessionInputValidation {
     /// Session prompts and review-prompt templates share this UTF-8 budget.
     public static let maximumPromptBytes = 8_192
 
-    static func isValidLaunchValue(_ value: String, maxBytes: Int = 200) -> Bool {
-        value.utf8.count <= maxBytes && !value.allSatisfy(\.isWhitespace)
-            && value.rangeOfCharacter(from: .controlCharacters) == nil
+    static func isValidLaunchValue(_ value: String, maxBytes: Int? = 200) -> Bool {
+        if let maxBytes, value.utf8.count > maxBytes { return false }
+        return !value.allSatisfy(\.isWhitespace) && value.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
     static func isValidLaunchEffort(_ value: String) -> Bool {

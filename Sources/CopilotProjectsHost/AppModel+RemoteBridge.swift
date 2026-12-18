@@ -249,7 +249,7 @@ extension AppModel {
         guard request.pullRequestURL == nil, (request.model != nil) == requiresModel else { return .badRequest }
         if let selection = request.model {
             guard request.kind == .copilot, request.initialPrompt != nil,
-                  let hostId = request.hostId, SessionInputValidation.isValidLaunchValue(hostId),
+                  let hostId = request.hostId, SessionInputValidation.isValidLaunchValue(hostId, maxBytes: nil),
                   SessionInputValidation.isValidLaunchValue(selection.modelId),
                   selection.reasoningEffort.map(SessionInputValidation.isValidLaunchEffort) ?? true,
                   selection.contextTier == nil || selection.contextTier == "long_context" else {
