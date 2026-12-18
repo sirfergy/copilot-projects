@@ -13,6 +13,13 @@ public enum RemoteSessionContract {
     /// ignore a starting prompt or create Copilot instead of a plain terminal.
     public static let configuredCreatePath = "sessions/create-configured"
 
+    /// GET with query parameter `hostId` returns a bare `[RemoteAvailableModel]` array.
+    /// Both calls take the canonical `RemoteHostInfo.id` as `hostId` (`local` for This Mac).
+    public static let launchModelsPath = "sessions/launch-models"
+
+    /// POST a `RemoteCreateSessionRequest` with `model` here so older hosts cannot ignore the choice.
+    public static let createWithModelPath = "sessions/create-with-model"
+
     /// Response header carrying a stable machine-readable creation error code.
     public static let errorCodeHeader = "X-Copilot-Projects-Error"
 
@@ -43,6 +50,9 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
     /// needs one, and whether Copilot starts in autopilot.
     public let promptTemplate: String?
     public let autopilot: Bool?
+    /// Only on `createWithModelPath`, with `kind` set to `copilot`, `hostId` and `initialPrompt`.
+    /// Omit unchosen options; the only explicit context tier at launch is `long_context`.
+    public let model: RemoteModelSelection?
 
     public init(
         requestId: UUID,
@@ -52,7 +62,8 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
         initialPrompt: String? = nil,
         hostId: String? = nil,
         promptTemplate: String? = nil,
-        autopilot: Bool? = nil
+        autopilot: Bool? = nil,
+        model: RemoteModelSelection? = nil
     ) {
         self.requestId = requestId
         self.projectId = projectId
@@ -62,6 +73,7 @@ public struct RemoteCreateSessionRequest: Codable, Equatable, Sendable {
         self.hostId = hostId
         self.promptTemplate = promptTemplate
         self.autopilot = autopilot
+        self.model = model
     }
 }
 

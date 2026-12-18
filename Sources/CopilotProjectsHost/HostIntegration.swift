@@ -6,6 +6,15 @@ public enum SessionInputValidation {
     /// Session prompts and review-prompt templates share this UTF-8 budget.
     public static let maximumPromptBytes = 8_192
 
+    static func isValidLaunchValue(_ value: String, maxBytes: Int? = 200) -> Bool {
+        if let maxBytes, value.utf8.count > maxBytes { return false }
+        return !value.allSatisfy(\.isWhitespace) && value.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    static func isValidLaunchEffort(_ value: String) -> Bool {
+        isValidLaunchValue(value, maxBytes: 64)
+    }
+
     public static func isValidPrompt(_ value: String) -> Bool {
         let normalized = value
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -59,6 +68,8 @@ public protocol SessionHost: AnyObject, Sendable {
     func hasSession(_ sessionId: String) -> Bool
     func createSession(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome
     func createConfiguredSession(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome
+    func launchModels(hostId: String) -> [RemoteAvailableModel]
+    func createSessionWithModel(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome
     func createAdversarialReviewSession(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome
     func screenRevision(sessionId: String) -> RemoteTerminalRevision?
     func screen(sessionId: String, revision: RemoteTerminalRevision, afterLine: Int?) -> RemoteTerminalScreen?
@@ -231,6 +242,12 @@ public extension SessionHost {
 
     /// Older conformers must fail closed, not silently use legacy launch semantics.
     func createConfiguredSession(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome {
+        .unavailable
+    }
+
+    func launchModels(hostId: String) -> [RemoteAvailableModel] { [] }
+
+    func createSessionWithModel(_ request: RemoteCreateSessionRequest) -> RemoteSessionCreationOutcome {
         .unavailable
     }
 }
