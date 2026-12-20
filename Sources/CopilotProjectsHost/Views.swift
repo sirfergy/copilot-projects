@@ -1981,6 +1981,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.schedules == rhs.session.schedules
             && lhs.session.inAutopilot == rhs.session.inAutopilot
             && lhs.session.enqueuedPromptCount == rhs.session.enqueuedPromptCount
+            && lhs.backgroundTaskLine == rhs.backgroundTaskLine
             && lhs.session.ask == rhs.session.ask
     }
 
@@ -1996,6 +1997,15 @@ struct SessionRow: View, Equatable {
     /// The line the row draws under the name while prompts are queued for the session.
     var queuedLine: String? {
         session.enqueuedPromptCount > 0 ? "\(session.enqueuedPromptCount) queued" : nil
+    }
+
+    /// The line the row draws under the name while a named agent runs: the first one's name, and how many more run.
+    /// "Background agent" is the tracker's word for an agent it never learned the name of.
+    var backgroundTaskLine: String? {
+        let agents = session.agentActivity?.activeSubagents ?? []
+        guard let name = agents.lazy.map({ $0.name.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty && $0 != "Background agent" }) else { return nil }
+        return agents.count > 1 ? "\(name) (+\(agents.count - 1) more)" : name
     }
 
     /// The pull requests the row draws a pill for.
@@ -2027,6 +2037,7 @@ struct SessionRow: View, Equatable {
         }
         if session.isUnread || showsUnreadIndicator { states.append("Unread") }
         if session.hasBackgroundWork { states.append("Background work active") }
+        if let backgroundTaskLine { states.append("Background task: \(backgroundTaskLine)") }
         if !session.schedules.isEmpty { states.append("Scheduled work") }
         if session.inAutopilot { states.append("Autopilot") }
         let queued = session.enqueuedPromptCount
@@ -2102,6 +2113,17 @@ struct SessionRow: View, Equatable {
                             Label(queuedLine, systemImage: "tray.full")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(StudioStyle.secondaryText)
+                        }
+                        if let backgroundTaskLine {
+                            Label {
+                                Text(backgroundTaskLine)
+                            } icon: {
+                                Image(systemName: "sparkles").foregroundStyle(.purple)
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(StudioStyle.secondaryText)
+                            .lineLimit(1)
+                            .help(backgroundTaskLine)
                         }
                         let showsRunningElapsed = session.status == .running
                             && session.effectiveRunningStartedAtMilliseconds != nil

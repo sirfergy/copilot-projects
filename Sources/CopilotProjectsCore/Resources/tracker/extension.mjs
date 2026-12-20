@@ -333,6 +333,12 @@ if (validSessionId && socketPath) {
     );
     const closeSessionRequestName = `${appSessionId}.close-session-request`;
     const activeSubagents = new Map();
+    // Each agent's name and description, by agent, for the conversation. An
+    // agent that completed and is woken again sends no second subagent.started.
+    const subagentLabels = new Map();
+    // The name each `task` call gave, by tool call, until its agent starts: a
+    // custom agent's subagent.started carries its definition's name instead.
+    const taskNames = new Map();
     // Listed agents whose latest turn has ended, with the event that ended it;
     // see dropStoppedSubagents.
     const subagentsBetweenTurns = new Map();
@@ -5506,6 +5512,8 @@ if (validSessionId && socketPath) {
         operationReceipts.clear();
         activeOperationKeys.clear();
         activeSubagents.clear();
+        subagentLabels.clear();
+        taskNames.clear();
         pendingUserInputs.clear();
         pendingElicitations.clear();
         recoveredQuestionToolCallIds.clear();
@@ -5870,8 +5878,7 @@ if (validSessionId && socketPath) {
             if (!activeSubagents.has(event.agentId)) {
                 activeSubagents.set(event.agentId, {
                     id: event.agentId,
-                    name: "Background agent",
-                    description: "",
+                    ...(subagentLabels.get(event.agentId) ?? { name: "Background agent", description: "" }),
                 });
             }
             publish();
@@ -6007,17 +6014,24 @@ if (validSessionId && socketPath) {
         applyMode(event.data?.newMode);
     });
 
+    session.on("tool.execution_start", (event) => {
+        const name = event.data.toolName === "task" ? boundedMetadataText(event.data.arguments?.name) : "";
+        if (name) taskNames.set(event.data.toolCallId, name);
+    });
+
     session.on("subagent.started", (event) => {
         sessionIdleAtMilliseconds = null;
         const id = event.agentId || event.data.toolCallId;
-        activeSubagents.set(id, {
-            id,
-            name: boundedMetadataText(event.data.agentDisplayName) || "Background agent",
+        const label = {
+            name: taskNames.get(event.data.toolCallId)
+                || boundedMetadataText(event.data.agentDisplayName) || "Background agent",
             // MCP tasks put the full prompt in agentDescription, not the short task label.
             description: event.data.agentName === "mcp-task"
                 ? "" : boundedMetadataText(event.data.agentDescription) || "",
-            model: event.data.model,
-        });
+        };
+        taskNames.delete(event.data.toolCallId);
+        subagentLabels.set(id, label);
+        activeSubagents.set(id, { id, ...label, model: event.data.model });
         publish();
     });
 
