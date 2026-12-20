@@ -6036,16 +6036,7 @@ if (validSessionId && socketPath) {
     });
 
     const finishSubagent = (event) => {
-        if (event.agentId) {
-            activeSubagents.delete(event.agentId);
-        } else {
-            for (const [id, subagent] of activeSubagents) {
-                if (subagent.name === event.data.agentDisplayName) {
-                    activeSubagents.delete(id);
-                    break;
-                }
-            }
-        }
+        activeSubagents.delete(event.agentId || event.data.toolCallId);
         publish();
     };
     session.on("subagent.completed", finishSubagent);

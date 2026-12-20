@@ -734,6 +734,16 @@ test("an agent is listed by the name its task call gave, not its custom agent's"
     toolCallId: "call-2", agentName: "code-review:reviewer", agentDisplayName: "Code Review Reviewer",
   }, { agentId: "unnamed" });
   assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer"]);
+  // An agent reported without an agentId is listed, and finished, by its tool call.
+  await emit("tool.execution_start", {
+    toolCallId: "call-3", toolName: "task", arguments: { name: "reviewer-3", agent_type: "code-review:reviewer" },
+  });
+  await emit("subagent.started", {
+    toolCallId: "call-3", agentName: "code-review:reviewer", agentDisplayName: "Code Review Reviewer",
+  });
+  assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer", "reviewer-3"]);
+  await emit("subagent.completed", { toolCallId: "call-3", agentDisplayName: "Code Review Reviewer" });
+  assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer"]);
 });
 
 test("unknown background tasks do not hide useful labels or leak MCP task prompts", async (t) => {
