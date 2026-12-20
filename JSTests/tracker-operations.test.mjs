@@ -717,6 +717,35 @@ test("background status uses short task descriptions and follows the remaining a
   assert.equal(readSnapshot(runtime).currentIntent, null);
 });
 
+test("an agent is listed by the name its task call gave, not its custom agent's", async (t) => {
+  const runtime = await createRuntime(t);
+  const emit = (...args) => runtime.session.emit(...args);
+  const names = () => readSnapshot(runtime).workflow.agents.map((agent) => agent.name);
+  // A custom agent's subagent.started carries the agent's own display name, as CLI 1.0.129 logged on Dec 20.
+  await emit("tool.execution_start", {
+    toolCallId: "call-1", toolName: "task",
+    arguments: { name: "reviewer-1", agent_type: "code-review:reviewer", description: "Review", prompt: "Review it" },
+  });
+  await emit("subagent.started", {
+    toolCallId: "call-1", agentName: "code-review:reviewer", agentDisplayName: "Code Review Reviewer",
+  }, { agentId: "custom" });
+  assert.deepEqual(names(), ["reviewer-1"]);
+  await emit("subagent.started", {
+    toolCallId: "call-2", agentName: "code-review:reviewer", agentDisplayName: "Code Review Reviewer",
+  }, { agentId: "unnamed" });
+  assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer"]);
+  // An agent reported without an agentId is listed, and finished, by its tool call.
+  await emit("tool.execution_start", {
+    toolCallId: "call-3", toolName: "task", arguments: { name: "reviewer-3", agent_type: "code-review:reviewer" },
+  });
+  await emit("subagent.started", {
+    toolCallId: "call-3", agentName: "code-review:reviewer", agentDisplayName: "Code Review Reviewer",
+  });
+  assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer", "reviewer-3"]);
+  await emit("subagent.completed", { toolCallId: "call-3", agentDisplayName: "Code Review Reviewer" });
+  assert.deepEqual(names(), ["reviewer-1", "Code Review Reviewer"]);
+});
+
 test("unknown background tasks do not hide useful labels or leak MCP task prompts", async (t) => {
   const runtime = await createRuntime(t);
   const emit = (...args) => runtime.session.emit(...args);
@@ -5142,6 +5171,7 @@ test("an agent woken after it completed leaves the list once the runtime says it
   await emit("user.message", { content: "Host follow-up" }, { agentId: child });
   await emit("assistant.turn_start", { turnId: "0" }, { agentId: child });
   assert.deepEqual(listed(), [child]);
+  assert.equal(readSnapshot(runtime).activeSubagents[0].name, "adv-review-gpt", "a woken agent keeps its name");
 
   // Between two turns of one run the runtime still reports it running.
   await emit("assistant.turn_end", { turnId: "0" }, { agentId: child });

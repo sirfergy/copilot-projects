@@ -334,9 +334,6 @@ final class ActivityOptimizationTests: XCTestCase {
         updatedActivity.currentIntent = "Still inspecting"
         updatedActivity.idleGeneration = 2
         updatedActivity.model = TrackedModel(name: "gpt-6.1-sol", reasoningEffort: "high", contextTier: nil)
-        updatedActivity.activeSubagents.append(
-            TrackedSubagent(id: "sub-2", name: "review", description: "Check", model: nil)
-        )
         updatedFirst.agentActivity = updatedActivity
 
         let rowA = SessionRow(
