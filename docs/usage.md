@@ -137,7 +137,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
 - **Schedules + background work:** queued scheduled prompts show a clock with cadence/next-run
   details; active scheduled turns and subagents use a separate background indicator instead of
   making the foreground session look busy. While a named agent runs, the session's row shows
-  its name on a line under the session's name, with "(+N more)" when others run too.
+  its name on a line under the session's name, followed by "(+N more)" when others run too.
+  A narrow sidebar cuts the end of the line, and its tooltip shows all of it.
 - **Question recovery:** the tracker also reads question events on its five-second heartbeat,
   so a missed live notification does not leave a question answerable only in the terminal.
   Text, choices, and other supported forms use the original response ID. This works with
