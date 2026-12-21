@@ -489,7 +489,8 @@ if (validSessionId && socketPath) {
         activityTimestamp: null,
     };
     const durableSeenEventIds = new Set();
-    let lastDurableEventId = null;
+    // Ids of the journal events read since the last request started.
+    const requestEventIds = new Set();
     const pendingDurableLifecycleEvents = new Map();
     // Request ends seen live or read back from the CLI's event buffer, listed
     // under the id of the event each names as its parent.
@@ -926,9 +927,9 @@ if (validSessionId && socketPath) {
         return changed;
     }
 
-    // The journal replay applies a request end while the last event it has read
-    // is the one the end names as its parent. Once it reads a later event, the
-    // end is stale.
+    // The journal replay applies a request end while the event it names as its
+    // parent was read since the last request started. Once it reads a later
+    // request start, the end is stale.
     function stageRequestEnd(event) {
         if (event?.agentId || !REQUEST_END_EVENT_TYPES.includes(event?.type)
                 || typeof event.id !== "string" || typeof event.parentId !== "string") return;
@@ -944,10 +945,13 @@ if (validSessionId && socketPath) {
 
     function applyRequestEnds() {
         let changed = false;
-        for (const end of stagedRequestEnds.get(lastDurableEventId) ?? []) {
-            if (transcriptEventIds.has(end.id)) continue;
-            processTranscriptEvent(end, false);
-            changed = true;
+        for (const [parent, ends] of stagedRequestEnds) {
+            if (!requestEventIds.has(parent)) continue;
+            for (const end of ends) {
+                if (transcriptEventIds.has(end.id)) continue;
+                processTranscriptEvent(end, false);
+                changed = true;
+            }
         }
         return changed;
     }
@@ -4225,8 +4229,8 @@ if (validSessionId && socketPath) {
 
     // A transcript turn spans a whole user request: the visible user message
     // plus every agentic loop iteration (assistant.turn_start/turn_end fire
-    // many times per request) until the next visible user message or
-    // session.idle. `kind` is "foreground" (typed by a person), "scheduled"
+    // many times per request) until the next visible user message or the
+    // request ends. `kind` is "foreground" (typed by a person), "scheduled"
     // (a recurring prompt), or "automated" (assistant activity with no
     // preceding visible message).
     function startTranscriptTurn(event, kind) {
@@ -5128,7 +5132,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
-        lastDurableEventId = null;
+        requestEventIds.clear();
         for (const entry of pendingDurableLifecycleEvents.values()) {
             entry.applied = false;
         }
@@ -5160,7 +5164,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
-        lastDurableEventId = null;
+        requestEventIds.clear();
         pendingDurableLifecycleEvents.clear();
         if (clearDurableAskUser()) publish();
     }
@@ -5278,7 +5282,11 @@ if (validSessionId && socketPath) {
                                 const event = JSON.parse(text);
                                 if (event && typeof event === "object") {
                                     changed = applyRequestEnds() || changed;
-                                    lastDurableEventId = typeof event.id === "string" ? event.id : null;
+                                    if (!event.agentId && (event.type === "user.message"
+                                            || event.type === "assistant.turn_start")) {
+                                        requestEventIds.clear();
+                                    }
+                                    if (typeof event.id === "string") requestEventIds.add(event.id);
                                     recordDurableSeenEvent(event);
                                     observeDurableLifecycleIdleEvent(event);
                                     applyDurableAskUserEvent(event);
@@ -5635,7 +5643,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
-        lastDurableEventId = null;
+        requestEventIds.clear();
         pendingDurableLifecycleEvents.clear();
         stagedRequestEnds.clear();
     }

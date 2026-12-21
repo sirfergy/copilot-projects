@@ -4047,8 +4047,16 @@ test("a tracker started after its request ended takes the end from Copilot's eve
       { id: "asked", type: "user.message", timestamp: at(0), data: { content: "say DIRECT-OK" } },
       { id: "answer", type: "assistant.message", timestamp: at(2), data: { messageId: "a", content: "DIRECT-OK" } },
       { id: "answered", type: "assistant.turn_end", timestamp: at(3), data: { turnId: "0" } },
+      // A record after the end's parent that starts no request.
+      { id: "model", type: "session.model_change", timestamp: at(5), data: { newModel: "gpt-5.6-sol" } },
     ].map((event) => JSON.stringify(event) + "\n").join(""));
     session.questionEvents.push(idle);
+    // The journal is read to its end before Copilot's buffer is.
+    const read = session.questionEventHandler;
+    session.questionEventHandler = async (params) => {
+      await waitFor(() => fixture.durableReadsFinished > 0, "the journal was not read", 4_000);
+      return read(params);
+    };
   });
   pinCopilotHome(t, runtime);
   const done = await waitFor(() => transcriptTurnsOf(runtime).find((turn) => turn.id === "asked" && turn.endedAt),
