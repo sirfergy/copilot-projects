@@ -664,7 +664,10 @@ cancelled, empty or failed question adds nothing. The snapshot is two files: fin
 `<tab>.transcript.json`, rewritten only when they change, and the turn in progress in
 `<tab>.transcript-live.json`, rewritten as it streams. A publish that changes neither file
 writes nothing. The host merges the two, using the live file only when it names the revision of
-the finished-turns file it extends. A failure the agent recovers from on its own (a retry,
+the finished-turns file it extends. A turn ends when the session goes idle with no background
+agent or attached shell still running, or when an autopilot request stops; a tracker that starts
+after that, or misses it, ends the turn once two heartbeats in a row find the session idle. A
+failure the agent recovers from on its own (a retry,
 or a background agent restarting work) is cleared; model-catalog and other background notices
 are not shown. Copilot
 Projects renders that snapshot in the drawer without changing the terminal's PTY size. For
