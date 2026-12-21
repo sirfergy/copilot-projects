@@ -2076,10 +2076,9 @@ if (validSessionId && socketPath) {
             // came. The transition time stays, so a late idle event is still
             // taken.
             const missedIdle = token.heartbeat && !changed
-                && processing.processing === false && (foregroundTurnActive || scheduledTurnActive);
+                && processing.processing === false && foregroundTurnActive;
             if (missedIdle) {
                 foregroundTurnActive = false;
-                scheduledTurnActive = false;
                 currentIntent = null;
             }
             runtimeActivity = {
@@ -2248,48 +2247,6 @@ if (validSessionId && socketPath) {
             await workflowRPC("session.extensions.reload", {}, context);
         } catch (error) {
             console.error("[copilot-projects] tracker reload failed:", error);
-        }
-    }
-
-    // A request end can be missed: a tracker starts after it, once the CLI's
-    // event buffer has dropped it, or it is never delivered. Two heartbeats in a
-    // row that find the session idle, with no turn between them, end the open
-    // turn at the first of them.
-    let idleTurnSeal = null;
-    async function sealTurnOfIdleSession() {
-        const turnId = transcriptInitialized
-            && (!durableTranscriptAuthoritative || durableBaselineComplete)
-            && sessionIsIdle() && activeOperationKeys.size === 0
-            ? pendingTranscriptTurn?.id : undefined;
-        if (turnId === undefined) {
-            idleTurnSeal = null;
-            return;
-        }
-        const context = workflowContextToken();
-        const revision = runtimeActivityRevision;
-        // A send RPC can finish before its turn-start notification arrives.
-        const sendRevision = nativeSendRevision;
-        let idle = false;
-        try {
-            const activity = await workflowRead("session.metadata.activity", {}, context);
-            idle = activity?.hasActiveWork === false && activeOperationKeys.size === 0
-                && nativeSendRevision === sendRevision && runtimeActivityRevision === revision
-                && operationContextCurrent(context) && sessionIsIdle()
-                && transcriptInitialized && (!durableTranscriptAuthoritative || durableBaselineComplete)
-                && pendingTranscriptTurn?.id === turnId;
-        } catch {}
-        const armed = idleTurnSeal;
-        if (!idle) {
-            idleTurnSeal = null;
-        } else if (armed?.turnId !== turnId || armed.revision !== revision) {
-            idleTurnSeal = { turnId, revision, at: new Date().toISOString() };
-        } else {
-            idleTurnSeal = null;
-            // The idle that never came, through the handlers a live idle goes through.
-            const missed = { type: "session.idle", id: `missed-idle-${turnId}`, timestamp: armed.at, data: {} };
-            observeLiveRequestScope(missed);
-            observeWorkflowEvent(missed);
-            processTranscriptEvent(missed, true);
         }
     }
 
@@ -5681,7 +5638,6 @@ if (validSessionId && socketPath) {
         lastDurableEventId = null;
         pendingDurableLifecycleEvents.clear();
         stagedRequestEnds.clear();
-        idleTurnSeal = null;
     }
 
     // The current Copilot conversation id according to a root
@@ -6384,7 +6340,6 @@ if (validSessionId && socketPath) {
             if (shuttingDown || generation !== conversationGeneration) return;
             for (const kind of idleKinds) processWorkflowAction(kind);
             reloadNewerTracker();
-            sealTurnOfIdleSession();
         });
         scheduleDurableReconcile(0);
     }, DURABLE_RECONCILE_POLL_MS);

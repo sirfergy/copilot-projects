@@ -667,8 +667,8 @@ writes nothing. The host merges the two, using the live file only when it names 
 the finished-turns file it extends. A turn ends when the session goes idle with no background
 agent or attached shell still running or, in autopilot, when the request stops: an idle between
 its steps does not end it. A tracker that starts later reads the end of the latest request back
-from Copilot while Copilot still holds it; otherwise, or when the end never arrives, that turn
-ends once two heartbeats in a row find the session idle. A
+from Copilot while Copilot still holds it. A turn whose end the tracker never sees, live or read
+back from Copilot, stays open until the next request starts. A
 failure the agent recovers from on its own (a retry,
 or a background agent restarting work) is cleared; model-catalog and other background notices
 are not shown. Copilot
