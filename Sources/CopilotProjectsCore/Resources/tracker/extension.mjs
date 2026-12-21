@@ -489,6 +489,7 @@ if (validSessionId && socketPath) {
         activityTimestamp: null,
     };
     const durableSeenEventIds = new Set();
+    let lastDurableEventId = null;
     const pendingDurableLifecycleEvents = new Map();
     // Request ends seen live or read back from the CLI's event buffer, listed
     // under the id of the event each names as its parent.
@@ -925,8 +926,9 @@ if (validSessionId && socketPath) {
         return changed;
     }
 
-    // The journal replay applies a request end right after the event it names
-    // as its parent, which every ephemeral event names: the last one persisted.
+    // The journal replay applies a request end while the last event it has read
+    // is the one the end names as its parent. Once it reads a later event, the
+    // end is stale, and the heartbeats end the turn instead.
     function stageRequestEnd(event) {
         if (event?.agentId || !REQUEST_END_EVENT_TYPES.includes(event?.type)
                 || typeof event.id !== "string" || typeof event.parentId !== "string") return;
@@ -940,26 +942,12 @@ if (validSessionId && socketPath) {
         if (durableTranscriptAuthoritative) scheduleDurableReconcile();
     }
 
-    // With `parentId`, the ends staged under the event just replayed. Without,
-    // those whose parent this replay passed before they were staged, unless
-    // the open turn started after them.
-    function applyRequestEnds(parentId) {
+    function applyRequestEnds() {
         let changed = false;
-        const lists = parentId === undefined
-            ? stagedRequestEnds
-            : [[parentId, stagedRequestEnds.get(parentId) ?? []]];
-        for (const [parent, ends] of lists) {
-            if (parentId === undefined && !durableSeenEventIds.has(parent)) continue;
-            for (const end of ends) {
-                if (transcriptEventIds.has(end.id)) continue;
-                if (parentId === undefined
-                        && pendingTranscriptTurn?.startedAt > normalizedTimestamp(end.timestamp)) {
-                    rememberTranscriptEvent(end);
-                    continue;
-                }
-                processTranscriptEvent(end, false);
-                changed = true;
-            }
+        for (const end of stagedRequestEnds.get(lastDurableEventId) ?? []) {
+            if (transcriptEventIds.has(end.id)) continue;
+            processTranscriptEvent(end, false);
+            changed = true;
         }
         return changed;
     }
@@ -2088,9 +2076,10 @@ if (validSessionId && socketPath) {
             // came. The transition time stays, so a late idle event is still
             // taken.
             const missedIdle = token.heartbeat && !changed
-                && processing.processing === false && foregroundTurnActive;
+                && processing.processing === false && (foregroundTurnActive || scheduledTurnActive);
             if (missedIdle) {
                 foregroundTurnActive = false;
+                scheduledTurnActive = false;
                 currentIntent = null;
             }
             runtimeActivity = {
@@ -5177,6 +5166,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        lastDurableEventId = null;
         for (const entry of pendingDurableLifecycleEvents.values()) {
             entry.applied = false;
         }
@@ -5208,6 +5198,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        lastDurableEventId = null;
         pendingDurableLifecycleEvents.clear();
         if (clearDurableAskUser()) publish();
     }
@@ -5324,6 +5315,8 @@ if (validSessionId && socketPath) {
                             try {
                                 const event = JSON.parse(text);
                                 if (event && typeof event === "object") {
+                                    changed = applyRequestEnds() || changed;
+                                    lastDurableEventId = typeof event.id === "string" ? event.id : null;
                                     recordDurableSeenEvent(event);
                                     observeDurableLifecycleIdleEvent(event);
                                     applyDurableAskUserEvent(event);
@@ -5332,7 +5325,6 @@ if (validSessionId && socketPath) {
                                         true,
                                         false
                                     ) || changed;
-                                    changed = applyRequestEnds(event.id ?? null) || changed;
                                 }
                             } catch {
                                 // The runtime may be appending the final line
@@ -5681,6 +5673,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        lastDurableEventId = null;
         pendingDurableLifecycleEvents.clear();
         stagedRequestEnds.clear();
         idleTurnSeal = null;

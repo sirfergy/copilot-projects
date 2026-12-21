@@ -3977,19 +3977,24 @@ test("in journal mode a request ends at its idle, and a stopped one keeps its st
   assert.equal(done.endedAt, idle.timestamp);
   assert.equal(realExistsSync(liveTranscriptFile(transcriptFile(runtime))), false);
 
-  // This idle arrives before its parent is journaled, and the next prompt is read in the same pass.
-  const unread = [];
-  const deliver = async (type, data) => unread[unread.push(await runtime.session.emit(type, data)) - 1];
-  const stopped = await deliver("user.message", { content: "work" });
-  await deliver("assistant.turn_start", { turnId: "1" });
-  await deliver("assistant.message", { messageId: "partial", content: "Partial." });
-  const cut = await deliver("assistant.turn_end", { turnId: "1" });
+  // This stop arrives after its parent is read, and the next prompt is journaled before the journal is read again.
+  const stopped = await emit("user.message", { content: "work" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await emit("assistant.message", { messageId: "partial", content: "Partial." });
+  const cut = await emit("assistant.turn_end", { turnId: "1" });
+  await waitFor(() => shows("Partial.")(turn(stopped.id)), "the partial answer was not read", 4_000);
   const abort = await runtime.session.emit("session.idle", { aborted: true }, { parentId: cut.id });
-  const next = await deliver("user.message", { content: "next" });
-  fs.appendFileSync(durableJournal(runtime), unread.map((event) => JSON.stringify(event) + "\n").join(""));
+  const next = await emit("user.message", { content: "next" });
   await waitFor(() => turn(next.id), "the next prompt was not read", 4_000);
   const ended = turn(stopped.id);
   assert.deepEqual([ended.endedAt, ended.isAborted, shows("Partial.")(ended)], [abort.timestamp, true, true]);
+
+  // An end that arrives once a later event is read is stale, and the newer request stays open.
+  await runtime.session.emit("session.idle", {}, { parentId: cut.id });
+  const reads = runtime.durableReadsFinished;
+  await emit("assistant.message", { messageId: "working", content: "Working." });
+  await waitFor(() => runtime.durableReadsFinished > reads, "the journal was not read again", 4_000);
+  assert.equal(turn(next.id).endedAt, null);
 });
 
 test("an autopilot request ends at its stop, not at an idle between its steps", {
@@ -4055,11 +4060,18 @@ test("a request whose end is gone ends once two heartbeats find the session idle
   concurrency: false,
 }, async (t) => {
   const runtime = await createRuntime(t, (session, fixture) => {
-    writeOpenRequest(durableJournal(fixture), "asked");
+    writeOpenRequest(durableJournal(fixture), "earlier");
     session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
   });
   pinCopilotHome(t, runtime);
-  const asked = () => transcriptTurnsOf(runtime).find((turn) => turn.id === "asked");
+  // A scheduled request whose idle never comes.
+  const events = [
+    await runtime.session.emit("user.message", { content: "nightly", source: "schedule-1" }),
+    await runtime.session.emit("assistant.turn_start", { turnId: "0" }),
+  ];
+  fs.appendFileSync(durableJournal(runtime), events.map((event) => JSON.stringify(event) + "\n").join(""));
+  runtime.session.processing = false;
+  const asked = () => transcriptTurnsOf(runtime).find((turn) => turn.id === events[0].id);
   const heartbeats = async (count) => {
     for (let beat = 0; beat < count && !asked().endedAt; beat += 1) {
       runtime.intervalCallback();
