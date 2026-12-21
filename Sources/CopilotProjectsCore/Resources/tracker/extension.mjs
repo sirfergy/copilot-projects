@@ -4677,9 +4677,9 @@ if (validSessionId && socketPath) {
             pendingTranscriptTurn.error = error;
             return;
         }
-        // Outside a request the failure is its own entry. Durable replay
-        // keeps the previous request open (its idle is never persisted), and
-        // that answer must not be marked failed.
+        // Outside a request the failure is its own entry. Durable replay can
+        // still hold the previous request open until its end is read, and that
+        // answer must not be marked failed.
         finishTranscriptTurn(false, event.timestamp);
         startTranscriptTurn(event, "automated");
         pendingTranscriptTurn.error = error;
