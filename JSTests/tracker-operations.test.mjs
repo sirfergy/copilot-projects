@@ -3989,7 +3989,7 @@ test("in journal mode a request ends at its idle, and a stopped one keeps its st
   const ended = turn(stopped.id);
   assert.deepEqual([ended.endedAt, ended.isAborted, shows("Partial.")(ended)], [abort.timestamp, true, true]);
 
-  // An end that arrives once a later event is read is stale, and the newer request stays open.
+  // An end that arrives once the next prompt is read is stale, and the newer request stays open.
   await runtime.session.emit("session.idle", {}, { parentId: cut.id });
   const reads = runtime.durableReadsFinished;
   await emit("assistant.message", { messageId: "working", content: "Working." });

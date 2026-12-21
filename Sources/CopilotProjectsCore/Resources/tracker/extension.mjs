@@ -601,7 +601,8 @@ if (validSessionId && socketPath) {
         "user_input.requested", "user_input.completed",
         "elicitation.requested", "elicitation.completed",
     ];
-    // The events that end a request. Copilot's log holds neither.
+    // Events that can end a request. Both are ephemeral: the journal never
+    // holds them, but Copilot's event buffer returns them while it still has them.
     const REQUEST_END_EVENT_TYPES = ["session.idle", "session.autopilot_stopped"];
     const MAX_QUESTION_COMPLETIONS = 4_096;
     const QUESTION_EVENT_PAGE_SIZE = 100;
