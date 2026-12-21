@@ -489,7 +489,7 @@ if (validSessionId && socketPath) {
         activityTimestamp: null,
     };
     const durableSeenEventIds = new Set();
-    // Ids of the journal events read since the last request started.
+    // Ids of the journal events read since the last root prompt or turn start.
     const requestEventIds = new Set();
     const pendingDurableLifecycleEvents = new Map();
     // Request ends seen live or read back from the CLI's event buffer, listed
@@ -928,8 +928,8 @@ if (validSessionId && socketPath) {
     }
 
     // The journal replay applies a request end while the event it names as its
-    // parent was read since the last request started. Once it reads a later
-    // request start, the end is stale.
+    // parent was read since the last root prompt or turn start. Once it reads
+    // a later one, the end is stale.
     function stageRequestEnd(event) {
         if (event?.agentId || !REQUEST_END_EVENT_TYPES.includes(event?.type)
                 || typeof event.id !== "string" || typeof event.parentId !== "string") return;
