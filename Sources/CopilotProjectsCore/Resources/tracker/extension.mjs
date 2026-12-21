@@ -489,7 +489,12 @@ if (validSessionId && socketPath) {
         activityTimestamp: null,
     };
     const durableSeenEventIds = new Set();
+    // Ids of the journal events read since the last root prompt or turn start.
+    const requestEventIds = new Set();
     const pendingDurableLifecycleEvents = new Map();
+    // Request ends seen live or read back from the CLI's event buffer, listed
+    // under the id of the event each names as its parent.
+    const stagedRequestEnds = new Map();
     let lastLiveQuestionAt = null;
     let sharedFilesOwnershipInitializedFor = null;
     let foregroundSessionActive = false;
@@ -596,6 +601,9 @@ if (validSessionId && socketPath) {
         "user_input.requested", "user_input.completed",
         "elicitation.requested", "elicitation.completed",
     ];
+    // Events that can end a request. Both are ephemeral: the journal never
+    // holds them, but Copilot's event buffer returns them while it still has them.
+    const REQUEST_END_EVENT_TYPES = ["session.idle", "session.autopilot_stopped"];
     const MAX_QUESTION_COMPLETIONS = 4_096;
     const QUESTION_EVENT_PAGE_SIZE = 100;
     const MAX_QUESTION_EVENT_PAGES = 10;
@@ -915,6 +923,35 @@ if (validSessionId && socketPath) {
                 changed = true;
             } catch {
                 transcriptEventIds.delete(id);
+            }
+        }
+        return changed;
+    }
+
+    // The journal replay applies a request end while the event it names as its
+    // parent was read since the last root prompt or turn start. Once it reads
+    // a later one, the end is stale.
+    function stageRequestEnd(event) {
+        if (event?.agentId || !REQUEST_END_EVENT_TYPES.includes(event?.type)
+                || typeof event.id !== "string" || typeof event.parentId !== "string") return;
+        const ends = stagedRequestEnds.get(event.parentId) ?? [];
+        if (ends.some((end) => end.id === event.id)) return;
+        ends.push(event);
+        stagedRequestEnds.set(event.parentId, ends);
+        if (stagedRequestEnds.size > 64) {
+            stagedRequestEnds.delete(stagedRequestEnds.keys().next().value);
+        }
+        if (durableTranscriptAuthoritative) scheduleDurableReconcile();
+    }
+
+    function applyRequestEnds() {
+        let changed = false;
+        for (const [parent, ends] of stagedRequestEnds) {
+            if (!requestEventIds.has(parent)) continue;
+            for (const end of ends) {
+                if (transcriptEventIds.has(end.id)) continue;
+                processTranscriptEvent(end, false);
+                changed = true;
             }
         }
         return changed;
@@ -3060,6 +3097,7 @@ if (validSessionId && socketPath) {
             refreshPendingMessages();
             refreshWorkflow(true);
         }
+        if (root && event.type === "session.autopilot_stopped") workflowLiveTurnId = null;
     }
 
     function isCoordinatorWorking() {
@@ -3457,7 +3495,7 @@ if (validSessionId && socketPath) {
                 const result = await session.connection.sendRequest("session.eventLog.read", {
                     sessionId: stream.sessionId,
                     ...(stream.cursor === undefined ? {} : { cursor: stream.cursor }),
-                    types: QUESTION_EVENT_TYPES,
+                    types: [...QUESTION_EVENT_TYPES, ...REQUEST_END_EVENT_TYPES],
                     agentScope: "all",
                     direction: "forward",
                     includeEphemeral: true,
@@ -3489,6 +3527,7 @@ if (validSessionId && socketPath) {
                 }
                 // Stage the whole catch-up before publishing: a later page may complete a request.
                 for (const event of result.events) {
+                    stageRequestEnd(event);
                     const requestId = event?.data?.requestId;
                     if (!QUESTION_EVENT_TYPES.includes(event?.type)
                             || typeof requestId !== "string" || !requestId || requestId.length > 200
@@ -4191,8 +4230,8 @@ if (validSessionId && socketPath) {
 
     // A transcript turn spans a whole user request: the visible user message
     // plus every agentic loop iteration (assistant.turn_start/turn_end fire
-    // many times per request) until the next visible user message or
-    // session.idle. `kind` is "foreground" (typed by a person), "scheduled"
+    // many times per request) until the next visible user message or the
+    // request ends. `kind` is "foreground" (typed by a person), "scheduled"
     // (a recurring prompt), or "automated" (assistant activity with no
     // preceding visible message).
     function startTranscriptTurn(event, kind) {
@@ -4588,7 +4627,9 @@ if (validSessionId && socketPath) {
             }
         } else if (event.type === "assistant.turn_start"
                 || (event.type === "user.message"
-                    && (classifyUserMessage(event) || isRemoteCommandMessage(event)))) {
+                    && (classifyUserMessage(event) || isRemoteCommandMessage(event)
+                        // An autopilot step goes on with its request.
+                        || event.data?.source === "autopilot"))) {
             // Only after an idle seen live is a bare turn start a new request.
             if (liveRequestOpen === false && event.type === "assistant.turn_start"
                     && typeof event.id === "string" && event.id.length > 0) {
@@ -4637,9 +4678,9 @@ if (validSessionId && socketPath) {
             pendingTranscriptTurn.error = error;
             return;
         }
-        // Outside a request the failure is its own entry. Durable replay
-        // keeps the previous request open (its idle is never persisted), and
-        // that answer must not be marked failed.
+        // Outside a request the failure is its own entry. Durable replay can
+        // still hold the previous request open until its end is read, and that
+        // answer must not be marked failed.
         finishTranscriptTurn(false, event.timestamp);
         startTranscriptTurn(event, "automated");
         pendingTranscriptTurn.error = error;
@@ -4878,7 +4919,14 @@ if (validSessionId && socketPath) {
         }
         case "session.idle":
             transcriptAssistantTurnActive = false;
-            finishTranscriptTurn(event.data.aborted === true, event.timestamp);
+            // An autopilot request ends at its session.autopilot_stopped.
+            if (event.data?.mode !== "autopilot") {
+                finishTranscriptTurn(event.data?.aborted === true, event.timestamp);
+            }
+            if (live) publishTranscript();
+            break;
+        case "session.autopilot_stopped":
+            finishTranscriptTurn(event.data?.reason === "aborted", event.timestamp);
             if (live) publishTranscript();
             break;
         case "session.error": {
@@ -4955,6 +5003,7 @@ if (validSessionId && socketPath) {
         }
         observeLiveRequestScope(event);
         observeWorkflowEvent(event);
+        stageRequestEnd(event);
         if (!transcriptInitialized) {
             queuedTranscriptEvents.push(event);
         } else {
@@ -5084,6 +5133,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        requestEventIds.clear();
         for (const entry of pendingDurableLifecycleEvents.values()) {
             entry.applied = false;
         }
@@ -5115,6 +5165,7 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        requestEventIds.clear();
         pendingDurableLifecycleEvents.clear();
         if (clearDurableAskUser()) publish();
     }
@@ -5165,7 +5216,8 @@ if (validSessionId && socketPath) {
         }
 
         if (attributes.size === durableHistoryOffset) {
-            const lifecycleChanged = applyPendingDurableLifecycleEvents();
+            const endsChanged = applyRequestEnds();
+            const lifecycleChanged = applyPendingDurableLifecycleEvents() || endsChanged;
             const questionChanged =
                 durableAskUser?.requestId !== durableAskUserScan?.requestId;
             durableAskUser = durableAskUserScan;
@@ -5230,6 +5282,12 @@ if (validSessionId && socketPath) {
                             try {
                                 const event = JSON.parse(text);
                                 if (event && typeof event === "object") {
+                                    changed = applyRequestEnds() || changed;
+                                    if (!event.agentId && (event.type === "user.message"
+                                            || event.type === "assistant.turn_start")) {
+                                        requestEventIds.clear();
+                                    }
+                                    if (typeof event.id === "string") requestEventIds.add(event.id);
                                     recordDurableSeenEvent(event);
                                     observeDurableLifecycleIdleEvent(event);
                                     applyDurableAskUserEvent(event);
@@ -5252,6 +5310,7 @@ if (validSessionId && socketPath) {
             }
             const completedBaseline = !durableBaselineComplete;
             if (stale()) return;
+            changed = applyRequestEnds() || changed;
             changed = applyPendingDurableLifecycleEvents() || changed;
             durableBaselineComplete = true;
             const questionChanged =
@@ -5585,7 +5644,9 @@ if (validSessionId && socketPath) {
         durableLifecycleIdleState.idleTimestamp = null;
         durableLifecycleIdleState.activityTimestamp = null;
         durableSeenEventIds.clear();
+        requestEventIds.clear();
         pendingDurableLifecycleEvents.clear();
+        stagedRequestEnds.clear();
     }
 
     // The current Copilot conversation id according to a root

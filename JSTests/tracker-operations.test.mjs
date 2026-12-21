@@ -3963,6 +3963,107 @@ test("without a journal a remote command's live reply is not withheld with the t
     "the remote reply's live text was not shown in a turn of its own", 4_000);
 });
 
+test("in journal mode a request ends at its idle, and a stopped one keeps its stop before the next prompt", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  const asked = await emit("user.message", { content: "say OK" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await emit("assistant.message", { messageId: "ok", content: "OK" });
+  const answered = await emit("assistant.turn_end", { turnId: "0" });
+  await waitFor(() => shows("OK")(turn(asked.id)), "the answer was not read", 4_000);
+  const idle = await runtime.session.emit("session.idle", {}, { parentId: answered.id });
+  const done = await waitFor(() => turn(asked.id)?.endedAt && turn(asked.id), "the idle did not end the request", 4_000);
+  assert.equal(done.endedAt, idle.timestamp);
+  assert.equal(realExistsSync(liveTranscriptFile(transcriptFile(runtime))), false);
+
+  // This stop arrives after its parent is read, and the next prompt is journaled before the journal is read again.
+  const stopped = await emit("user.message", { content: "work" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await emit("assistant.message", { messageId: "partial", content: "Partial." });
+  const cut = await emit("assistant.turn_end", { turnId: "1" });
+  await waitFor(() => shows("Partial.")(turn(stopped.id)), "the partial answer was not read", 4_000);
+  const abort = await runtime.session.emit("session.idle", { aborted: true }, { parentId: cut.id });
+  const next = await emit("user.message", { content: "next" });
+  await waitFor(() => turn(next.id), "the next prompt was not read", 4_000);
+  const ended = turn(stopped.id);
+  assert.deepEqual([ended.endedAt, ended.isAborted, shows("Partial.")(ended)], [abort.timestamp, true, true]);
+
+  // An end that arrives once the next prompt is read is stale, and the newer request stays open.
+  await runtime.session.emit("session.idle", {}, { parentId: cut.id });
+  const reads = runtime.durableReadsFinished;
+  await emit("assistant.message", { messageId: "working", content: "Working." });
+  await waitFor(() => runtime.durableReadsFinished > reads, "the journal was not read again", 4_000);
+  assert.equal(turn(next.id).endedAt, null);
+});
+
+test("an autopilot request ends at its stop, not at an idle between its steps", {
+  concurrency: false,
+}, async (t) => {
+  const { runtime, emit, turn, waitFor } = await journalTracker(t);
+  const asked = await emit("user.message", { content: "two steps" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  const step = await emit("assistant.turn_end", { turnId: "0" });
+  await runtime.session.emit("session.idle", { mode: "autopilot" }, { parentId: step.id });
+  await emit("user.message", { content: "continue", source: "autopilot" });
+  await emit("assistant.turn_start", { turnId: "1" });
+  await emit("assistant.message", { messageId: "done", content: "DONE" });
+  const last = await emit("assistant.turn_end", { turnId: "1" });
+  const stop = await runtime.session.emit("session.autopilot_stopped", { reason: "task_complete" }, { parentId: last.id });
+  await runtime.session.emit("session.idle", { mode: "autopilot" }, { parentId: last.id });
+  const done = await waitFor(() => turn(asked.id)?.endedAt && turn(asked.id), "the stop did not end the request", 4_000);
+  assert.deepEqual([done.endedAt, done.isAborted, shows("DONE")(done)], [stop.timestamp, false, true]);
+});
+
+test("a request that ended before its journal existed stays ended once the journal is read", {
+  concurrency: false,
+}, async (t) => {
+  const runtime = await createRuntime(t);
+  pinCopilotHome(t, runtime);
+  const events = [];
+  const emit = async (type, data) => events[events.push(await runtime.session.emit(type, data)) - 1];
+  const asked = await emit("user.message", { content: "say READY" });
+  await emit("assistant.turn_start", { turnId: "0" });
+  await emit("assistant.message", { messageId: "ready", content: "READY" });
+  const answered = await emit("assistant.turn_end", { turnId: "0" });
+  const idle = await runtime.session.emit("session.idle", {}, { parentId: answered.id });
+  const ended = () => transcriptTurnsOf(runtime).find((turn) => turn.id === asked.id)?.endedAt;
+  await waitFor(ended, "the live idle did not end the request");
+  realMkdirSync(join(durableJournal(runtime), ".."), { recursive: true });
+  realWriteFileSync(durableJournal(runtime), events.map((event) => JSON.stringify(event) + "\n").join(""));
+  runtime.intervalCallback();
+  await waitFor(() => runtime.durableReadsFinished > 0, "the journal was not read", 4_000);
+  assert.equal(ended(), idle.timestamp);
+});
+
+test("a tracker started after its request ended takes the end from Copilot's event buffer", {
+  concurrency: false,
+}, async (t) => {
+  const at = (seconds) => new Date(Date.UTC(2026, 11, 20, 21, 47, seconds)).toISOString();
+  const idle = { id: "idle", type: "session.idle", timestamp: at(4), parentId: "answered", ephemeral: true, data: {} };
+  const runtime = await createRuntime(t, (session, fixture) => {
+    realMkdirSync(join(durableJournal(fixture), ".."), { recursive: true });
+    realWriteFileSync(durableJournal(fixture), [
+      { id: "asked", type: "user.message", timestamp: at(0), data: { content: "say DIRECT-OK" } },
+      { id: "answer", type: "assistant.message", timestamp: at(2), data: { messageId: "a", content: "DIRECT-OK" } },
+      { id: "answered", type: "assistant.turn_end", timestamp: at(3), data: { turnId: "0" } },
+      // A record after the end's parent that starts no request.
+      { id: "model", type: "session.model_change", timestamp: at(5), data: { newModel: "gpt-5.6-sol" } },
+    ].map((event) => JSON.stringify(event) + "\n").join(""));
+    session.questionEvents.push(idle);
+    // The journal is read to its end before Copilot's buffer is.
+    const read = session.questionEventHandler;
+    session.questionEventHandler = async (params) => {
+      await waitFor(() => fixture.durableReadsFinished > 0, "the journal was not read", 4_000);
+      return read(params);
+    };
+  });
+  pinCopilotHome(t, runtime);
+  const done = await waitFor(() => transcriptTurnsOf(runtime).find((turn) => turn.id === "asked" && turn.endedAt),
+    "the buffered idle did not end the request", 4_000);
+  assert.equal(done.endedAt, idle.timestamp);
+});
+
 test("background agents keep a failure quiet until the request ends", {
   concurrency: false,
 }, async (t) => {
@@ -4523,7 +4624,8 @@ test("cursor reads recover text, boolean, choice, and multiselect when live noti
   assert.equal(runtime.session.elicitationCalls.length, 6);
   assert.ok(runtime.session.questionEventCalls.every((call) =>
     call.sessionId === runtime.copilotSessionId && call.includeEphemeral === true
-      && call.types.length === 4 && call.agentScope === "all"
+      && call.types.join() === ["user_input.requested", "user_input.completed", "elicitation.requested",
+        "elicitation.completed", "session.idle", "session.autopilot_stopped"].join() && call.agentScope === "all"
   ));
 });
 
