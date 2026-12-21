@@ -928,7 +928,7 @@ if (validSessionId && socketPath) {
 
     // The journal replay applies a request end while the last event it has read
     // is the one the end names as its parent. Once it reads a later event, the
-    // end is stale, and the heartbeats end the turn instead.
+    // end is stale.
     function stageRequestEnd(event) {
         if (event?.agentId || !REQUEST_END_EVENT_TYPES.includes(event?.type)
                 || typeof event.id !== "string" || typeof event.parentId !== "string") return;
@@ -2275,6 +2275,7 @@ if (validSessionId && socketPath) {
             idle = activity?.hasActiveWork === false && activeOperationKeys.size === 0
                 && nativeSendRevision === sendRevision && runtimeActivityRevision === revision
                 && operationContextCurrent(context) && sessionIsIdle()
+                && transcriptInitialized && (!durableTranscriptAuthoritative || durableBaselineComplete)
                 && pendingTranscriptTurn?.id === turnId;
         } catch {}
         const armed = idleTurnSeal;
@@ -2284,8 +2285,11 @@ if (validSessionId && socketPath) {
             idleTurnSeal = { turnId, revision, at: new Date().toISOString() };
         } else {
             idleTurnSeal = null;
-            finishTranscriptTurn(false, armed.at);
-            publishTranscript();
+            // The idle that never came, through the handlers a live idle goes through.
+            const missed = { type: "session.idle", id: `missed-idle-${turnId}`, timestamp: armed.at, data: {} };
+            observeLiveRequestScope(missed);
+            observeWorkflowEvent(missed);
+            processTranscriptEvent(missed, true);
         }
     }
 
@@ -3131,6 +3135,7 @@ if (validSessionId && socketPath) {
             refreshPendingMessages();
             refreshWorkflow(true);
         }
+        if (root && event.type === "session.autopilot_stopped") workflowLiveTurnId = null;
     }
 
     function isCoordinatorWorking() {

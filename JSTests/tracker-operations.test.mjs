@@ -4064,27 +4064,36 @@ test("a request whose end is gone ends once two heartbeats find the session idle
     session.activityHandler = async () => ({ abortable: false, hasActiveWork: true });
   });
   pinCopilotHome(t, runtime);
-  // A scheduled request whose idle never comes.
+  // A scheduled request that fails and whose idle never comes.
   const events = [
     await runtime.session.emit("user.message", { content: "nightly", source: "schedule-1" }),
     await runtime.session.emit("assistant.turn_start", { turnId: "0" }),
+    await runtime.session.emit("session.error", queryFailure),
   ];
   fs.appendFileSync(durableJournal(runtime), events.map((event) => JSON.stringify(event) + "\n").join(""));
   runtime.session.processing = false;
   const asked = () => transcriptTurnsOf(runtime).find((turn) => turn.id === events[0].id);
-  const heartbeats = async (count) => {
-    for (let beat = 0; beat < count && !asked().endedAt; beat += 1) {
-      runtime.intervalCallback();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  };
   await waitFor(asked, "the request was not read", 4_000);
-  await heartbeats(3);
+  for (let beat = 0; beat < 3; beat += 1) {
+    runtime.intervalCallback();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   assert.equal(asked().endedAt, null, "a session with work in flight was ended");
   runtime.session.activityHandler = async () => ({ abortable: false, hasActiveWork: false });
+  // Each heartbeat that finds the session idle reads Copilot's activity once.
+  const heartbeat = async () => {
+    const reads = activityReads(runtime).length;
+    runtime.intervalCallback();
+    await waitFor(() => activityReads(runtime).length > reads, "a heartbeat did not read Copilot's activity");
+  };
   const idleFrom = new Date().toISOString();
-  await heartbeats(10);
-  assert.ok(asked().endedAt >= idleFrom, `ended at ${asked().endedAt}, before ${idleFrom}`);
+  await heartbeat();
+  assert.equal(asked().endedAt, null, "one idle reading ended the request");
+  const secondFrom = new Date().toISOString();
+  await heartbeat();
+  const ended = await waitFor(() => asked().endedAt, "two idle readings did not end the request");
+  assert.ok(idleFrom <= ended && ended < secondFrom, `ended at ${ended}, not between ${idleFrom} and ${secondFrom}`);
+  await waitFor(() => readSnapshot(runtime).lastTurnError, "the request's failure was not published");
 });
 
 test("background agents keep a failure quiet until the request ends", {
