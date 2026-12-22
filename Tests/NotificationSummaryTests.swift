@@ -335,6 +335,23 @@ final class NotificationSummaryTests: XCTestCase {
         XCTAssertFalse(model.projects[0].sessions[0].turnCompleted)
     }
 
+    /// A completion that falls due while its session is muted posts nothing once the session is unmuted.
+    @MainActor
+    func testACompletionDueWhileMutedPostsNothingWhenUnmuted() async throws {
+        let session = Session(title: "Muted when done", cwd: "/tmp")
+        let capturedSnapshot = snapshot([turn()])
+        let model = try model(session: session, loader: { _ in capturedSnapshot })
+        let spy = NotificationSpy()
+        let posted = expectation(description: "no alert after unmuting")
+        posted.isInverted = true
+        spy.onPost = { posted.fulfill() }
+        model.attach(notifications: spy)
+        model.setSessionMuted(session.id, true)
+        try complete(model, session: session)
+        model.setSessionMuted(session.id, false)
+        await fulfillment(of: [posted], timeout: 1)
+    }
+
     @MainActor
     func testClosingSessionDuringReadPreservesClaimedGenericAlert() async throws {
         let session = Session(title: "Closed task", cwd: "/tmp")

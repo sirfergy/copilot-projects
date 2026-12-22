@@ -589,6 +589,67 @@ final class TrackerOnlyStatusTests: XCTestCase {
         XCTAssertNil(try saved(), "a project that is not quiet keeps its saved shape")
     }
 
+    /// Mute holds every alert of the project's sessions, questions and failures included, and leaves their marks.
+    func testAMutedProjectPostsNoAlertAndKeepsItsMarks() throws {
+        let tab = try makeTab()
+        let project = tab.model.projects[0].id
+        tab.model.setProjectMuted(project, true)
+        try tab.publish(.tracker(processing: true, question: "Deploy?", at: tab.now))
+        XCTAssertEqual(tab.label, "Waiting for input")
+        XCTAssertTrue(tab.session.hasUnread)
+        try tab.publish(.tracker(processing: true, at: tab.now))
+        var failed = AgentActivitySnapshot.tracker(processing: false, idleGeneration: 2, at: tab.now)
+        failed.lastTurnError = TrackedTurnError(message: "The request failed.")
+        try tab.publish(failed)
+        tab.completeIfReady()
+        XCTAssertEqual(tab.label, "Request failed")
+        tab.model.setAsk("Merge now?", sessionId: tab.sid)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+        XCTAssertTrue(tab.session.hasUnread)
+
+        tab.model.setProjectMuted(project, false)
+        tab.model.setAsk("Merge after the release?", sessionId: tab.sid)
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Asks you"])
+    }
+
+    /// `notify` naming a muted project that has no session posts nothing.
+    func testNotifyForAMutedProjectWithNoSessionPostsNothing() throws {
+        let tab = try makeTab()
+        let empty = Project(name: "empty", cwd: root.path)
+        tab.model.projects.append(empty)
+        tab.model.setProjectMuted(empty.id, true)
+        var request = ControlRequest(command: "notify")
+        request.projectId = empty.id
+        request.title = "Deploy done"
+        XCTAssertTrue(tab.model.handle(request).ok)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+
+        tab.model.setProjectMuted(empty.id, false)
+        XCTAssertTrue(tab.model.handle(request).ok)
+        XCTAssertEqual(tab.alerts.events.map(\.title), ["Deploy done"])
+    }
+
+    func testAProjectsAndASessionsMuteAreSavedOnlyWhileSet() throws {
+        let tab = try makeTab()
+        let file = root.appendingPathComponent("state.json")
+        func saved() throws -> [Bool?] {
+            let state = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+            let project = try XCTUnwrap(state?["projects"] as? [[String: Any]])[0]
+            return [project["muted"] as? Bool, try XCTUnwrap(project["sessions"] as? [[String: Any]])[0]["muted"] as? Bool]
+        }
+        tab.model.setProjectMuted(tab.model.projects[0].id, true)
+        tab.model.setSessionMuted(tab.sid, true)
+        XCTAssertEqual(try saved(), [true, true])
+        guard case .loaded(let reloaded) = StateRepository(path: file).load() else {
+            return XCTFail("expected the saved state")
+        }
+        XCTAssertEqual([reloaded.projects[0].muted, reloaded.projects[0].sessions[0].muted], [true, true])
+
+        tab.model.setProjectMuted(tab.model.projects[0].id, false)
+        tab.model.setSessionMuted(tab.sid, false)
+        XCTAssertEqual(try saved(), [nil, nil], "unmuted, both keep their saved shape")
+    }
+
     /// The idle the app compares against is the one before the request it is timing.
     func testAQueuedMessageAfterAnAbortedRequestStillAlerts() async throws {
         let tab = try makeTab()

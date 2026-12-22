@@ -114,15 +114,15 @@ extension AppModel {
             dismissAnsweredQuestionNotifications(sessionId: sid, now: now)
             let alertStands = questionNotifications[sid] != nil
             // With no reading of the parent, the forms it had that are still open stay with it. So they do
-            // while a question alert of the session stands: the user is asked already. The parent can still
-            // take a form then.
+            // while a question alert of the session stands: that question is the user's already. The parent
+            // can still take a form then.
             let judged = askParentToAnswer(snapshot, projectIndex: pi, sessionId: sid, live: live, now: now)
             let open = hadForms.intersection((snapshot.trackedElicitations ?? []).map(\.requestId))
             session.parentHeldForms = (judged ?? []).union(judged == nil || alertStands ? open : [])
             // A form that the parent had and has no longer, and that is still open.
             givenUp = !open.isSubset(of: session.parentHeldForms)
-            // What a parent is not told of is the user's, and so is a wait with an alert of a question up. A
-            // wait that lists no form the parent has is not the parent's either, such as one on a budget decision.
+            // What a parent is not told of is the user's, and so is a wait while a question alert's record stands.
+            // A wait that lists no form the parent has is not the parent's either, such as one on a budget decision.
             parentHasAll = !alertStands && !session.parentHeldForms.isEmpty
                 && snapshot.asksOnly(session.parentHeldForms)
             // A permission request is the user's.
@@ -610,7 +610,7 @@ extension AppModel {
         body: String?,
         reply: RemoteNotificationReply? = nil,
         completionSummaryContext: CompletionSummaryContext? = nil
-    ) -> UUID {
+    ) -> UUID? {
         var subtitle: String?
         var isTargetVisible = false
         if let loc = locateIndex(sessionId) {
@@ -637,6 +637,7 @@ extension AppModel {
                 : reply
         )
         updateDockBadge()
+        guard !notificationsMuted(projectId: projectId, sessionId: sessionId) else { return nil }
         guard let context = completionSummaryContext else {
             notifications?.post(event)
             return event.id
@@ -675,6 +676,13 @@ extension AppModel {
             ))
         }
         return event.id
+    }
+
+    /// The session or that session's project is muted or, with no such session, the project named.
+    func notificationsMuted(projectId: String?, sessionId: String?) -> Bool {
+        sessionId.flatMap { locateIndex($0) }
+            .map { projects[$0.p].muted || projects[$0.p].sessions[$0.s].muted }
+            ?? projectId.flatMap { projectIndex($0) }.map { projects[$0].muted } ?? false
     }
 
     /// Read from disk at post time: the cached snapshot can lag the turn that
