@@ -163,8 +163,8 @@ final class AppModel: ObservableObject {
                 self.postNotification(
                     projectId: target.projectId, sessionId: target.sessionId,
                     title: title, body: body)
-            } else {
-                self.postUnlessMuted(NotificationEvent(
+            } else if !self.notificationsMuted(projectId: request.projectId, sessionId: request.sessionId) {
+                self.notifications?.post(NotificationEvent(
                     kind: nil,
                     title: title, subtitle: nil, body: body,
                     projectId: request.projectId, sessionId: request.sessionId

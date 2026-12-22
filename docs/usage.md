@@ -737,14 +737,14 @@ permission prompts and failed requests included. Its rows keep their dots, unrea
 waiting state, and the Dock count and the iOS badge still count them, though a finished turn in a
 project set to alert only for questions and failures still leaves no unread mark. A filled slashed
 bell marks a muted project's row, in place of the quiet bell, and a muted session's row beside its
-name. Nothing that falls due while muted posts later, and muting withdraws no banner already
-posted. Approvals the remote gateway asks of you, such as a message an outside agent sent a
-session or an SSH key's use, still alert. The setting is saved with the project or the session,
-and a reopened session keeps it. A question that the session's parent session has, to answer it,
-posts no banner while the parent has it. It posts one once the parent no longer does, also within
-the same wait: at once, or, when the session has posted a banner of another question that is
-still open, or would have but for mute, once the app can tell that other question is answered; see
-[the README](../README.md#command-line-access).
+name. Mute is read when an alert falls due: nothing that falls due while muted posts later, and
+what fell due before is neither stopped nor withdrawn. Approvals the remote gateway asks of you,
+such as a message an outside agent sent a session or an SSH key's use, still alert. The setting is
+saved with the project or the session. A question that the session's parent session has, to
+answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
+also within the same wait: at once, or, when the session has posted a banner of another question
+that is still open, or would have but for mute, once the app can tell that other question is
+answered; see [the README](../README.md#command-line-access).
 A turn is complete when the tracker ends it, so one that starts and ends between two reads
 of the snapshot (under half a second) posts nothing. The app
 holds both the banner and the Finished/blue-dot indicator while background agents remain active,

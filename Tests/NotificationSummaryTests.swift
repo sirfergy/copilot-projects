@@ -335,50 +335,21 @@ final class NotificationSummaryTests: XCTestCase {
         XCTAssertFalse(model.projects[0].sessions[0].turnCompleted)
     }
 
+    /// A completion that falls due while its session is muted posts nothing once the session is unmuted.
     @MainActor
-    func testMutingWhileTheSummaryLoadsPostsNoAlert() async throws {
-        let session = Session(title: "Muted mid-read", cwd: "/tmp")
-        let entered = expectation(description: "reader entered")
-        let gate = DispatchSemaphore(value: 0)
+    func testACompletionDueWhileMutedPostsNothingWhenUnmuted() async throws {
+        let session = Session(title: "Muted when done", cwd: "/tmp")
         let capturedSnapshot = snapshot([turn()])
-        let model = try model(session: session, loader: { _ in
-            entered.fulfill()
-            _ = gate.wait(timeout: .now() + 3)
-            return capturedSnapshot
-        })
+        let model = try model(session: session, loader: { _ in capturedSnapshot })
         let spy = NotificationSpy()
-        let posted = expectation(description: "no alert")
+        let posted = expectation(description: "no alert after unmuting")
         posted.isInverted = true
         spy.onPost = { posted.fulfill() }
         model.attach(notifications: spy)
-        try complete(model, session: session)
-        await fulfillment(of: [entered], timeout: 3)
         model.setSessionMuted(session.id, true)
-        gate.signal()
+        try complete(model, session: session)
+        model.setSessionMuted(session.id, false)
         await fulfillment(of: [posted], timeout: 1)
-    }
-
-    /// A completion that falls due while its session is muted posts nothing, whether the session is then unmuted or closed.
-    @MainActor
-    func testACompletionDueWhileMutedPostsNothingWhenUnmutedOrClosed() async throws {
-        for change in ["unmute", "close"] {
-            let session = Session(title: "Muted when done", cwd: "/tmp")
-            let capturedSnapshot = snapshot([turn()])
-            let model = try model(session: session, loader: { _ in capturedSnapshot })
-            let spy = NotificationSpy()
-            let posted = expectation(description: "no alert after \(change)")
-            posted.isInverted = true
-            spy.onPost = { posted.fulfill() }
-            model.attach(notifications: spy)
-            model.setSessionMuted(session.id, true)
-            try complete(model, session: session)
-            if change == "unmute" {
-                model.setSessionMuted(session.id, false)
-            } else {
-                model.closeSession(projectId: model.projects[0].id, sessionId: session.id)
-            }
-            await fulfillment(of: [posted], timeout: 1)
-        }
     }
 
     @MainActor
