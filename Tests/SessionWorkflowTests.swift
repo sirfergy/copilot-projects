@@ -1012,15 +1012,15 @@ final class SessionWorkflowTests: XCTestCase {
     }
 
     func testDesktopModelPickerSearchKeepsMatchingModelsInTheirSections() {
-        let opus = RemoteAvailableModel(id: "claude-opus-5.5", name: "Claude Opus 5.5", category: "powerful")
+        let opus = RemoteAvailableModel(id: "claude-opus-4.5", name: "Claude Opus 4.5", category: "powerful")
         let sol = RemoteAvailableModel(id: "gpt-5.6-sol", name: "GPT-5.6 Sol", category: "powerful")
         let haiku = RemoteAvailableModel(id: "claude-haiku-4.5", name: "Claude Haiku 4.5", category: "lightweight")
-        let byok = RemoteAvailableModel(id: "byok", name: "BYOK")
-        let models = [opus, sol, haiku, byok]
+        let gateway = RemoteAvailableModel(id: "byok", name: "Gateway")
+        let models = [opus, sol, haiku, gateway]
 
-        // By name or id, ignoring case; a section with no match is dropped.
+        // Each word by name or id, ignoring case; a section with no match is dropped.
         XCTAssertEqual(
-            DesktopModelPicker.sections(for: models, matching: "CLAUDE"),
+            DesktopModelPicker.sections(for: models, matching: "CLAUDE 4.5"),
             [
                 DesktopModelSection(id: "powerful", title: "Powerful", models: [opus]),
                 DesktopModelSection(id: "lightweight", title: "Lightweight", models: [haiku]),
@@ -1030,10 +1030,10 @@ final class SessionWorkflowTests: XCTestCase {
             DesktopModelPicker.sections(for: models, matching: "gpt-5.6-s"),
             [DesktopModelSection(id: "powerful", title: "Powerful", models: [sol])]
         )
-        // A match alone in Other keeps its title.
+        // By name alone; a match alone in Other keeps its title.
         XCTAssertEqual(
-            DesktopModelPicker.sections(for: models, matching: "byok"),
-            [DesktopModelSection(id: "other", title: "Other", models: [byok])]
+            DesktopModelPicker.sections(for: models, matching: "gateway"),
+            [DesktopModelSection(id: "other", title: "Other", models: [gateway])]
         )
         XCTAssertEqual(DesktopModelPicker.sections(for: models, matching: "  "), DesktopModelPicker.sections(for: models))
         XCTAssertTrue(DesktopModelPicker.sections(for: models, matching: "zzz").isEmpty)
