@@ -1802,7 +1802,8 @@ extension AppModel {
         accepting validId: (String) -> Bool = { _ in true },
         where matches: (Session) -> Bool
     ) -> [RemoteAvailableModel] {
-        for session in projects.flatMap(\.sessions) where matches(session) {
+        for session in projects.flatMap(\.sessions)
+        where session.agentActivity?.availableModels?.isEmpty == false && matches(session) {
             let models = sessionAvailableModels(sessionId: session.id).filter { $0.disabled != true && validId($0.id) }
             if !models.isEmpty { return models }
         }

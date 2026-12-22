@@ -1173,7 +1173,7 @@ final class AppModel: ObservableObject {
                 ?? ((recordedCopilot?.isEmpty == false) ? recordedCopilot : nil),
             launchCopilotExecutable: copilotExecutable,
             launchCopilotInitialPrompt: launchCopilotInitialPrompt,
-            // A project's default names the model alone: the effort is the host's own setting.
+            // A project's default names the model alone; no effort flag is passed.
             launchCopilotModel: launchCopilotModel ?? (copilotExecutable == nil ? nil
                 : project.defaultModelId.map { RemoteModelSelection(modelId: $0) } ?? savedCopilotModel()),
             launchCopilotAutopilot: launchCopilotAutopilot,

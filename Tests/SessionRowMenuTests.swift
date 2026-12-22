@@ -41,18 +41,7 @@ final class SessionRowMenuTests: XCTestCase {
         func rightClickTheFirstRow(offering title: String = "End Session", updating: Bool = true) throws -> NSMenu {
             model.objectWillChange.send()
             if updating { host.layoutSubtreeIfNeeded() }
-            for y in stride(from: host.bounds.maxY, to: 0, by: -4) {
-                let point = NSPoint(x: host.bounds.midX, y: y)
-                let click = try XCTUnwrap(NSEvent.mouseEvent(
-                    with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-                var view = host.hitTest(point)
-                while let candidate = view {
-                    if let menu = candidate.menu(for: click), menu.item(withTitle: title) != nil { return menu }
-                    view = candidate.superview
-                }
-            }
-            return try XCTUnwrap(nil as NSMenu?, "no row gave a menu")
+            return try menuOfTheFirstRow(in: host, window: window, offering: title)
         }
         func parents(in menu: NSMenu) -> [String]? {
             menu.items.first { $0.title == "Group Under Parent" }?.submenu?.items.map(\.title)
@@ -152,9 +141,10 @@ final class SessionRowMenuTests: XCTestCase {
         XCTAssertFalse(model.isParentSessionExpanded(sessions[1].id))
     }
 
-    /// A project's Default Model lists what another project's session reports after the menu was first built.
+    /// A project's Default Model lists what another project's session reports after the menu was first built,
+    /// and choosing a model sets the project's default and Copilot Settings clears it.
     @MainActor
-    func testProjectDefaultModelMenuListsModelsReportedLater() throws {
+    func testProjectDefaultModelMenuListsLaterModelsAndSetsAndClearsTheDefault() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -177,25 +167,40 @@ final class SessionRowMenuTests: XCTestCase {
         func rightClickTheFirstProject() throws -> NSMenu {
             model.objectWillChange.send()
             host.layoutSubtreeIfNeeded()
-            for y in stride(from: host.bounds.maxY, to: 0, by: -4) {
-                let point = NSPoint(x: host.bounds.midX, y: y)
-                let click = try XCTUnwrap(NSEvent.mouseEvent(
-                    with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-                var view = host.hitTest(point)
-                while let candidate = view {
-                    if let menu = candidate.menu(for: click), menu.item(withTitle: "Default Model") != nil { return menu }
-                    view = candidate.superview
-                }
-            }
-            return try XCTUnwrap(nil as NSMenu?, "no project gave a menu")
+            return try menuOfTheFirstRow(in: host, window: window, offering: "Default Model")
         }
         func models(in menu: NSMenu) -> [String]? { menu.item(withTitle: "Default Model")?.submenu?.items.map(\.title) }
+        func choose(_ title: String, in menu: NSMenu) throws {
+            let submenu = try XCTUnwrap(menu.item(withTitle: "Default Model")?.submenu)
+            submenu.performActionForItem(at: submenu.indexOfItem(withTitle: title))
+        }
 
         XCTAssertEqual(models(in: try rightClickTheFirstProject()), ["Copilot Settings", "No models listed yet"])
         var listing = AgentActivitySnapshot.tracker(processing: nil)
         listing.availableModels = [TrackedAvailableModel(id: "fast", name: "Fast")]
         model.projects[1].sessions[0].agentActivity = listing
-        XCTAssertEqual(models(in: try rightClickTheFirstProject()), ["Copilot Settings", "", "Fast"])
+        let listed = try rightClickTheFirstProject()
+        XCTAssertEqual(models(in: listed), ["Copilot Settings", "", "Fast"])
+        try choose("Fast", in: listed)
+        XCTAssertEqual(model.projects[0].defaultModelId, "fast")
+        try choose("Copilot Settings", in: try rightClickTheFirstProject())
+        XCTAssertNil(model.projects[0].defaultModelId)
     }
+}
+
+/// The menu AppKit gets for a right-click on the topmost row under the middle of `host` that offers `title`.
+@MainActor
+private func menuOfTheFirstRow(in host: NSView, window: NSWindow, offering title: String) throws -> NSMenu {
+    for y in stride(from: host.bounds.maxY, to: 0, by: -4) {
+        let point = NSPoint(x: host.bounds.midX, y: y)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        var view = host.hitTest(point)
+        while let candidate = view {
+            if let menu = candidate.menu(for: click), menu.item(withTitle: title) != nil { return menu }
+            view = candidate.superview
+        }
+    }
+    return try XCTUnwrap(nil as NSMenu?, "no row gave a menu")
 }
