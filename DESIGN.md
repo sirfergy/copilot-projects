@@ -228,7 +228,8 @@ Waiting for input, Request failed, Asks you, Finished, or Idle states. A session
 waits on a question shows the question's age ("45m", "3h") at the trailing end of its
 name's line, in caption secondary ink; the name gives it the room, so the row is no
 wider, and its question card says "Asked 3h ago" in caption2 on the trailing side of its header, before the
-"Subagent question" mark when it has one. The row's marks sit on one line and its host
+"Subagent question" mark when it has one. A muted session has a caption `bell.slash.fill` in
+secondary ink beside its name, with "Notifications muted" as its tooltip. The row's marks sit on one line and its host
 and pull request pills on another; a mark or pill that does not fit beside the ones before it
 starts another line 5pt below, so the row grows taller instead of wider; a pill of fixed width that is
 alone wider than its line is not narrowed. A failed latest
@@ -251,7 +252,8 @@ priority order. Sessions whose latest request failed count behind the session
 row's red exclamation. Tooltips and accessibility labels retain all active counts;
 project names have full-name tooltips. A project that alerts only for questions
 and failures has a caption `bell.slash` beside its session count, with those
-words as its tooltip and accessibility label. Names, counts, and idle labels inherit
+words as its tooltip and accessibility label. A muted one has `bell.slash.fill` there instead,
+with "Notifications muted" as its tooltip and accessibility label. Names, counts, and idle labels inherit
 List ink, with no custom selected-row foreground switch. Cross-project session
 drop requires Projects to be shown. New Project remains a borderless native
 button; session creation stays in the Sessions header's trailing split control.

@@ -39,7 +39,10 @@ final class QuietProjectRowTests: XCTestCase {
         XCTAssertTrue(row(mutedSession).accessibilityStatus.contains("Notifications muted"))
         XCTAssertEqual(height(ProjectRow(project: muted)), height(ProjectRow(project: quiet)))
         XCTAssertEqual(height(row(mutedSession)), height(row(plain)))
-        XCTAssertNotEqual(try drawn(ProjectRow(project: muted)), try drawn(ProjectRow(project: quiet)), "muted wins over quiet")
+        var mutedOnly = muted
+        mutedOnly.quiet = false
+        XCTAssertEqual(try drawn(ProjectRow(project: muted)), try drawn(ProjectRow(project: mutedOnly)), "muted wins over quiet")
+        XCTAssertNotEqual(try drawn(ProjectRow(project: muted)), try drawn(ProjectRow(project: quiet)), "the mark is drawn")
         XCTAssertNotEqual(try drawn(row(mutedSession)), try drawn(row(plain)), "the mark is drawn")
     }
 }

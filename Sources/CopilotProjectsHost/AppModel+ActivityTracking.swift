@@ -676,7 +676,7 @@ extension AppModel {
         return event.id
     }
 
-    /// The host sends every alert through here, unless it is muted when it is sent. The posted alert's id, or nil.
+    /// Posts the event unless its session or project is muted; nil when muted.
     @discardableResult
     func postUnlessMuted(_ event: NotificationEvent) -> UUID? {
         guard !notificationsMuted(event) else { return nil }
