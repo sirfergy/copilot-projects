@@ -1027,7 +1027,7 @@ final class SessionWorkflowTests: XCTestCase {
             ]
         )
         XCTAssertEqual(
-            DesktopModelPicker.sections(for: models, matching: "gpt-5.6-s"),
+            DesktopModelPicker.sections(for: models, matching: "GPT-5.6-S"),
             [DesktopModelSection(id: "powerful", title: "Powerful", models: [sol])]
         )
         // One word by name, the other by id; a match alone in Other keeps its title.

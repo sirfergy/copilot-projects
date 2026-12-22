@@ -54,8 +54,8 @@ enum DesktopModelPicker {
         }
     }
 
-    /// The sections keeping only the models whose name or id contains each word of `query`,
-    /// ignoring case, and dropping any left empty. All of them when `query` has no words.
+    /// The sections keeping only the models that have each word of `query` in either the name or
+    /// the id, ignoring case, and dropping any left empty. All of them when `query` has no words.
     static func sections(for models: [RemoteAvailableModel], matching query: String) -> [DesktopModelSection] {
         let words = query.split(whereSeparator: \.isWhitespace)
         return sections(for: models).compactMap { section in
