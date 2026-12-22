@@ -1011,6 +1011,34 @@ final class SessionWorkflowTests: XCTestCase {
         XCTAssertFalse(DesktopModelPicker.isCurrent(pow2, current: RemoteModelInfo(name: "opus")))
     }
 
+    func testDesktopModelPickerSearchKeepsMatchingModelsInTheirSections() {
+        let opus = RemoteAvailableModel(id: "claude-opus-5.5", name: "Claude Opus 5.5", category: "powerful")
+        let sol = RemoteAvailableModel(id: "gpt-5.6-sol", name: "GPT-5.6 Sol", category: "powerful")
+        let haiku = RemoteAvailableModel(id: "claude-haiku-4.5", name: "Claude Haiku 4.5", category: "lightweight")
+        let byok = RemoteAvailableModel(id: "byok", name: "BYOK")
+        let models = [opus, sol, haiku, byok]
+
+        // By name or id, ignoring case; a section with no match is dropped.
+        XCTAssertEqual(
+            DesktopModelPicker.sections(for: models, matching: "CLAUDE"),
+            [
+                DesktopModelSection(id: "powerful", title: "Powerful", models: [opus]),
+                DesktopModelSection(id: "lightweight", title: "Lightweight", models: [haiku]),
+            ]
+        )
+        XCTAssertEqual(
+            DesktopModelPicker.sections(for: models, matching: "gpt-5.6-s"),
+            [DesktopModelSection(id: "powerful", title: "Powerful", models: [sol])]
+        )
+        // A match alone in Other keeps its title.
+        XCTAssertEqual(
+            DesktopModelPicker.sections(for: models, matching: "byok"),
+            [DesktopModelSection(id: "other", title: "Other", models: [byok])]
+        )
+        XCTAssertEqual(DesktopModelPicker.sections(for: models, matching: "  "), DesktopModelPicker.sections(for: models))
+        XCTAssertTrue(DesktopModelPicker.sections(for: models, matching: "zzz").isEmpty)
+    }
+
     @MainActor
     func testPerformLocalModelSwitchHandlesAppliedRejectedAndInvalidSelections() async throws {
         _ = NSApplication.shared

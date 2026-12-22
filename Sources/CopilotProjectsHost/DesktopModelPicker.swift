@@ -54,6 +54,20 @@ enum DesktopModelPicker {
         }
     }
 
+    /// The sections keeping only the models whose name or id contains `query`, ignoring case,
+    /// and dropping any left empty. All of them while `query` is blank.
+    static func sections(for models: [RemoteAvailableModel], matching query: String) -> [DesktopModelSection] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return sections(for: models) }
+        return sections(for: models).compactMap { section in
+            let matches = section.models.filter {
+                $0.name.range(of: query, options: .caseInsensitive) != nil
+                    || $0.id.range(of: query, options: .caseInsensitive) != nil
+            }
+            return matches.isEmpty ? nil : DesktopModelSection(id: section.id, title: section.title, models: matches)
+        }
+    }
+
     static func isCurrent(_ model: RemoteAvailableModel, current: RemoteModelInfo?) -> Bool {
         guard let name = current?.name, !name.isEmpty else { return false }
         return name == model.id || name == model.name
@@ -227,6 +241,8 @@ struct DesktopModelPickerView: View {
     @State private var longContext = false
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var canSwitch: Bool {
         DesktopModelPicker.canSwitch(
@@ -251,6 +267,8 @@ struct DesktopModelPickerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.callout)
+        .defaultFocus($searchFocused, true)
+        .onAppear { searchFocused = true }
     }
 
     @ViewBuilder
@@ -267,6 +285,17 @@ struct DesktopModelPickerView: View {
                 .font(.headline)
             Spacer()
         }
+
+        TextField("Search models", text: $query)
+            .textFieldStyle(.roundedBorder)
+            .focused($searchFocused)
+            // Like Find Session, Escape clears a search before it closes.
+            .onKeyPress(.escape) {
+                guard !query.isEmpty else { return .ignored }
+                query = ""
+                return .handled
+            }
+            .accessibilityIdentifier("model-picker-search")
 
         if let current = currentModel, !current.name.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
@@ -298,7 +327,13 @@ struct DesktopModelPickerView: View {
                 .accessibilityIdentifier("model-picker-error")
         }
 
-        ForEach(DesktopModelPicker.sections(for: availableModels)) { section in
+        let sections = DesktopModelPicker.sections(for: availableModels, matching: query)
+        if sections.isEmpty && !availableModels.isEmpty {
+            Text("No matching models")
+                .font(.caption)
+                .foregroundStyle(StudioStyle.secondaryText)
+        }
+        ForEach(sections) { section in
             VStack(alignment: .leading, spacing: 4) {
                 if !section.title.isEmpty {
                     Text(section.title)
