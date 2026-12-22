@@ -1030,13 +1030,13 @@ final class SessionWorkflowTests: XCTestCase {
             DesktopModelPicker.sections(for: models, matching: "gpt-5.6-s"),
             [DesktopModelSection(id: "powerful", title: "Powerful", models: [sol])]
         )
-        // By name alone; a match alone in Other keeps its title.
+        // One word by name, the other by id; a match alone in Other keeps its title.
         XCTAssertEqual(
-            DesktopModelPicker.sections(for: models, matching: "gateway"),
+            DesktopModelPicker.sections(for: models, matching: "gateway byok"),
             [DesktopModelSection(id: "other", title: "Other", models: [gateway])]
         )
         XCTAssertEqual(DesktopModelPicker.sections(for: models, matching: "  "), DesktopModelPicker.sections(for: models))
-        XCTAssertTrue(DesktopModelPicker.sections(for: models, matching: "zzz").isEmpty)
+        XCTAssertTrue(DesktopModelPicker.sections(for: models, matching: "claude sol").isEmpty)
     }
 
     @MainActor
