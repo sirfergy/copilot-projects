@@ -42,7 +42,7 @@ struct Session: Identifiable, Codable, Equatable {
     /// as `PullRequestChecks` writes it. An entry goes when its pull request leaves the watch. Persisted only
     /// while set.
     var pullRequestChecksTold: [String: String]?
-    /// No alert of this session posts anywhere; its row keeps its marks. Persisted only while set.
+    /// The host posts none of this session's alerts; its row keeps its marks. Persisted only while set.
     var muted = false
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
@@ -525,7 +525,7 @@ struct Project: Identifiable, Codable, Equatable {
         set { quietFlag = newValue ? true : nil }
     }
     private var quietFlag: Bool?
-    /// No alert of this project's sessions posts anywhere; their rows keep their marks. Persisted only while set.
+    /// The host posts none of this project's sessions' alerts; their rows keep their marks. Persisted only while set.
     var muted: Bool {
         get { mutedFlag == true }
         set { mutedFlag = newValue ? true : nil }

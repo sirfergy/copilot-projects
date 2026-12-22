@@ -358,6 +358,29 @@ final class NotificationSummaryTests: XCTestCase {
         await fulfillment(of: [posted], timeout: 1)
     }
 
+    /// A completion that falls due while its session is muted posts nothing, whether the session is then unmuted or closed.
+    @MainActor
+    func testACompletionDueWhileMutedPostsNothingWhenUnmutedOrClosed() async throws {
+        for change in ["unmute", "close"] {
+            let session = Session(title: "Muted when done", cwd: "/tmp")
+            let capturedSnapshot = snapshot([turn()])
+            let model = try model(session: session, loader: { _ in capturedSnapshot })
+            let spy = NotificationSpy()
+            let posted = expectation(description: "no alert after \(change)")
+            posted.isInverted = true
+            spy.onPost = { posted.fulfill() }
+            model.attach(notifications: spy)
+            model.setSessionMuted(session.id, true)
+            try complete(model, session: session)
+            if change == "unmute" {
+                model.setSessionMuted(session.id, false)
+            } else {
+                model.closeSession(projectId: model.projects[0].id, sessionId: session.id)
+            }
+            await fulfillment(of: [posted], timeout: 1)
+        }
+    }
+
     @MainActor
     func testClosingSessionDuringReadPreservesClaimedGenericAlert() async throws {
         let session = Session(title: "Closed task", cwd: "/tmp")

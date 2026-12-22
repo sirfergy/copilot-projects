@@ -637,7 +637,7 @@ extension AppModel {
                 : reply
         )
         updateDockBadge()
-        guard let context = completionSummaryContext else {
+        guard let context = completionSummaryContext, !notificationsMuted(event) else {
             return postUnlessMuted(event)
         }
         // A new turn can't be seen as a conversation rotating, so the reply
@@ -676,16 +676,19 @@ extension AppModel {
         return event.id
     }
 
-    /// Every alert leaves the app here, unless its session, that session's project or, with no such
-    /// session, the project it names is muted. The posted alert's id, or nil.
+    /// The host sends every alert through here, unless it is muted when it is sent. The posted alert's id, or nil.
     @discardableResult
     func postUnlessMuted(_ event: NotificationEvent) -> UUID? {
-        let muted = event.sessionId.flatMap { locateIndex($0) }
-            .map { projects[$0.p].muted || projects[$0.p].sessions[$0.s].muted }
-            ?? event.projectId.flatMap { projectIndex($0) }.map { projects[$0].muted } ?? false
-        guard !muted else { return nil }
+        guard !notificationsMuted(event) else { return nil }
         notifications?.post(event)
         return event.id
+    }
+
+    /// The alert's session or that session's project is muted or, with no such session, the project it names.
+    func notificationsMuted(_ event: NotificationEvent) -> Bool {
+        event.sessionId.flatMap { locateIndex($0) }
+            .map { projects[$0.p].muted || projects[$0.p].sessions[$0.s].muted }
+            ?? event.projectId.flatMap { projectIndex($0) }.map { projects[$0].muted } ?? false
     }
 
     /// Read from disk at post time: the cached snapshot can lag the turn that

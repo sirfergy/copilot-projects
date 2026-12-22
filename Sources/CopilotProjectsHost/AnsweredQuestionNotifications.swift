@@ -1,7 +1,7 @@
 import Foundation
 import CopilotProjectsCore
 
-/// A question alert the host posted, remembered until there is positive
+/// A question alert the host posted, or would have but for mute, remembered until there is positive
 /// evidence that its question no longer needs an answer.
 struct PostedQuestionNotification: Equatable {
     /// Nil for an alert that was muted: it is remembered all the same, and nothing is withdrawn.
