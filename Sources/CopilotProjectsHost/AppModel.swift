@@ -23,6 +23,7 @@ struct RecentlyClosedSession: Equatable, Sendable {
     var parentSessionId: String?
     var copilotSessionId: String?
     var startingPrompt: String? = nil
+    var muted = false
 }
 
 /// Single source of truth. Holds value-type projects/sessions (observed) and live
@@ -163,7 +164,7 @@ final class AppModel: ObservableObject {
                     projectId: target.projectId, sessionId: target.sessionId,
                     title: title, body: body)
             } else {
-                self.notifications?.post(NotificationEvent(
+                self.postUnlessMuted(NotificationEvent(
                     kind: nil,
                     title: title, subtitle: nil, body: body,
                     projectId: request.projectId, sessionId: request.sessionId
@@ -1101,6 +1102,18 @@ final class AppModel: ObservableObject {
     func setProjectQuiet(_ pid: String, _ quiet: Bool) {
         guard let pi = projectIndex(pid), projects[pi].quiet != quiet else { return }
         projects[pi].quiet = quiet
+        save()
+    }
+
+    func setProjectMuted(_ pid: String, _ muted: Bool) {
+        guard let pi = projectIndex(pid), projects[pi].muted != muted else { return }
+        projects[pi].muted = muted
+        save()
+    }
+
+    func setSessionMuted(_ sessionId: String, _ muted: Bool) {
+        guard let loc = locateIndex(sessionId), projects[loc.p].sessions[loc.s].muted != muted else { return }
+        projects[loc.p].sessions[loc.s].muted = muted
         save()
     }
 
@@ -2292,7 +2305,8 @@ final class AppModel: ObservableObject {
             answersChildQuestions: session.answersChildQuestions,
             parentSessionId: session.parentSessionId,
             copilotSessionId: resolvedCopilotSessionId(for: session),
-            startingPrompt: resolvedStartingPrompt
+            startingPrompt: resolvedStartingPrompt,
+            muted: session.muted
         )
         recentlyClosedSessions.append(entry)
         if recentlyClosedSessions.count > Self.maxRecentlyClosedSessions {
@@ -2396,6 +2410,7 @@ final class AppModel: ObservableObject {
         )
         session.pullRequestsAreSet = entry.pullRequestsAreSet
         session.answersChildQuestions = entry.answersChildQuestions
+        session.muted = entry.muted
         let previousSessionId = globalSelectedSessionId
         let insertIndex = min(max(0, entry.sessionIndex), projects[pi].sessions.count)
         projects[pi].sessions.insert(session, at: insertIndex)
@@ -3417,8 +3432,8 @@ final class AppModel: ObservableObject {
     /// The session is gone, so none of its questions can still be answered.
     private func dismissQuestionNotifications(sessionId: String) {
         guard let posted = questionNotifications.removeValue(forKey: sessionId) else { return }
-        for notification in posted {
-            notifications?.dismiss(id: notification.id)
+        for id in posted.compactMap(\.id) {
+            notifications?.dismiss(id: id)
         }
     }
 

@@ -42,6 +42,8 @@ struct Session: Identifiable, Codable, Equatable {
     /// as `PullRequestChecks` writes it. An entry goes when its pull request leaves the watch. Persisted only
     /// while set.
     var pullRequestChecksTold: [String: String]?
+    /// No alert of this session posts anywhere; its row keeps its marks. Persisted only while set.
+    var muted = false
     /// Persisted only while set, so unmarked sessions keep their saved shape.
     private var manuallyMarkedUnread: Bool?
 
@@ -351,7 +353,7 @@ struct Session: Identifiable, Codable, Equatable {
         case id, title, cwd, hostId, creationFingerprint, pullRequestKeys, verifiedPullRequestKeys
         case pendingLedgerPullRequestKeys, parentSessionId, startingPrompt, parked, ask
         case answersChildQuestions, pullRequestsAreSet, pullRequestWatch, pullRequestChecksTold
-        case runningStartedAtMilliseconds, runningRequestIdentity
+        case runningStartedAtMilliseconds, runningRequestIdentity, muted
         case manuallyMarkedUnread = "markedUnread"
     }
 
@@ -398,6 +400,7 @@ struct Session: Identifiable, Codable, Equatable {
         self.parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
         self.answersChildQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersChildQuestions) ?? true
         self.pullRequestsAreSet = try container.decodeIfPresent(Bool.self, forKey: .pullRequestsAreSet) ?? false
+        self.muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         if let rawPrompt = try container.decodeIfPresent(String.self, forKey: .startingPrompt) {
             if rawPrompt.hasPrefix(Self.encodedStartingPromptPrefix),
                let data = Data(base64Encoded: String(rawPrompt.dropFirst(Self.encodedStartingPromptPrefix.count))),
@@ -432,6 +435,7 @@ struct Session: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
         if !answersChildQuestions { try container.encode(false, forKey: .answersChildQuestions) }
         if pullRequestsAreSet { try container.encode(true, forKey: .pullRequestsAreSet) }
+        if muted { try container.encode(true, forKey: .muted) }
         if let startingPrompt, !startingPrompt.isEmpty {
             let encoded = Self.encodedStartingPromptPrefix + Data(startingPrompt.utf8).base64EncodedString()
             try container.encode(encoded, forKey: .startingPrompt)
@@ -521,6 +525,12 @@ struct Project: Identifiable, Codable, Equatable {
         set { quietFlag = newValue ? true : nil }
     }
     private var quietFlag: Bool?
+    /// No alert of this project's sessions posts anywhere; their rows keep their marks. Persisted only while set.
+    var muted: Bool {
+        get { mutedFlag == true }
+        set { mutedFlag = newValue ? true : nil }
+    }
+    private var mutedFlag: Bool?
     var sessions: [Session]
     var selectedSessionId: String?
     var creationFingerprint: String?
@@ -528,6 +538,7 @@ struct Project: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, name, cwd, defaultHostId, sessions, selectedSessionId, creationFingerprint
         case quietFlag = "quiet"
+        case mutedFlag = "muted"
     }
 
     init(id: String = UUID().uuidString,
@@ -553,6 +564,7 @@ struct Project: Identifiable, Codable, Equatable {
         self.cwd = try container.decode(String.self, forKey: .cwd)
         self.defaultHostId = try container.decodeIfPresent(String.self, forKey: .defaultHostId)
         self.quietFlag = try container.decodeIfPresent(Bool.self, forKey: .quietFlag)
+        self.mutedFlag = try container.decodeIfPresent(Bool.self, forKey: .mutedFlag)
         self.sessions = try container.decode([Session].self, forKey: .sessions)
         self.selectedSessionId = try container.decodeIfPresent(String.self, forKey: .selectedSessionId)
         self.creationFingerprint = try container.decodeIfPresent(String.self, forKey: .creationFingerprint)

@@ -655,6 +655,10 @@ struct SidebarView: View {
                             }
                         }
                         Divider()
+                        Toggle("Mute Notifications", isOn: Binding(
+                            get: { project.muted },
+                            set: { model.setProjectMuted(project.id, $0) }
+                        ))
                         Toggle("Alert Only for Questions and Failures", isOn: Binding(
                             get: { project.quiet },
                             set: { model.setProjectQuiet(project.id, $0) }
@@ -711,6 +715,7 @@ struct ProjectRow: View, Equatable {
             && lhs.project.name == rhs.project.name
             && lhs.project.defaultHostId == rhs.project.defaultHostId
             && lhs.project.quiet == rhs.project.quiet
+            && lhs.project.muted == rhs.project.muted
             && lhs.project.sessions.count == rhs.project.sessions.count
             && lhs.project.hasUnread == rhs.project.hasUnread
             && lhs.project.sessions.filter(\.isUnread).count == rhs.project.sessions.filter(\.isUnread).count
@@ -737,7 +742,12 @@ struct ProjectRow: View, Equatable {
                     Text("\(project.sessions.count) session\(project.sessions.count == 1 ? "" : "s")")
                         .font(.caption)
                         .lineLimit(1)
-                    if project.quiet {
+                    if project.muted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.caption)
+                            .help("Notifications muted")
+                            .accessibilityLabel("Notifications muted")
+                    } else if project.quiet {
                         Image(systemName: "bell.slash")
                             .font(.caption)
                             .help("Alerts only for questions and failures")
@@ -1363,6 +1373,10 @@ private struct SessionList: View {
                             } else {
                                 Button("Mark as Unread") { model.markSessionUnread(sessionId: session.id) }
                             }
+                            Toggle("Mute Notifications", isOn: Binding(
+                                get: { session.muted },
+                                set: { model.setSessionMuted(session.id, $0) }
+                            ))
                             Divider()
                             Button("Rename…") { Task { await model.renameSessionInteractive(session.id) } }
                                 .disabled(model.renameBlockedReason(sessionId: session.id) != nil)
@@ -1983,6 +1997,7 @@ struct SessionRow: View, Equatable {
             && lhs.session.enqueuedPromptCount == rhs.session.enqueuedPromptCount
             && lhs.backgroundTaskLine == rhs.backgroundTaskLine
             && lhs.session.ask == rhs.session.ask
+            && lhs.session.muted == rhs.session.muted
     }
 
     var showsUnreadIndicator: Bool {
@@ -2025,6 +2040,7 @@ struct SessionRow: View, Equatable {
         }
         states.append(elapsed.map { "\(stateLabel) \($0)" } ?? stateLabel)
         if let ask = session.ask { states.append("Ask: \(ask)") }
+        if session.muted { states.append("Notifications muted") }
         if let hostLabel = hostDisplayName ?? session.hostId, !hostLabel.isEmpty {
             states.append("Running on \(hostLabel)")
         }
@@ -2095,6 +2111,13 @@ struct SessionRow: View, Equatable {
                                 .font(.body.weight(.medium))
                                 .lineLimit(2)
                                 .help(session.title)
+                            if session.muted {
+                                Image(systemName: "bell.slash.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(StudioStyle.secondaryText)
+                                    .padding(.leading, 4)
+                                    .help("Notifications muted")
+                            }
                             // The name gives the age its room, so the age makes no row wider. In the line of
                             // marks it would take room from the marks and wrap them sooner.
                             if let questionAskedAt = session.questionAskedAtMilliseconds {

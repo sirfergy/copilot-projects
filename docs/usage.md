@@ -731,10 +731,17 @@ tracker, which reports a failure only once the session's own idle event has come
 marked finished before that, because the tracker ended it without that event or because it left a
 shell running, posts nothing in such a project, failed or not: its row says Finished, and Request
 failed if the tracker reports the failure later, with no banner then either. The setting is saved
-with the project. A question that the session's parent session has, to
-answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
-also within the same wait: at once, or, when the session has posted a banner of another question
-that is still open, once the app can tell that other question is answered; see
+with the project. **Mute Notifications**, in a project's or a session's context menu, posts no
+banner and no iOS or web push for anything that project or session does, questions, permission
+prompts and failed requests included. Its rows keep their dots, unread marks and waiting state,
+and the Dock count still counts them, though a finished turn in a project set to alert only for
+questions and failures still leaves no unread mark. A filled slashed bell marks a muted project's
+row, in place of the quiet bell, and a muted session's row beside its name. Muting withdraws no
+banner already posted, and unmuting posts nothing that was held. The setting is saved with the
+project or the session, and a reopened session keeps it. A question that the session's parent
+session has, to answer it, posts no banner while the parent has it. It posts one once the parent
+no longer does, also within the same wait: at once, or, when the session has posted a banner of
+another question that is still open, once the app can tell that other question is answered; see
 [the README](../README.md#command-line-access).
 A turn is complete when the tracker ends it, so one that starts and ends between two reads
 of the snapshot (under half a second) posts nothing. The app

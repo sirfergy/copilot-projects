@@ -610,7 +610,7 @@ extension AppModel {
         body: String?,
         reply: RemoteNotificationReply? = nil,
         completionSummaryContext: CompletionSummaryContext? = nil
-    ) -> UUID {
+    ) -> UUID? {
         var subtitle: String?
         var isTargetVisible = false
         if let loc = locateIndex(sessionId) {
@@ -638,8 +638,7 @@ extension AppModel {
         )
         updateDockBadge()
         guard let context = completionSummaryContext else {
-            notifications?.post(event)
-            return event.id
+            return postUnlessMuted(event)
         }
         // A new turn can't be seen as a conversation rotating, so the reply
         // read after the load must still belong to the finished turn's epoch.
@@ -661,7 +660,7 @@ extension AppModel {
                 projects[$0.p].sessions[$0.s].turnCompleted
             } == true
             let reply = stillCurrent ? completionReply(sessionId: sessionId) : nil
-            notifications?.post(NotificationEvent(
+            postUnlessMuted(NotificationEvent(
                 id: event.id,
                 kind: event.kind,
                 title: event.title,
@@ -674,6 +673,18 @@ extension AppModel {
                 reply: reply?.conversationEpoch == completionEpoch ? reply : nil
             ))
         }
+        return event.id
+    }
+
+    /// Every alert leaves the app here, unless its session, that session's project or, with no such
+    /// session, the project it names is muted. The posted alert's id, or nil.
+    @discardableResult
+    func postUnlessMuted(_ event: NotificationEvent) -> UUID? {
+        let muted = event.sessionId.flatMap { locateIndex($0) }
+            .map { projects[$0.p].muted || projects[$0.p].sessions[$0.s].muted }
+            ?? event.projectId.flatMap { projectIndex($0) }.map { projects[$0].muted } ?? false
+        guard !muted else { return nil }
+        notifications?.post(event)
         return event.id
     }
 

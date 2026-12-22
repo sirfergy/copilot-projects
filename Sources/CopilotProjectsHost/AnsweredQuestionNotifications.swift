@@ -4,7 +4,8 @@ import CopilotProjectsCore
 /// A question alert the host posted, remembered until there is positive
 /// evidence that its question no longer needs an answer.
 struct PostedQuestionNotification: Equatable {
-    let id: UUID
+    /// Nil for an alert that was muted: it is remembered all the same, and nothing is withdrawn.
+    let id: UUID?
     /// The tracked `ask_user`/elicitation request the alert asked about, when
     /// the tracker had published it before the alert was posted.
     let requestId: String?
@@ -113,7 +114,7 @@ enum AnsweredQuestionNotifications {
                 resolved = listed.isEmpty && status == .idle
             }
             if resolved {
-                answered.append(record.id)
+                if let id = record.id { answered.append(id) }
             } else {
                 pending.append(record)
             }

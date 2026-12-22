@@ -336,6 +336,29 @@ final class NotificationSummaryTests: XCTestCase {
     }
 
     @MainActor
+    func testMutingWhileTheSummaryLoadsPostsNoAlert() async throws {
+        let session = Session(title: "Muted mid-read", cwd: "/tmp")
+        let entered = expectation(description: "reader entered")
+        let gate = DispatchSemaphore(value: 0)
+        let capturedSnapshot = snapshot([turn()])
+        let model = try model(session: session, loader: { _ in
+            entered.fulfill()
+            _ = gate.wait(timeout: .now() + 3)
+            return capturedSnapshot
+        })
+        let spy = NotificationSpy()
+        let posted = expectation(description: "no alert")
+        posted.isInverted = true
+        spy.onPost = { posted.fulfill() }
+        model.attach(notifications: spy)
+        try complete(model, session: session)
+        await fulfillment(of: [entered], timeout: 3)
+        model.setSessionMuted(session.id, true)
+        gate.signal()
+        await fulfillment(of: [posted], timeout: 1)
+    }
+
+    @MainActor
     func testClosingSessionDuringReadPreservesClaimedGenericAlert() async throws {
         let session = Session(title: "Closed task", cwd: "/tmp")
         let entered = expectation(description: "reader entered")

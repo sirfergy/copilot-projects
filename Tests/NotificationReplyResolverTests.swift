@@ -745,6 +745,21 @@ final class NotificationReplyWiringTests: XCTestCase {
         XCTAssertEqual(harness.spy.dismissed, [alert.id])
     }
 
+    /// A muted question is remembered as a posted one is, and nothing is withdrawn for it.
+    @MainActor
+    func testAMutedQuestionPostsNothingAndWithdrawsNothing() throws {
+        let harness = try makeHarness()
+        harness.model.setSessionMuted(harness.session.id, true)
+        let start = Date().addingTimeInterval(-8)
+        try publish(harness, at: start, userInputs: [question])
+        XCTAssertTrue(harness.spy.events.isEmpty)
+        XCTAssertEqual(harness.model.questionNotifications[harness.session.id]?.map(\.id), [nil])
+
+        try publish(harness, at: start.addingTimeInterval(1))
+        XCTAssertNil(harness.model.questionNotifications[harness.session.id], "the question was answered")
+        XCTAssertTrue(harness.spy.dismissed.isEmpty)
+    }
+
     @MainActor
     func testTrackerThatGoesWithItsCopilotWithdrawsTheAlert() throws {
         let harness = try makeHarness(live: false)
