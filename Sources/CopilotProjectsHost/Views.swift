@@ -711,22 +711,20 @@ struct ProjectDefaultModelMenu: View {
         let current = project.defaultModelId
         Menu("Default Model") {
             item("Copilot Settings", checked: current == nil) { model.setProjectDefaultModel(project.id, modelId: nil) }
-            Divider()
             if let current, !models.contains(where: { $0.id == current }) {
                 item("\(current) (not listed)", checked: true) {}.disabled(true)
             }
             if models.isEmpty {
                 Button("No models listed yet") {}.disabled(true)
             }
+            // Not `Section`: in a menu each one brings its own separators, so two meet between kinds.
             ForEach(DesktopModelPicker.sections(for: models)) { section in
-                Section {
-                    ForEach(section.models) { listed in
-                        item(listed.name, checked: listed.id == current) {
-                            model.setProjectDefaultModel(project.id, modelId: listed.id)
-                        }
+                Divider()
+                if !section.title.isEmpty { Text(section.title) }
+                ForEach(section.models) { listed in
+                    item(listed.name, checked: listed.id == current) {
+                        model.setProjectDefaultModel(project.id, modelId: listed.id)
                     }
-                } header: {
-                    if !section.title.isEmpty { Text(section.title) }
                 }
             }
         }
