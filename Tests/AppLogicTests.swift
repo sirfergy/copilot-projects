@@ -5980,7 +5980,8 @@ final class AppLogicTests: XCTestCase {
         try UUID().uuidString.write(to: staleMarker, atomically: true, encoding: .utf8)
         let repository = StateRepository(path: root.appendingPathComponent("state.json"))
         try repository.save(PersistedState(
-            projects: [Project(id: "p1", name: "First", cwd: root.path)], selectedProjectId: "p1"))
+            projects: [Project(id: "p1", name: "First", cwd: root.path), Project(id: "p2", name: "Second", cwd: root.path)],
+            selectedProjectId: "p1"))
         let model = AppModel(
             stateRepository: repository, isAppActive: { false },
             agentActivityDirectory: root, resumeMarkerDirectory: root,
@@ -5989,6 +5990,8 @@ final class AppLogicTests: XCTestCase {
             kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images"))
         )
         defer { model.detachAllClients() }
+        // The second project has a default model and is not the selected one.
+        model.setProjectDefaultModel("p2", modelId: "project-model")
         let orphanSocket = URL(fileURLWithPath: Paths.dtachSocketPath(sessionId: request.requestId.uuidString))
         try FileManager.default.createDirectory(
             at: orphanSocket.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -6031,12 +6034,12 @@ final class AppLogicTests: XCTestCase {
             resumeCopilotExecutable: copilot.path,
             launchCopilotExecutable: nil))
 
-        let legacyRequest = RemoteCreateSessionRequest(requestId: UUID(), projectId: "p1")
+        let legacyRequest = RemoteCreateSessionRequest(requestId: UUID(), projectId: "p2")
         let legacyCopilot = UUID().uuidString
         let legacyMarker = root.appendingPathComponent("\(legacyRequest.requestId.uuidString).copilot-session")
         try legacyCopilot.write(to: legacyMarker, atomically: true, encoding: .utf8)
         XCTAssertEqual(restoredModel.createRemoteSession(legacyRequest), .created(RemoteCreateSessionResponse(
-            requestId: legacyRequest.requestId, projectId: "p1", sessionId: legacyRequest.requestId.uuidString)))
+            requestId: legacyRequest.requestId, projectId: "p2", sessionId: legacyRequest.requestId.uuidString)))
         let legacyArguments = try await launchedProgram()
         XCTAssertEqual(legacyArguments, TerminalController.startupProgram(
             shell: "/bin/sh", copilotSessionId: legacyCopilot,
@@ -6044,8 +6047,9 @@ final class AppLogicTests: XCTestCase {
             launchCopilotExecutable: copilot.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyMarker.path))
 
-        // The resumes above kept their own model. A new Copilot session that names none is
-        // started on the saved one, and one that names a model on that.
+        // The resumes above kept their own model, the second in a project with a default. A new
+        // Copilot session that names none is started on its project's default, the model alone, or
+        // without one on the saved model; and one that names a model on that.
         let newRequest = RemoteCreateSessionRequest(
             requestId: UUID(), projectId: "p1", kind: .copilot, initialPrompt: "Check the build")
         XCTAssertEqual(restoredModel.createRemoteConfiguredSession(newRequest), .created(RemoteCreateSessionResponse(
@@ -6056,8 +6060,18 @@ final class AppLogicTests: XCTestCase {
             launchCopilotExecutable: copilot.path,
             launchCopilotInitialPrompt: "Check the build",
             launchCopilotModel: RemoteModelSelection(modelId: "fixture-model", reasoningEffort: "high")))
+        let projectRequest = RemoteCreateSessionRequest(
+            requestId: UUID(), projectId: "p2", kind: .copilot, initialPrompt: "Check the build")
+        XCTAssertEqual(restoredModel.createRemoteConfiguredSession(projectRequest), .created(RemoteCreateSessionResponse(
+            requestId: projectRequest.requestId, projectId: "p2", sessionId: projectRequest.requestId.uuidString)))
+        let projectArguments = try await launchedProgram()
+        XCTAssertEqual(projectArguments, TerminalController.startupProgram(
+            shell: "/bin/sh", copilotSessionId: nil,
+            launchCopilotExecutable: copilot.path,
+            launchCopilotInitialPrompt: "Check the build",
+            launchCopilotModel: RemoteModelSelection(modelId: "project-model")))
         let namedId = UUID().uuidString
-        restoredModel.projects[0].sessions.append(Session(id: namedId, title: "Copilot", cwd: root.path))
+        restoredModel.projects[1].sessions.append(Session(id: namedId, title: "Copilot", cwd: root.path))
         let named = RemoteModelSelection(modelId: "named-model")
         XCTAssertNotNil(restoredModel.controller(
             for: namedId, copilotExecutable: copilot.path, launchCopilotModel: named))
