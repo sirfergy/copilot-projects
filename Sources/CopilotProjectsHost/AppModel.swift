@@ -589,7 +589,7 @@ final class AppModel: ObservableObject {
     /// unavailable/invalid outcomes without touching the real filesystem.
     let remoteCopilotExecutable: () -> String?
     let remoteWrapperExecutable: () -> String?
-    /// The model a new Copilot session starts on when its launch names none; see
+    /// The model a new Copilot session starts on when neither its launch nor its project names one; see
     /// `CopilotSessionStore.savedModel(environment:)`.
     let savedCopilotModel: () -> RemoteModelSelection?
     let remoteReposDirectory: () -> String?
