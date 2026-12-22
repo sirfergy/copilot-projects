@@ -151,4 +151,51 @@ final class SessionRowMenuTests: XCTestCase {
         fresh.performActionForItem(at: fresh.indexOfItem(withTitle: "Collapse Children"))
         XCTAssertFalse(model.isParentSessionExpanded(sessions[1].id))
     }
+
+    /// A project's Default Model lists what another project's session reports after the menu was first built.
+    @MainActor
+    func testProjectDefaultModelMenuListsModelsReportedLater() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [
+            Project(id: "p1", name: "Empty", cwd: root.path),
+            Project(id: "p2", name: "Busy", cwd: root.path, sessions: [Session(title: "Copilot", cwd: root.path)]),
+        ], selectedProjectId: "p1"))
+        let model = AppModel(
+            stateRepository: repository, agentActivityDirectory: root, resumeMarkerDirectory: root,
+            availableHostsProvider: { [.local] },
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
+        let window = NSWindow(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 280, height: 300),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SidebarView(model: model))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func rightClickTheFirstProject() throws -> NSMenu {
+            model.objectWillChange.send()
+            host.layoutSubtreeIfNeeded()
+            for y in stride(from: host.bounds.maxY, to: 0, by: -4) {
+                let point = NSPoint(x: host.bounds.midX, y: y)
+                let click = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                var view = host.hitTest(point)
+                while let candidate = view {
+                    if let menu = candidate.menu(for: click), menu.item(withTitle: "Default Model") != nil { return menu }
+                    view = candidate.superview
+                }
+            }
+            return try XCTUnwrap(nil as NSMenu?, "no project gave a menu")
+        }
+        func models(in menu: NSMenu) -> [String]? { menu.item(withTitle: "Default Model")?.submenu?.items.map(\.title) }
+
+        XCTAssertEqual(models(in: try rightClickTheFirstProject()), ["Copilot Settings", "No models listed yet"])
+        var listing = AgentActivitySnapshot.tracker(processing: nil)
+        listing.availableModels = [TrackedAvailableModel(id: "fast", name: "Fast")]
+        model.projects[1].sessions[0].agentActivity = listing
+        XCTAssertEqual(models(in: try rightClickTheFirstProject()), ["Copilot Settings", "", "Fast"])
+    }
 }

@@ -631,7 +631,7 @@ struct SidebarView: View {
                         projectId: project.id,
                         dropTargetProjectId: $dropTargetProjectId,
                         model: model))
-                    .contextMenu {
+                    .heldContextMenu {
                         Button("New Copilot Session") { model.addCopilotSessionInteractive(toProjectId: project.id) }
                         Button("Start with Prompt…") {
                             model.addCopilotSessionInteractive(toProjectId: project.id, withPrompt: true)
@@ -654,7 +654,9 @@ struct SidebarView: View {
                                 }
                             }
                         }
-                        ProjectDefaultModelMenu(model: model, project: project)
+                        ProjectDefaultModelMenu(
+                            model: model, project: project,
+                            models: model.launchModels(hostId: model.effectiveHostId(forProjectId: project.id)))
                         Divider()
                         Toggle("Mute Notifications", isOn: Binding(
                             get: { project.muted },
@@ -700,14 +702,15 @@ struct SidebarView: View {
     }
 }
 
-/// A project's default model, chosen from the models a session on its default host lists. One that list
-/// lacks stays shown, checked, so it can be seen and cleared.
+/// A project's default model, chosen from `models`: those a session on the project's default host lists. They are
+/// passed in because this view observes nothing, so for an unchanged project it would keep showing an old list.
+/// A default the list lacks stays shown, checked, so it can be seen and cleared.
 struct ProjectDefaultModelMenu: View {
     let model: AppModel
     let project: Project
+    let models: [RemoteAvailableModel]
 
     var body: some View {
-        let models = model.launchModels(hostId: model.effectiveHostId(forProjectId: project.id))
         let current = project.defaultModelId
         Menu("Default Model") {
             item("Copilot Settings", checked: current == nil) { model.setProjectDefaultModel(project.id, modelId: nil) }

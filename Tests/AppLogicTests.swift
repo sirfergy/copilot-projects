@@ -5992,6 +5992,8 @@ final class AppLogicTests: XCTestCase {
         defer { model.detachAllClients() }
         // The second project has a default model and is not the selected one.
         model.setProjectDefaultModel("p2", modelId: "project-model")
+        guard case .loaded(let saved) = repository.load() else { return XCTFail("expected the saved state") }
+        XCTAssertEqual(saved.projects[1].defaultModelId, "project-model")
         let orphanSocket = URL(fileURLWithPath: Paths.dtachSocketPath(sessionId: request.requestId.uuidString))
         try FileManager.default.createDirectory(
             at: orphanSocket.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -6047,7 +6049,7 @@ final class AppLogicTests: XCTestCase {
             launchCopilotExecutable: copilot.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyMarker.path))
 
-        // The resumes above kept their own model, the second in a project with a default. A new
+        // Resumes keep their own model, even in a project with a default. A new
         // Copilot session that names none is started on its project's default, the model alone, or
         // without one on the saved model; and one that names a model on that.
         let newRequest = RemoteCreateSessionRequest(
