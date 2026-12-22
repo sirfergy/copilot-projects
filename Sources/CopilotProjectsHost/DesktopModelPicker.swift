@@ -54,6 +54,21 @@ enum DesktopModelPicker {
         }
     }
 
+    /// The sections keeping only the models that have each word of `query` in either the name or
+    /// the id, ignoring case, and dropping any left empty. All of them when `query` has no words.
+    static func sections(for models: [RemoteAvailableModel], matching query: String) -> [DesktopModelSection] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return sections(for: models).compactMap { section in
+            let matches = section.models.filter { model in
+                words.allSatisfy {
+                    model.name.range(of: $0, options: .caseInsensitive) != nil
+                        || model.id.range(of: $0, options: .caseInsensitive) != nil
+                }
+            }
+            return matches.isEmpty ? nil : DesktopModelSection(id: section.id, title: section.title, models: matches)
+        }
+    }
+
     static func isCurrent(_ model: RemoteAvailableModel, current: RemoteModelInfo?) -> Bool {
         guard let name = current?.name, !name.isEmpty else { return false }
         return name == model.id || name == model.name
@@ -227,6 +242,8 @@ struct DesktopModelPickerView: View {
     @State private var longContext = false
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var canSwitch: Bool {
         DesktopModelPicker.canSwitch(
@@ -268,6 +285,12 @@ struct DesktopModelPickerView: View {
             Spacer()
         }
 
+        TextField("Search models", text: $query)
+            .textFieldStyle(.roundedBorder)
+            .focused($searchFocused)
+            .onAppear { searchFocused = true }
+            .accessibilityIdentifier("model-picker-search")
+
         if let current = currentModel, !current.name.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Current")
@@ -298,7 +321,14 @@ struct DesktopModelPickerView: View {
                 .accessibilityIdentifier("model-picker-error")
         }
 
-        ForEach(DesktopModelPicker.sections(for: availableModels)) { section in
+        let sections = DesktopModelPicker.sections(for: availableModels, matching: query)
+        if sections.isEmpty && !availableModels.isEmpty {
+            Text("No matching models")
+                .font(.caption)
+                .foregroundStyle(StudioStyle.secondaryText)
+                .onAppear { AccessibilityNotification.Announcement("No matching models").post() }
+        }
+        ForEach(sections) { section in
             VStack(alignment: .leading, spacing: 4) {
                 if !section.title.isEmpty {
                     Text(section.title)
