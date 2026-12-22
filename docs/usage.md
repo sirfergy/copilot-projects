@@ -637,8 +637,8 @@ Kitty-transmitted PNGs (fail-closed on anything outside the exact subset Copilot
 A new Copilot session whose launch names no model, on this Mac or another host, is started on
 its project's default model when the project has one (right-click the project, **Default
 Model ▸**; **Copilot Settings** clears it). The menu lists the models a Copilot session running
-on the project's default host reports. Only `--model` is passed for a project's default, so the
-effort comes from the settings of the host the session runs on. A model named at launch is used
+on the project's default host reports. Only `--model` is passed for a project's default; the
+effort is left to Copilot on the host the session runs on. A model named at launch is used
 instead.
 
 In a project without a default model, a new Copilot session whose launch names no model, on

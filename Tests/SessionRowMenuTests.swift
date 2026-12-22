@@ -141,8 +141,9 @@ final class SessionRowMenuTests: XCTestCase {
         XCTAssertFalse(model.isParentSessionExpanded(sessions[1].id))
     }
 
-    /// A project's Default Model lists what another project's session reports after the menu was first built,
-    /// and choosing a model sets the project's default and Copilot Settings clears it.
+    /// A project's Default Model lists what another project's session reports after the menu was first built.
+    /// Choosing a model sets the project's default, which stays shown once no list includes it, and Copilot
+    /// Settings clears it.
     @MainActor
     func testProjectDefaultModelMenuListsLaterModelsAndSetsAndClearsTheDefault() throws {
         _ = NSApplication.shared
@@ -183,7 +184,10 @@ final class SessionRowMenuTests: XCTestCase {
         XCTAssertEqual(models(in: listed), ["Copilot Settings", "", "Fast"])
         try choose("Fast", in: listed)
         XCTAssertEqual(model.projects[0].defaultModelId, "fast")
-        try choose("Copilot Settings", in: try rightClickTheFirstProject())
+        model.projects[1].sessions[0].agentActivity = nil
+        let unlisted = try rightClickTheFirstProject()
+        XCTAssertEqual(models(in: unlisted), ["Copilot Settings", "fast (not listed)", "No models listed yet"])
+        try choose("Copilot Settings", in: unlisted)
         XCTAssertNil(model.projects[0].defaultModelId)
     }
 }
