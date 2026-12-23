@@ -589,7 +589,7 @@ final class AppModel: ObservableObject {
     /// unavailable/invalid outcomes without touching the real filesystem.
     let remoteCopilotExecutable: () -> String?
     let remoteWrapperExecutable: () -> String?
-    /// The model a new Copilot session starts on when its launch names none; see
+    /// The model a new Copilot session starts on when neither its launch nor its project names one; see
     /// `CopilotSessionStore.savedModel(environment:)`.
     let savedCopilotModel: () -> RemoteModelSelection?
     let remoteReposDirectory: () -> String?
@@ -1099,6 +1099,12 @@ final class AppModel: ObservableObject {
         save()
     }
 
+    func setProjectDefaultModel(_ pid: String, modelId: String?) {
+        guard let pi = projectIndex(pid), projects[pi].defaultModelId != modelId else { return }
+        projects[pi].defaultModelId = modelId
+        save()
+    }
+
     func setProjectQuiet(_ pid: String, _ quiet: Bool) {
         guard let pi = projectIndex(pid), projects[pi].quiet != quiet else { return }
         projects[pi].quiet = quiet
@@ -1167,7 +1173,9 @@ final class AppModel: ObservableObject {
                 ?? ((recordedCopilot?.isEmpty == false) ? recordedCopilot : nil),
             launchCopilotExecutable: copilotExecutable,
             launchCopilotInitialPrompt: launchCopilotInitialPrompt,
-            launchCopilotModel: launchCopilotModel ?? (copilotExecutable == nil ? nil : savedCopilotModel()),
+            // A project's default names the model alone; no effort flag is passed.
+            launchCopilotModel: launchCopilotModel ?? (copilotExecutable == nil ? nil
+                : project.defaultModelId.map { RemoteModelSelection(modelId: $0) } ?? savedCopilotModel()),
             launchCopilotAutopilot: launchCopilotAutopilot,
             remoteHost: resolvedRemoteHost(for: session),
             remoteWrapperExecutable: remoteWrapperExecutable(),

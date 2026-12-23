@@ -518,6 +518,8 @@ struct Project: Identifiable, Codable, Equatable {
     var name: String
     var cwd: String
     var defaultHostId: String?
+    /// The model a new Copilot session here starts on when its launch names none.
+    var defaultModelId: String?
     /// A turn that finishes in this project keeps its dot and posts no alert, unless its request
     /// failed. Persisted only while set, so other projects keep their saved shape.
     var quiet: Bool {
@@ -536,7 +538,7 @@ struct Project: Identifiable, Codable, Equatable {
     var creationFingerprint: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, cwd, defaultHostId, sessions, selectedSessionId, creationFingerprint
+        case id, name, cwd, defaultHostId, defaultModelId, sessions, selectedSessionId, creationFingerprint
         case quietFlag = "quiet"
         case mutedFlag = "muted"
     }
@@ -563,6 +565,7 @@ struct Project: Identifiable, Codable, Equatable {
         self.name = try container.decode(String.self, forKey: .name)
         self.cwd = try container.decode(String.self, forKey: .cwd)
         self.defaultHostId = try container.decodeIfPresent(String.self, forKey: .defaultHostId)
+        self.defaultModelId = try container.decodeIfPresent(String.self, forKey: .defaultModelId)
         self.quietFlag = try container.decodeIfPresent(Bool.self, forKey: .quietFlag)
         self.mutedFlag = try container.decodeIfPresent(Bool.self, forKey: .mutedFlag)
         self.sessions = try container.decode([Session].self, forKey: .sessions)

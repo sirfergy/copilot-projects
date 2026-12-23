@@ -634,8 +634,16 @@ must be restarted with that profile; relaunching the app only reattaches their d
 Independent of that local rendering, each terminal session bounds-checks and retains the same
 Kitty-transmitted PNGs (fail-closed on anything outside the exact subset Copilot CLI emits).
 
-A new Copilot session whose launch names no model, on this Mac or another host, is started
-with `--model` and `--reasoning-effort` set to the default model and effort saved in the CLI's
+A new Copilot session whose launch names no model, on this Mac or another host, is started on
+its project's default model when the project has one (right-click the project, **Default
+Model ▸**; **Copilot Settings** clears it). The menu lists the models a Copilot session running
+on the project's default host reports. Only `--model` is passed for a project's default; the
+effort is left to Copilot on the host the session runs on. A model named at launch is used
+instead.
+
+In a project without a default model, a new Copilot session whose launch names no model, on
+this Mac or another host, is started with `--model` and `--reasoning-effort` set to the default
+model and effort saved in the CLI's
 `settings.json` on this Mac: `model`, which `/model --global <id>` saves, and `effortLevel`,
 which `/settings effortLevel <level>` saves. `new-copilot-session --model` names one, as the
 **Model** pop-up of **Start with Prompt…** does, and that is used instead. Started without a
@@ -649,10 +657,12 @@ provider other than `copilot`; or when the app's environment sets `COPILOT_MODEL
 profile, or on the other host, is not seen, and the flags take its place too. A resumed
 session keeps the model it had.
 
-If the saved model is not available, Copilot says so when it starts and does not run the
-session's prompt. An effort the saved model does not offer is refused the same way or not
-applied, depending on the CLI version. Save a model and effort that work, then start a new
-session: the tab that failed keeps the arguments it was started with.
+If the saved model, or a project's default model, is not available, Copilot says so when it
+starts and does not run the session's prompt. An effort the saved model does not offer is
+refused the same way or not applied, depending on the CLI version. Save a model and effort that
+work, or change or clear the project's **Default Model**, then start a new session: the tab
+that failed keeps the arguments it was started with. **Default Model ▸** marks a default the
+menu's list does not include as *not listed*.
 
 The companion Copilot extension records completed root turns through the supported Copilot SDK
 event API. It atomically writes a bounded per-tab transcript snapshot after each turn, including

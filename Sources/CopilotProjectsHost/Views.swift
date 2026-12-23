@@ -637,8 +637,8 @@ struct SidebarView: View {
                             model.addCopilotSessionInteractive(toProjectId: project.id, withPrompt: true)
                         }
                         Button("New Terminal") { model.addSession(toProjectId: project.id) }
+                        Divider()
                         if model.availableHosts.count > 1 || project.defaultHostId != nil {
-                            Divider()
                             Menu("Default Host") {
                                 let currentHostId = model.effectiveHostId(forProjectId: project.id)
                                 ForEach(model.availableHosts) { host in
@@ -654,6 +654,7 @@ struct SidebarView: View {
                                 }
                             }
                         }
+                        ProjectDefaultModelMenu(model: model, project: project)
                         Divider()
                         Toggle("Mute Notifications", isOn: Binding(
                             get: { project.muted },
@@ -695,6 +696,43 @@ struct SidebarView: View {
             }
             .padding(12)
             .background(StudioStyle.sidebar)
+        }
+    }
+}
+
+/// A project's default model, chosen from the models a session on its default host lists. One that list
+/// lacks stays shown, checked, so it can be seen and cleared.
+struct ProjectDefaultModelMenu: View {
+    @ObservedObject var model: AppModel
+    let project: Project
+
+    var body: some View {
+        let models = model.launchModels(hostId: model.effectiveHostId(forProjectId: project.id))
+        let current = project.defaultModelId
+        Menu("Default Model") {
+            item("Copilot Settings", checked: current == nil) { model.setProjectDefaultModel(project.id, modelId: nil) }
+            if let current, !models.contains(where: { $0.id == current }) {
+                item("\(current) (not listed)", checked: true) {}.disabled(true)
+            }
+            if models.isEmpty {
+                Button("No models listed yet") {}.disabled(true)
+            }
+            // Not `Section`: in a menu each one brings its own separators, so two meet between kinds.
+            ForEach(DesktopModelPicker.sections(for: models)) { section in
+                Divider()
+                if !section.title.isEmpty { Text(section.title) }
+                ForEach(section.models) { listed in
+                    item(listed.name, checked: listed.id == current) {
+                        model.setProjectDefaultModel(project.id, modelId: listed.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private func item(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if checked { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
     }
 }

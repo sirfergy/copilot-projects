@@ -462,7 +462,8 @@ is saved (**Copilot Projects ▸ Prompt Templates**), a **Template** pop-up that
 prompt, the prompt may be as long as the template leaves room for, and the session's starting
 prompt is your prompt alone.
 The composer's **Model** pop-up starts at **Default** each time, which starts the session as
-any new session is started. The other items are the models a Copilot session running on the
+any new session is started: on the project's default model when one is set (right-click the
+project, **Default Model ▸**). The other items are the models a Copilot session running on the
 chosen host reports, read when the composer opens and when Host changes; with none, the
 pop-up is disabled. Under it, an **Effort** pop-up and a **Request long context (otherwise use
 Copilot settings)** checkbox offer what that list gives for the chosen model, and name nothing
@@ -993,8 +994,9 @@ exits: 2 invalid arguments, 6 unknown project, 7 missing or invalid working dire
 (including an older app that does not support the command). Unknown flags are
 rejected before anything is sent.
 
-Without `--model`, the session starts on the default model and effort saved in the Copilot
-CLI's settings, as every new Copilot session does; see
+Without `--model`, the session starts as every new Copilot session does: on its project's
+**Default Model** if one is set, otherwise on the default model and effort saved in the
+Copilot CLI's settings; see
 [Copilot CLI integration](docs/usage.md#copilot-cli-integration-automatic-status). To start
 it on a model you choose, add `--model <id>`, and with it `--reasoning-effort <level>` and
 `--context-tier default|long_context` if you want them:
