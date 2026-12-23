@@ -190,6 +190,40 @@ final class SessionRowMenuTests: XCTestCase {
         try choose("Copilot Settings", in: unlisted)
         XCTAssertNil(model.projects[0].defaultModelId)
     }
+
+    /// The item marks the sessions of the project whose row was right-clicked, not of the one shown.
+    @MainActor
+    func testProjectRowMenuMarksAllOfThatProjectsSessionsAsRead() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func session() -> Session { Session(title: "Copilot", cwd: root.path) }
+        let repository = StateRepository(path: root.appendingPathComponent("state.json"))
+        try repository.save(PersistedState(projects: [
+            Project(id: "p1", name: "Clicked", cwd: root.path, sessions: [session(), session()]),
+            Project(id: "p2", name: "Shown", cwd: root.path, sessions: [session()]),
+        ], selectedProjectId: "p2"))
+        let model = AppModel(
+            stateRepository: repository, agentActivityDirectory: root, resumeMarkerDirectory: root,
+            availableHostsProvider: { [.local] },
+            kittyImageDiskStore: RemoteKittyImageDiskStore(root: root.appendingPathComponent("images")))
+        let window = NSWindow(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 280, height: 300),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SidebarView(model: model))
+        window.contentView = host
+        defer { window.contentView = nil }
+        model.projects[0].sessions[0].hasUnread = true
+        model.projects[0].sessions[1].finishedUnseen = true
+        model.projects[1].sessions[0].hasUnread = true
+        host.layoutSubtreeIfNeeded()
+
+        let title = "Mark All Sessions as Read"
+        let menu = try menuOfTheFirstRow(in: host, window: window, offering: title)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        XCTAssertEqual(model.projects.map { $0.sessions.filter(\.offersMarkAsRead).count }, [0, 1])
+    }
 }
 
 /// The menu AppKit gets for a right-click on the topmost row under the middle of `host` that offers `title`.

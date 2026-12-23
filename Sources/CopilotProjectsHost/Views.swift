@@ -656,6 +656,7 @@ struct SidebarView: View {
                         }
                         ProjectDefaultModelMenu(model: model, project: project)
                         Divider()
+                        Button("Mark All Sessions as Read") { model.markAllSessionsRead(inProjectId: project.id) }
                         Toggle("Mute Notifications", isOn: Binding(
                             get: { project.muted },
                             set: { model.setProjectMuted(project.id, $0) }
