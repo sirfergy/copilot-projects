@@ -750,7 +750,8 @@ bell marks a muted project's row, in place of the quiet bell, and a muted sessio
 name. Mute is read when an alert falls due: nothing that falls due while muted posts later, and
 what fell due before is neither stopped nor withdrawn. Approvals the remote gateway asks of you,
 such as a message an outside agent sent a session or an SSH key's use, still alert. The setting is
-saved with the project or the session. A question that the session's parent session has, to
+saved with the project or the session, and a phone can set it too.
+A question that the session's parent session has, to
 answer it, posts no banner while the parent has it. It posts one once the parent no longer does,
 also within the same wait: at once, or, when the session has posted a banner of another question
 that is still open, or would have but for mute, once the app can tell that other question is

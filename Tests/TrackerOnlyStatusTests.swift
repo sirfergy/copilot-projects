@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import CopilotProjectsCore
+import CopilotProjectsProtocol
 @testable import CopilotProjectsHost
 
 /// A session's status and send-readiness when only its tracker decides.
@@ -648,6 +649,31 @@ final class TrackerOnlyStatusTests: XCTestCase {
         tab.model.setProjectMuted(tab.model.projects[0].id, false)
         tab.model.setSessionMuted(tab.sid, false)
         XCTAssertEqual(try saved(), [nil, nil], "unmuted, both keep their saved shape")
+    }
+
+    /// A phone sets the Mac's own mute, and each row says only its own.
+    func testARemoteClientMutesASessionOrAProjectAndSeesEachInItsSnapshot() throws {
+        let tab = try makeTab()
+        let project = tab.model.projects[0].id
+        let bridge: any SessionHost = RemoteModelBridge(model: tab.model)
+        func shown() throws -> [Bool?] {
+            let project = try XCTUnwrap(bridge.workspace()?.projects.first)
+            return [project.muted, project.sessions[0].muted]
+        }
+        bridge.setSessionMuted(sessionId: tab.sid, muted: true)
+        XCTAssertEqual(try shown(), [nil, true])
+        tab.model.setAsk("Merge now?", sessionId: tab.sid)
+        XCTAssertTrue(tab.alerts.events.isEmpty)
+
+        bridge.setProjectMuted(projectId: project, muted: true)
+        bridge.setProjectMuted(projectId: project, muted: true)
+        bridge.setSessionMuted(sessionId: tab.sid, muted: false)
+        XCTAssertEqual(try shown(), [true, nil], "a repeat changes nothing")
+
+        bridge.setProjectMuted(projectId: project, muted: false)
+        bridge.setSessionMuted(sessionId: "gone", muted: true)
+        bridge.setProjectMuted(projectId: "gone", muted: true)
+        XCTAssertEqual(try shown(), [nil, nil], "an unknown id changes nothing")
     }
 
     /// The idle the app compares against is the one before the request it is timing.

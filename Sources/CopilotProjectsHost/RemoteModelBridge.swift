@@ -176,6 +176,14 @@ final class RemoteModelBridge: SessionHost {
         model?.markSessionUnread(sessionId: sessionId)
     }
 
+    func setSessionMuted(sessionId: String, muted: Bool) {
+        model?.setSessionMuted(sessionId, muted)
+    }
+
+    func setProjectMuted(projectId: String, muted: Bool) {
+        model?.setProjectMuted(projectId, muted)
+    }
+
     func closeSession(sessionId: String) -> RemoteSessionCloseResult {
         model?.closeRemoteSession(sessionId: sessionId) ?? .failed
     }
