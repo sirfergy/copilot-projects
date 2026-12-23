@@ -229,6 +229,13 @@ final class RemoteModelBridge: SessionHost {
         ) ?? .missing
     }
 
+    func reorderSession(sessionId: String, beforeSessionId: String?) -> Bool {
+        guard let model, let location = model.locateIndex(sessionId) else { return false }
+        return model.moveSession(
+            projectId: model.projects[location.p].id, draggedId: sessionId, beforeId: beforeSessionId
+        )
+    }
+
     /// The transcript revision, folded together with the session's current
     /// image-availability token so that capturing, displaying, evicting, or
     /// restoring an inline image (none of which touch the transcript file) still

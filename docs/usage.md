@@ -27,8 +27,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   or a double-click on the session selector. Sessions with active or pending work
   still ask for confirmation before ending.
   Drag a row to reorder it or onto another project to move it (show Projects first
-  if that column is hidden). Background sessions keep
-  running. Hold **⌘** (projects) or **⌃** (sessions) to see numbered hints.
+  if that column is hidden). Every device lists a project's sessions in that order.
+  Background sessions keep running. Hold **⌘** (projects) or **⌃** (sessions) to see numbered hints.
 - **Find Session (`⌘K`):** search every project's live sessions and recent ended Copilot CLI
   sessions by name, project, folder, or conversation text; matches update as you type, and
   browsing lists **Recent Ended Sessions** below live ones. After a pause, Luna (`gpt-6-luna`)

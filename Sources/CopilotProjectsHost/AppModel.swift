@@ -2968,22 +2968,26 @@ final class AppModel: ObservableObject {
     /// Inserts the dragged session immediately before `beforeId`, or at the end
     /// when `beforeId` is nil. Top-level sessions reorder among top-level
     /// sessions; child sessions reorder among siblings under the same parent.
-    func moveSession(projectId: String, draggedId: String, beforeId: String?) {
-        guard let pi = projectIndex(projectId) else { return }
+    /// False, with nothing moved, when there is no such session to move or to go before.
+    @discardableResult
+    func moveSession(projectId: String, draggedId: String, beforeId: String?) -> Bool {
+        guard let pi = projectIndex(projectId) else { return false }
         if let beforeId {
             let effectiveParents = projects[pi].effectiveParentSessionIdsBySessionId()
-            guard effectiveParents[draggedId] == effectiveParents[beforeId] else { return }
+            guard effectiveParents[draggedId] == effectiveParents[beforeId] else { return false }
         }
         var sessions = projects[pi].sessions
-        guard let from = sessions.firstIndex(where: { $0.id == draggedId }) else { return }
+        guard let from = sessions.firstIndex(where: { $0.id == draggedId }) else { return false }
         let item = sessions.remove(at: from)
-        if let beforeId, let to = sessions.firstIndex(where: { $0.id == beforeId }) {
+        if let beforeId {
+            guard let to = sessions.firstIndex(where: { $0.id == beforeId }) else { return false }
             sessions.insert(item, at: to)
         } else {
             sessions.append(item)
         }
         projects[pi].sessions = sessions
         save()
+        return true
     }
 
     /// Move a session into another project by dragging its tab onto a project row

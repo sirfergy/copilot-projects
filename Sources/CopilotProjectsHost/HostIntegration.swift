@@ -142,6 +142,10 @@ public protocol SessionHost: AnyObject, Sendable {
     var supportsReopenClosedSession: Bool { get }
     func reopenClosedSession(id: String?) -> RemoteReopenSessionResult
     func moveSession(sessionId: String, toProjectId: String) -> RemoteSessionMoveResult
+    /// Puts a session before another with the same parent or, without one named, last among the
+    /// sessions with its parent, as a drag in the Mac's list does. False, with nothing moved, when
+    /// either of them isn't there.
+    func reorderSession(sessionId: String, beforeSessionId: String?) -> Bool
     /// Refused without an `operation`.
     func answerUserInput(sessionId: String, answer: RemoteUserInputAnswer, operation: CLIOperationRequest?) -> RemoteUserInputResult
     /// Refused without an `operation`, except for a durable ask-user elicitation, which is
@@ -187,6 +191,8 @@ public extension SessionHost {
         }
         return updateQuickReplies(request)
     }
+
+    func reorderSession(sessionId: String, beforeSessionId: String?) -> Bool { false }
 
     var supportsPullRequests: Bool { false }
 
