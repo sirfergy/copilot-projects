@@ -175,8 +175,8 @@ with a CoreGraphics fallback. The result is a few Swift files instead of hundred
   relaunch and returning to the app, and clears when you go back to that session or choose
   **Mark as Read**. Both menus offer **Mark as Read** instead while a session shows an
   unread or finished indicator, so `⇧⌘U` toggles the current session. **Mark All Sessions as
-  Read**, in a project's context menu, does that for each session of the project, and
-  **Fleet Actions** in the menu beside **+** has it for the project shown.
+  Read**, in a project's context menu, marks each session of that project as read, and
+  **Fleet Actions** in the **+** split button's dropdown has it for the selected project.
 - **Control socket + CLI:** the same `copilot-projects` binary is also a CLI that talks to the
   running app over a Unix socket — ideal for agent hooks.
 - **Resumable sessions:** each terminal runs under a bundled [dtach](https://github.com/crigler/dtach),
