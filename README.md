@@ -463,8 +463,7 @@ prompt, the prompt may be as long as the template leaves room for, and the sessi
 prompt is your prompt alone.
 The composer's **Model** pop-up starts at **Default** each time, which starts the session as
 any new session is started: on the project's default model when one is set (right-click the
-project, **Default Model ▸**), otherwise on the one saved in Copilot's settings. The other
-items are the models a Copilot session running on the
+project, **Default Model ▸**). The other items are the models a Copilot session running on the
 chosen host reports, read when the composer opens and when Host changes; with none, the
 pop-up is disabled. Under it, an **Effort** pop-up and a **Request long context (otherwise use
 Copilot settings)** checkbox offer what that list gives for the chosen model, and name nothing
