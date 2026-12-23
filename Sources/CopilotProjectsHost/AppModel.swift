@@ -2968,7 +2968,7 @@ final class AppModel: ObservableObject {
     /// Inserts the dragged session immediately before `beforeId`, or at the end
     /// when `beforeId` is nil. Top-level sessions reorder among top-level
     /// sessions; child sessions reorder among siblings under the same parent.
-    /// False, with nothing moved, when there is no such session to move or to go before.
+    /// False, with nothing moved, when there is no such session or `beforeId` isn't a sibling of it.
     @discardableResult
     func moveSession(projectId: String, draggedId: String, beforeId: String?) -> Bool {
         guard let pi = projectIndex(projectId) else { return false }

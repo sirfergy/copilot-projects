@@ -144,7 +144,7 @@ public protocol SessionHost: AnyObject, Sendable {
     func moveSession(sessionId: String, toProjectId: String) -> RemoteSessionMoveResult
     /// Puts a session before another with the same parent or, without one named, last among the
     /// sessions with its parent, as a drag in the Mac's list does. False, with nothing moved, when
-    /// either of them isn't there.
+    /// the session is gone or the other isn't a sibling of it.
     func reorderSession(sessionId: String, beforeSessionId: String?) -> Bool
     /// Refused without an `operation`.
     func answerUserInput(sessionId: String, answer: RemoteUserInputAnswer, operation: CLIOperationRequest?) -> RemoteUserInputResult
