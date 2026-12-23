@@ -905,6 +905,7 @@ extension AppModel {
                     name: project.name,
                     selectedSessionId: project.selectedSessionId,
                     defaultHostId: project.defaultHostId,
+                    muted: project.muted ? true : nil,
                     sessions: project.sessions.map { session in
                         let operation = session.agentActivity?
                             .remoteOperationProjection(at: promptNow)
@@ -976,7 +977,8 @@ extension AppModel {
                                 )
                             },
                             // Offered wherever the Mac's own Park Session is enabled.
-                            parkable: parkingEnabled && session.parked == nil ? true : nil
+                            parkable: parkingEnabled && session.parked == nil ? true : nil,
+                            muted: session.muted ? true : nil
                         )
                     }
                 )

@@ -227,6 +227,8 @@ public struct RemoteProjectSnapshot: Codable, Equatable, Sendable {
     public let name: String
     public let selectedSessionId: String?
     public let defaultHostId: String?
+    /// The project's own Mute Notifications. Present only while set.
+    public let muted: Bool?
     public fileprivate(set) var sessions: [RemoteSessionSnapshot]
 
     public init(
@@ -234,12 +236,14 @@ public struct RemoteProjectSnapshot: Codable, Equatable, Sendable {
         name: String,
         selectedSessionId: String?,
         defaultHostId: String? = nil,
+        muted: Bool? = nil,
         sessions: [RemoteSessionSnapshot]
     ) {
         self.id = id
         self.name = name
         self.selectedSessionId = selectedSessionId
         self.defaultHostId = defaultHostId
+        self.muted = muted
         self.sessions = sessions
     }
 }
@@ -327,6 +331,8 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
     /// Sessions is on and the session isn't already parked. Omitted otherwise,
     /// and by older hosts. See `RemoteSessionParkContract`.
     public let parkable: Bool?
+    /// The session's own Mute Notifications, not its project's. Present only while set.
+    public let muted: Bool?
 
     public init(
         id: String,
@@ -362,7 +368,8 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         pullRequestKeys: [String]? = nil,
         trackerWarning: String? = nil,
         parked: RemoteParkedSession? = nil,
-        parkable: Bool? = nil
+        parkable: Bool? = nil,
+        muted: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -398,6 +405,7 @@ public struct RemoteSessionSnapshot: Codable, Equatable, Sendable {
         self.trackerWarning = trackerWarning
         self.parked = parked
         self.parkable = parkable
+        self.muted = muted
     }
 }
 
@@ -745,9 +753,12 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
     /// the client showed it. The host ignores the receipt once the session's marker
     /// has changed. Without it, as older clients send, the receipt always applies.
     public let unreadMarker: String?
-    /// With `close-project`, the project and the ids of its sessions as the client showed them.
+    /// The project a `close-project` or `set-muted` control names.
     public let projectId: String?
+    /// With `close-project`, the ids of the project's sessions as the client showed them.
     public let sessionIds: [String]?
+    /// With `set-muted`, the setting wanted for the session or, when none is named, the project.
+    public let muted: Bool?
 
     public init(
         type: String,
@@ -760,7 +771,8 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
         delivery: RemoteControlDelivery? = nil,
         unreadMarker: String? = nil,
         projectId: String? = nil,
-        sessionIds: [String]? = nil
+        sessionIds: [String]? = nil,
+        muted: Bool? = nil
     ) {
         self.type = type
         self.clientId = clientId
@@ -773,6 +785,7 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
         self.unreadMarker = unreadMarker
         self.projectId = projectId
         self.sessionIds = sessionIds
+        self.muted = muted
     }
 }
 

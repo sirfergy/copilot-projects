@@ -101,6 +101,9 @@ public protocol SessionHost: AnyObject, Sendable {
     /// `RemoteMarkUnreadContract.controlType` and advertises its capability only when true.
     var supportsMarkUnread: Bool { get }
     func markUnread(sessionId: String)
+    /// Each sets what the Mac's Mute Notifications sets; an unknown id changes nothing.
+    func setSessionMuted(sessionId: String, muted: Bool)
+    func setProjectMuted(projectId: String, muted: Bool)
     func closeSession(sessionId: String) -> RemoteSessionCloseResult
     /// Whether `closeProject` is implemented. A gateway routes
     /// `RemoteCloseProjectContract.controlType` and advertises its capability only when true.
@@ -190,6 +193,10 @@ public extension SessionHost {
     var supportsMarkUnread: Bool { false }
 
     func markUnread(sessionId: String) {}
+
+    func setSessionMuted(sessionId: String, muted: Bool) {}
+
+    func setProjectMuted(projectId: String, muted: Bool) {}
 
     var supportsCloseProject: Bool { false }
 
