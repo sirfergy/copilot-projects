@@ -561,7 +561,8 @@ menu and the **+** split button's dropdown lists recently closed sessions so you
 can reopen any of them directly. **End Project** also confirms whenever it contains multiple
 sessions. Cancel ends nothing, and a project that gains sessions while the dialog
 is open must be reviewed again. Ending removes sessions from the workspace and
-stops their processes; project files are not deleted.
+stops their processes; project files are not deleted. A phone ends a project under the
+same rule, after its own confirmation, and the Mac asks nothing.
 
 These are user-interface safeguards based on reported activity, not a new process
 detector. Automation and raw terminal commands retain their existing behavior.

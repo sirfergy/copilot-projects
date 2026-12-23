@@ -2814,22 +2814,23 @@ final class AppModel: ObservableObject {
                 return
             }
         }
-        closeProject(pid)
-    }
-
-    func closeProject(_ pid: String) {
-        guard let pi = projectIndex(pid) else { return }
-        let previousGlobalSelection = globalSelectedSessionId
-        guard acceptSessionCloses(
-            sessionIds: projects[pi].sessions.map(\.id),
-            projectIds: [pid]
-        ) else {
+        if !closeProject(pid) {
             presentAlert(
                 title: "Could Not End Project",
                 message: "The end request could not be saved. The project has been left open."
             )
-            return
         }
+    }
+
+    /// False, with nothing ended, when the end could not be saved.
+    @discardableResult
+    func closeProject(_ pid: String) -> Bool {
+        guard let pi = projectIndex(pid) else { return false }
+        let previousGlobalSelection = globalSelectedSessionId
+        guard acceptSessionCloses(
+            sessionIds: projects[pi].sessions.map(\.id),
+            projectIds: [pid]
+        ) else { return false }
         let usesDtach = Paths.dtachExecutable != nil
         let sessions = projects[pi].sessions.map { session in
             (id: session.id, controller: controllers[session.id])
@@ -2871,6 +2872,7 @@ final class AppModel: ObservableObject {
         updateDockBadge()
         save()
         finishPersistedSessionCloses()
+        return true
     }
 
     func renameProject(_ pid: String, name: String) {

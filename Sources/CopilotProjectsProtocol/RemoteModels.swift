@@ -745,6 +745,9 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
     /// the client showed it. The host ignores the receipt once the session's marker
     /// has changed. Without it, as older clients send, the receipt always applies.
     public let unreadMarker: String?
+    /// With `close-project`, the project and the ids of its sessions as the client showed them.
+    public let projectId: String?
+    public let sessionIds: [String]?
 
     public init(
         type: String,
@@ -755,7 +758,9 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
         delta: Int? = nil,
         conversationEpoch: String? = nil,
         delivery: RemoteControlDelivery? = nil,
-        unreadMarker: String? = nil
+        unreadMarker: String? = nil,
+        projectId: String? = nil,
+        sessionIds: [String]? = nil
     ) {
         self.type = type
         self.clientId = clientId
@@ -766,6 +771,8 @@ public struct RemoteClientMessage: Codable, Equatable, Sendable {
         self.data = data
         self.delta = delta
         self.unreadMarker = unreadMarker
+        self.projectId = projectId
+        self.sessionIds = sessionIds
     }
 }
 

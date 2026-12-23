@@ -146,6 +146,32 @@ final class SessionEndingTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteEndProjectFollowsTheMacsRuleAndNeverAsksOnTheMac() throws {
+        var alerts = 0
+        let f = try EndingFixture { _ in alerts += 1; return .alertSecondButtonReturn }
+        defer { f.clean() }
+        let shown = Set(f.project.sessions.map(\.id))
+        // A session added since the person was shown the project.
+        XCTAssertEqual(f.model.closeRemoteProject(projectId: f.project.id, sessionIds: [f.project.sessions[0].id]), .changed)
+        let intent = StateRepository(path: f.root.appendingPathComponent("state.json")).closeIntentPath
+        try FileManager.default.createDirectory(at: intent, withIntermediateDirectories: true)
+        XCTAssertEqual(f.model.closeRemoteProject(projectId: f.project.id, sessionIds: shown), .failed)
+        XCTAssertTrue(f.calls.batches.isEmpty)
+        XCTAssertEqual(f.model.projects.count, 3)
+        try FileManager.default.removeItem(at: intent)
+        // One the person was shown has since moved away: it is left alone, and the rest end.
+        let moved = f.project.sessions[1].id
+        _ = f.model.moveSession(toProjectId: f.other.id, draggedId: moved, selectInTarget: false)
+        XCTAssertEqual(f.model.closeRemoteProject(projectId: f.project.id, sessionIds: shown), .ended)
+        XCTAssertEqual(f.calls.batches, [[f.project.sessions[0].id]])
+        XCTAssertTrue(f.model.projects.flatMap(\.sessions).contains { $0.id == moved })
+        XCTAssertEqual(f.model.closeRemoteProject(projectId: f.project.id, sessionIds: shown), .gone)
+        XCTAssertEqual(f.model.closeRemoteProject(projectId: f.empty.id, sessionIds: []), .ended)
+        XCTAssertEqual(f.model.projects.map(\.id), [f.other.id])
+        XCTAssertEqual(alerts, 0, "The person confirmed on their device: the Mac puts up nothing")
+    }
+
+    @MainActor
     func testMovedSingleTargetFailsSafeAndAutomationStaysHeadless() throws {
         var duringConfirmation: (() -> Void)?
         var alerts = 0

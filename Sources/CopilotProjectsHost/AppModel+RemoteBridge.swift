@@ -163,6 +163,11 @@ public enum RemoteSessionCloseResult: Equatable, Sendable {
     case closed, missing, failed
 }
 
+/// `failed` ended nothing: the end could not be saved.
+public enum RemoteProjectCloseResult: Equatable, Sendable {
+    case ended, gone, changed, failed
+}
+
 /// Outcome of `close-session`, mapped onto the CLI's stable response codes.
 public enum AutomationSessionCloseResult: Equatable, Sendable {
     case closed, gone, conflict, busy, asks, unavailable
@@ -714,6 +719,15 @@ extension AppModel {
             projectId: projects[location.p].id,
             sessionId: sessionId
         ) ? .closed : .failed
+    }
+
+    /// End Project from a client, under the Mac's own rule: the person confirmed on the
+    /// client, so nothing asks here, and a session added to the project since they were
+    /// shown it makes it `changed`, with nothing ended.
+    func closeRemoteProject(projectId: String, sessionIds: Set<String>) -> RemoteProjectCloseResult {
+        guard let pi = projectIndex(projectId) else { return .gone }
+        guard Set(projects[pi].sessions.map(\.id)).isSubset(of: sessionIds) else { return .changed }
+        return closeProject(projectId) ? .ended : .failed
     }
 
     func reopenRemoteClosedSession(id: String?) -> RemoteReopenSessionResult {
