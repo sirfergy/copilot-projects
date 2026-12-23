@@ -180,6 +180,12 @@ final class RemoteModelBridge: SessionHost {
         model?.closeRemoteSession(sessionId: sessionId) ?? .failed
     }
 
+    var supportsCloseProject: Bool { model != nil }
+
+    func closeProject(projectId: String, sessionIds: Set<String>) -> RemoteProjectCloseResult {
+        model?.closeRemoteProject(projectId: projectId, sessionIds: sessionIds) ?? .failed
+    }
+
     var supportsSessionParking: Bool { model != nil }
 
     func parkSession(sessionId: String) async -> RemoteSessionParkResult {

@@ -102,6 +102,12 @@ public protocol SessionHost: AnyObject, Sendable {
     var supportsMarkUnread: Bool { get }
     func markUnread(sessionId: String)
     func closeSession(sessionId: String) -> RemoteSessionCloseResult
+    /// Whether `closeProject` is implemented. A gateway routes
+    /// `RemoteCloseProjectContract.controlType` and advertises its capability only when true.
+    var supportsCloseProject: Bool { get }
+    /// Ends a project as the Mac's End Project does, without asking on the Mac, and only
+    /// when it has no session but `sessionIds`, the ones the client showed.
+    func closeProject(projectId: String, sessionIds: Set<String>) -> RemoteProjectCloseResult
     /// Whether `parkSession` is implemented. A gateway routes
     /// `RemoteSessionParkContract.controlType` and advertises its capability only when true.
     var supportsSessionParking: Bool { get }
@@ -184,6 +190,10 @@ public extension SessionHost {
     var supportsMarkUnread: Bool { false }
 
     func markUnread(sessionId: String) {}
+
+    var supportsCloseProject: Bool { false }
+
+    func closeProject(projectId: String, sessionIds: Set<String>) -> RemoteProjectCloseResult { .failed }
 
     var supportsSessionParking: Bool { false }
 
