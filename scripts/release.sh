@@ -334,9 +334,9 @@ trap 'exit 143' TERM
 # a fresh build behind the one Apple is still processing.
 notarize() {
   local artifact="$1" submission id info status deadline slice
-  # Without --foreground, Ctrl-C could not stop the upload.
-  submission="$(timeout --foreground 10m xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --output-format json)" || {
-    [ $? -ne 124 ] || echo "error: the upload of $artifact to Apple hung and was stopped after 10m" >&2
+  # macOS 26 has no timeout command. The alarm outlives the exec, and ends the upload with status 142.
+  submission="$(perl -e 'alarm 600; exec @ARGV' xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --output-format json)" || {
+    [ $? -ne 142 ] || echo "error: the upload of $artifact to Apple hung and was stopped after 10m" >&2
     return 1
   }
   id="$(jq -er '.id | strings | select(length > 0)' <<< "$submission")" || {

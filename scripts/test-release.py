@@ -74,8 +74,8 @@ elif command == "xcrun" and args[2:3] in (["metal"], ["metallib"]):
 elif command == "xcrun" and args[:1] == ["notarytool"]:
     if args[1:2] == ["submit"]:
         if os.environ.get("MOCK_NOTARY_SUBMIT") == "hangs":
-            # timeout takes this signal as its limit reached.
-            os.kill(os.getppid(), signal.SIGALRM)
+            # Bring the alarm that release.sh set forward, if it set one.
+            signal.alarm(1 if signal.alarm(0) else 0)
             time.sleep(30)
         print(os.environ.get("MOCK_NOTARY_SUBMIT", json.dumps({
             "id": "00000000-0000-4000-8000-000000000001", "message": "Successfully uploaded file",
