@@ -29,8 +29,10 @@ MOCK = r"""#!/usr/bin/env python3
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import time
 
 command = Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -71,6 +73,10 @@ elif command == "xcrun" and args[2:3] in (["metal"], ["metallib"]):
     Path(args[args.index("-o") + 1]).write_text(args[2] + " output\n")
 elif command == "xcrun" and args[:1] == ["notarytool"]:
     if args[1:2] == ["submit"]:
+        if os.environ.get("MOCK_NOTARY_SUBMIT") == "hangs":
+            # Bring the alarm that release.sh set forward, if it set one.
+            signal.alarm(1 if signal.alarm(0) else 0)
+            time.sleep(30)
         print(os.environ.get("MOCK_NOTARY_SUBMIT", json.dumps({
             "id": "00000000-0000-4000-8000-000000000001", "message": "Successfully uploaded file",
         })))
@@ -730,11 +736,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(timeouts), 2)
         self.assertTrue(set(timeouts) <= {"119s", "120s"}, timeouts)
 
-    def test_notarization_fails_closed_when_rejected_unidentified_or_out_of_time(self):
+    def test_notarization_fails_closed_when_rejected_unidentified_hung_or_out_of_time(self):
         cases = (
             ({"MOCK_NOTARY_STATUSES": "Invalid"}, "finished as Invalid", 1, ["300s"]),
             ({"MOCK_NOTARY_STATUSES": "In Progress", "NOTARY_WAIT_MINUTES": "0"}, "still in progress after 0m", 0, ["1s"]),
             ({"MOCK_NOTARY_SUBMIT": '{"message":"no id"}'}, "returned no submission id", 0, []),
+            ({"MOCK_NOTARY_SUBMIT": "hangs"}, "to Apple hung and was stopped after 10m", 0, []),
         )
         for overrides, message, logs, waits in cases:
             with self.subTest(overrides=overrides):
