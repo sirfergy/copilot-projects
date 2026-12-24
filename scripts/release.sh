@@ -334,7 +334,11 @@ trap 'exit 143' TERM
 # a fresh build behind the one Apple is still processing.
 notarize() {
   local artifact="$1" submission id info status deadline slice
-  submission="$(xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --output-format json)"
+  # Without --foreground, Ctrl-C could not stop the upload.
+  submission="$(timeout --foreground 10m xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --output-format json)" || {
+    [ $? -ne 124 ] || echo "error: the upload of $artifact to Apple hung and was stopped after 10m" >&2
+    return 1
+  }
   id="$(jq -er '.id | strings | select(length > 0)' <<< "$submission")" || {
     echo "error: notarytool submit returned no submission id for $artifact" >&2
     return 1
