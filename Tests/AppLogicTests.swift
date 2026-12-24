@@ -13597,6 +13597,56 @@ final class AppLogicTests: XCTestCase {
         XCTAssertNil(model.project("p1")?.sessions.first(where: { $0.id == child2Id.uuidString })?.parentSessionId)
     }
 
+    /// The Mac's own rule, for a client whose list can be behind: a move that can't be made
+    /// says so and changes nothing.
+    @MainActor
+    func testARemoteClientReordersASessionAmongItsSiblings() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func session(_ id: String, parent: String? = nil) -> Session {
+            Session(id: id, title: id, cwd: root.path, parentSessionId: parent)
+        }
+        let model = try makeRemoteCreateModel(
+            root: root,
+            projects: [
+                Project(id: "p1", name: "One", cwd: root.path, sessions: [
+                    session("a"), session("parent"), session("c1", parent: "parent"),
+                    session("c2", parent: "parent"), session("b"),
+                ]),
+                Project(id: "p2", name: "Two", cwd: root.path, sessions: [session("elsewhere")]),
+            ],
+            selectedProjectId: "p1",
+            reposDirectory: { root.path },
+            ledger: SessionCreationLedger(url: root.appendingPathComponent("ledger.json")),
+            onLaunch: { _, _, _ in }
+        )
+        defer { model.detachAllClients() }
+        let bridge: any SessionHost = RemoteModelBridge(model: model)
+        func order() -> [String]? { bridge.workspace()?.projects.first?.sessions.map(\.id) }
+
+        XCTAssertTrue(bridge.reorderSession(sessionId: "b", beforeSessionId: "a"))
+        XCTAssertTrue(bridge.reorderSession(sessionId: "b", beforeSessionId: "a"), "a repeat")
+        XCTAssertEqual(order(), ["b", "a", "parent", "c1", "c2"])
+        XCTAssertTrue(bridge.reorderSession(sessionId: "b", beforeSessionId: nil))
+        XCTAssertTrue(bridge.reorderSession(sessionId: "c2", beforeSessionId: "c1"))
+        let expected = ["a", "parent", "c2", "c1", "b"]
+        XCTAssertEqual(order(), expected)
+
+        for (moved, before) in [
+            ("a", "gone"), ("a", "a"), ("a", "elsewhere"), ("a", "c1"), ("c1", "a"), ("c1", "c1"),
+            ("gone", "a"), ("gone", nil),
+        ] {
+            XCTAssertFalse(bridge.reorderSession(sessionId: moved, beforeSessionId: before))
+            XCTAssertEqual(order(), expected, "\(moved) before \(before ?? "nothing")")
+        }
+        guard case .loaded(let saved) = StateRepository(path: root.appendingPathComponent("state.json")).load() else {
+            return XCTFail("expected the saved state")
+        }
+        XCTAssertEqual(saved.projects[0].sessions.map(\.id), expected)
+    }
+
     // MARK: - Desktop transcript interactive pending questions
 
     func testTranscriptDrawerTurnsWithoutQuestionEchoesSuppressesLatestTurnEchoesAndPreservesReasoningSteps() {
